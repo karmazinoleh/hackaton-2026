@@ -70,17 +70,28 @@ def _cron_minute(cron: str) -> int | None:
         return None
 
 
+def _contiguous(small: list, big: list) -> bool:
+    """small — підряд-підпослідовність big (рівність входить)."""
+    if not small or len(small) > len(big):
+        return False
+    return any(big[i:i + len(small)] == small
+               for i in range(len(big) - len(small) + 1))
+
+
 def _covered_by_rule(db: Session, sequence: list[dict], bucket_min: int) -> bool:
-    """Патерн вже автоматизований активним правилом (ті самі дії, +-30 хв)."""
-    acts = sorted((s["device"], s["action"]) for s in sequence)
+    """Патерн (АБО його частина) вже автоматизований активним правилом:
+    ті самі дії в довільному порядку, або кандидат є підряд-підпослідовністю
+    дій правила (4-граму прийнято -> її 3-грами окремих карток не отримують)."""
+    acts = [(s["device"], s["action"]) for s in sequence]
+    sorted_acts = sorted(acts)
     for r in db.query(Rule).filter(Rule.is_active.is_(True)).all():
         if (r.trigger or {}).get("kind") != "time":
             continue
         t = _cron_minute(r.trigger.get("cron", ""))
         if t is None:
             continue
-        r_acts = sorted((a.get("device"), a.get("action")) for a in (r.actions or []))
-        if r_acts != acts:
+        r_acts = [(a.get("device"), a.get("action")) for a in (r.actions or [])]
+        if not _contiguous(acts, r_acts) and sorted(r_acts) != sorted_acts:
             continue
         diff = abs(t - bucket_min)
         if min(diff, 1440 - diff) <= RULE_TIME_TOL_MIN:
@@ -129,12 +140,11 @@ def _contained_in(cand: dict, kept: dict) -> bool:
     світло зранку вже входить у «ранковий ритуал», окремої картки не треба."""
     if abs(cand["bucket_start_min"] - kept["bucket_start_min"]) > MERGE_BUCKET_GAP * BUCKET_MIN:
         return False
-    big = [f"{s['device']}.{s['action']}" for s in kept["sequence"]]
-    small = [f"{s['device']}.{s['action']}" for s in cand["sequence"]]
+    big = [(s["device"], s["action"]) for s in kept["sequence"]]
+    small = [(s["device"], s["action"]) for s in cand["sequence"]]
     if len(small) >= len(big):
         return False
-    return any(big[i:i + len(small)] == small
-               for i in range(len(big) - len(small) + 1))
+    return _contiguous(small, big)
 
 
 def mine_candidates(db: Session, now: datetime, days: int = WINDOW_DAYS) -> list[dict]:
@@ -265,6 +275,9 @@ def _refresh_pending(p: HabitProposal, cand: dict) -> None:
         p.pattern = cand
         p.day_class = cand["day_class"]
         p.confidence = max(p.confidence or 0.0, _det_confidence(cand))
+        # канонічний бакет міг зсунутись — час у чернетці тримаємо актуальним
+        if isinstance(p.suggested_rule, dict):
+            p.suggested_rule["trigger"] = {"kind": "time", "cron": _cron(cand)}
 
 
 def run_daily_mining(db: Session, llm, now: datetime) -> list[int]:

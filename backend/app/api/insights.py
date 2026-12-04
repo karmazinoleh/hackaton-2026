@@ -15,12 +15,20 @@ router = APIRouter(prefix="/api", tags=["insights"])
 
 # ---------- звича ----------
 
+def _streak_of(p: HabitProposal) -> int:
+    """Суворий streak (дні ПОСПІЛЬ) — з патерну майнера; legacy-рядки
+    без нього -> кількість спостережених днів."""
+    if isinstance(p.pattern, dict) and isinstance(p.pattern.get("streak"), int):
+        return p.pattern["streak"]
+    return len(p.source_days) if isinstance(p.source_days, list) else 0
+
+
 @router.get("/habits/proposals")
 def proposals(db=Depends(get_db)):
     rows = (db.query(HabitProposal).order_by(HabitProposal.id.desc()).limit(30).all())
     return [{"id": p.id, "pattern": p.pattern, "explanation": p.explanation,
              "confidence": p.confidence, "source_days": p.source_days,
-             "streak": len(p.source_days) if isinstance(p.source_days, list) else 0,
+             "streak": _streak_of(p),
              "day_class": p.day_class, "pattern_key": p.pattern_key,
              "suggested_rule": p.suggested_rule, "status": p.status,
              "accepted_as": p.accepted_as, "created": p.created} for p in rows]
@@ -63,7 +71,11 @@ def accept(pid: int, body: AcceptIn, request: Request,
 
 
 @router.post("/habits/proposals/{pid}/reject")
-def reject(pid: int, request: Request, db=Depends(get_db)):
+def reject(pid: int, request: Request,
+           user: User = Depends(require_perm("module:rules", "create_rule")),
+           db=Depends(get_db)):
+    # відхиляти пропозиції можуть ті, хто може їх приймати (створювати правила);
+    # гість Марк отримає 403 — див. RBAC-перевертень у демо
     p = db.get(HabitProposal, pid)
     if p:
         p.status = "rejected"
