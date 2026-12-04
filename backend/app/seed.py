@@ -1,0 +1,143 @@
+"""Seed демо-дому. Викликається автоматично, якщо БД порожня (main.py lifespan).
+
+Три користувачі з різними правами = демо RBAC:
+  Олег (owner) — все;  Аліса (member) — без фінансів і дверей;  Марк (guest) — лише спальня.
+"""
+from datetime import datetime, timedelta
+
+from .models import (Base, CalendarEvent, Device, Home, Permission, Room, Rule,
+                     Tariff, User)
+
+
+def seed_all(db) -> None:
+    home = db.query(Home).first()
+    if not home:
+        db.add(Home(name="Дім"))
+    db.flush()
+
+    # ---------- користувачі ----------
+    if not db.query(User).first():
+        oleg = User(id=1, name="oleg", display_name="Олег", role="owner")
+        alisa = User(id=2, name="alisa", display_name="Аліса", role="member")
+        mark = User(id=3, name="mark", display_name="Марк (гість)", role="guest")
+        db.add_all([oleg, alisa, mark])
+        db.flush()
+        db.add(Permission(user_id=oleg.id, resource="*", actions=["*"]))
+        for res, acts in [
+            ("room:5", ["*"]),                                  # спальня Аліси
+            ("device:boiler_bath", ["control", "read"]),
+            ("device:coffee_kitchen", ["control", "read"]),
+            ("device:light_living", ["control", "read"]),
+            ("module:rules", ["read", "create_rule"]),
+        ]:
+            db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
+        db.add(Permission(user_id=mark.id, resource="room:5",
+                          actions=["read", "control"]))
+        # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
+
+    # ---------- кімнати ----------
+    rooms = {"hall": "Hallway", "kitchen": "Kitchen", "bath": "Bathroom",
+             "living": "Living Room", "bed": "Bedroom"}
+    ids = {}
+    for key, name in rooms.items():
+        row = db.query(Room).filter(Room.name == name).first()
+        if not row:
+            row = Room(name=name)
+            db.add(row)
+            db.flush()
+        ids[key] = row.id
+
+    # ---------- девайси ----------
+    def add_device(dev_id: str, room_key: str, dtype: str, name: str,
+                   config: dict | None = None):
+        if db.query(Device).get(dev_id):
+            return
+        from .devices import REGISTRY
+        cfg = config or {}
+        defaults = (REGISTRY[dtype].manifest.get("defaults", {}) or {}).get("config", {})
+        cfg = {**defaults, **cfg}
+        inst = REGISTRY[dtype](dev_id, name, ids[room_key], cfg, None)
+        db.add(Device(id=dev_id, room_id=ids[room_key], type=dtype, name=name,
+                      config=cfg, state=inst.initial_state()))
+
+    add_device("motion_hall", "hall", "motion_sensor", "Датчик руху (хол)")
+    add_device("presence_hall", "hall", "presence_sensor", "Присутність")
+    add_device("smart_lock_door", "hall", "smart_lock", "Вхідні двері")
+    add_device("energy_meter_main", "hall", "energy_meter", "Лічильник електроенергії")
+    add_device("water_meter_main", "hall", "water_meter", "Лічильник води")
+    add_device("light_kitchen", "kitchen", "light", "Світло (кухня)")
+    add_device("coffee_kitchen", "kitchen", "coffee", "Кавоварка")
+    add_device("plug_kettle", "kitchen", "smart_plug", "Розетка (чайник)",
+               {"load_w": 1200})
+    add_device("boiler_bath", "bath", "boiler", "Бойлер")
+    add_device("light_bathroom", "bath", "light", "Світло (ванна)")
+    add_device("washer_bath", "bath", "washer", "Пральна машина")
+    add_device("temp_bath", "bath", "temp_sensor", "Температура (ванна)")
+    add_device("window_bath", "bath", "window_sensor", "Вікно (ванна)")
+    add_device("light_living", "living", "light", "Світло (вітальня)")
+    add_device("plug_tv", "living", "smart_plug", "Розетка (ТВ)", {"load_w": 90})
+    add_device("heater_living", "living", "heater", "Обігрівач (вітальня)")
+    add_device("motion_living", "living", "motion_sensor", "Датчик руху (вітальня)")
+    add_device("temp_living", "living", "temp_sensor", "Температура (вітальня)")
+    add_device("window_living", "living", "window_sensor", "Вікно (вітальня)")
+    add_device("light_bedroom", "bed", "light", "Світло (спальня)")
+    add_device("temp_bedroom", "bed", "temp_sensor", "Температура (спальня)")
+    add_device("window_bedroom", "bed", "window_sensor", "Вікно (спальня)")
+
+    # ---------- тарифи ----------
+    if not db.query(Tariff).first():
+        db.add_all([
+            Tariff(kind="kwh", starts_min=0, ends_min=360, price=0.45),     # ніч
+            Tariff(kind="kwh", starts_min=360, ends_min=1320, price=0.85),  # день
+            Tariff(kind="kwh", starts_min=1320, ends_min=1440, price=0.45),
+            Tariff(kind="liters", starts_min=0, ends_min=1440, price=0.012),
+        ])
+
+    # ---------- стартові правила ----------
+    if not db.query(Rule).filter(Rule.id == "rule_boiler_safety").first():
+        db.add(Rule(
+            id="rule_boiler_safety", name="Жорстка межа бойлера (безпека)",
+            type="mandatory", origin="user", created_by=1,
+            trigger={"kind": "telemetry", "device": "boiler_bath",
+                     "field": "temp_c", "op": "gt", "value": 85},
+            actions=[{"device": "boiler_bath", "action": "set_mode",
+                      "params": {"mode": "off"}}],
+            priority=100, explanation="Mandatory: спрацьовує завжди, без ШІ."))
+    if not db.query(Rule).filter(Rule.id == "rule_window_heat").first():
+        db.add(Rule(
+            id="rule_window_heat", name="Відкрите вікно -> обігрівач вимкнено",
+            type="mandatory", origin="user", created_by=1,
+            trigger={"kind": "telemetry", "device": "window_living",
+                     "field": "open", "op": "eq", "value": True},
+            actions=[{"device": "heater_living", "action": "set_mode",
+                      "params": {"mode": "off"}}],
+            priority=60, explanation="Mandatory: економія енергії."))
+    if not db.query(Rule).filter(Rule.id == "rule_eco_leave").first():
+        db.add(Rule(
+            id="rule_eco_leave", name="Економія вдень (робочий день)",
+            type="dynamic", origin="user", created_by=1,
+            trigger={"kind": "time", "cron": "0 10 * * 1-5"},
+            conditions=[],
+            actions=[
+                {"device": "boiler_bath", "action": "set_mode", "params": {"mode": "off"}},
+                {"device": "plug_tv", "action": "turn_off", "params": {}},
+                {"device": "heater_living", "action": "set_mode", "params": {"mode": "off"}},
+            ],
+            context_guard={"expect": [{"device": "presence_hall", "field": "presence",
+                                       "op": "eq", "value": "away"}]},
+            on_mismatch="arbitrate", priority=10,
+            explanation="Dynamic: якщо вдома хтось залишився — вирішує AI-арбітр."))
+
+    # ---------- демо-події календаря (завжди «сьогодні/завтра», щоб демо було живе) ----------
+    now = datetime.now()
+    if not db.query(CalendarEvent).filter(CalendarEvent.title.like("Пиво%")).first():
+        beer = now.replace(hour=19, minute=0, second=0, microsecond=0)
+        if beer < now:
+            beer += timedelta(days=1)
+        db.add(CalendarEvent(title="Пиво з друзями в місті", starts_at=beer,
+                             ends_at=beer + timedelta(hours=2), source="mock"))
+        db.add(CalendarEvent(title="Робоча нарада онлайн (вдома)",
+                             starts_at=beer.replace(hour=9, minute=0) + timedelta(days=1),
+                             ends_at=beer.replace(hour=10, minute=0) + timedelta(days=1),
+                             source="mock"))
+    db.commit()

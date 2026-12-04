@@ -1,0 +1,55 @@
+:root {
+  --bg: #0f1218;
+  --card: #181c24;
+  --line: #262c38;
+  --text: #e6e9f0;
+  --dim: #8a93a6;
+  --accent: #4f8cff;
+  --ok: #34c37e;
+  --warn: #f0b13e;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.app { max-width: 1180px; margin: 0 auto; padding: 16px; }
+.topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.topbar h1 { font-size: 18px; margin: 0 8px 0 0; }
+.spacer { flex: 1; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.tabs { display: flex; gap: 4px; margin: 14px 0; flex-wrap: wrap; }
+.tabs button {
+  background: none; color: var(--dim); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px;
+}
+.tabs button.active { color: var(--text); border-color: var(--accent); }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #2a3142; color: var(--dim); }
+
+.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.dev { background: #12161e; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.dev .name { font-size: 13px; color: var(--dim); }
+.dev .val { font-size: 15px; margin: 2px 0; }
+.dev button { margin: 2px 4px 0 0; font-size: 12px; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--line); background: #1d2330; color: var(--text); cursor: pointer; }
+.dev button:hover { border-color: var(--accent); }
+.on { color: var(--ok); }
+.off { color: var(--dim); }
+
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select, input[type="text"] { background: #12161e; color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 5px 8px; }
+.dim { color: var(--dim); font-size: 13px; }
+.clock { font-variant-numeric: tabular-nums; font-size: 20px; }
+.btn { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 6px 12px;
+  cursor: pointer; font-size: 14px; }
+.btn.ghost { background: none; border: 1px solid var(--line); color: var(--text); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.banner { background: #10241a; border: 1px solid #1d4b33; color: var(--ok);
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+.prompt { border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }

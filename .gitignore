@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Демо-дані (генеруються при старті)
+backend/smarthome.db
+*.db
+
+# Env
+.env
+
+# Node
+node_modules/
+frontend/dist/
+
+# OS/IDE
+.DS_Store
+.idea/
+.vscode/

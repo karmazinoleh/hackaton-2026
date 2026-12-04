@@ -1,0 +1,69 @@
+"""Метрики: добові тоталі (для Reports) і тижневий звіт (факт vs база)."""
+from datetime import datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from ..models import DailySummary, ResourceUsage, SavingsLog
+
+
+def daily_totals(db: Session, start: datetime, end: datetime) -> dict:
+    rows = (db.query(ResourceUsage)
+            .filter(ResourceUsage.ts >= start, ResourceUsage.ts < end).all())
+    kwh = [r for r in rows if r.kind == "kwh"]
+    water = [r for r in rows if r.kind == "liters"]
+    return {"kwh": round(sum(r.amount for r in kwh), 2),
+            "cost_pln": round(sum(r.cost_pln for r in kwh), 2),
+            "liters": round(sum(r.amount for r in water), 1),
+            "water_cost_pln": round(sum(r.cost_pln for r in water), 2)}
+
+
+def weekly_report(db: Session, now: datetime) -> dict:
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = end - timedelta(days=7)
+    prev = start - timedelta(days=7)
+
+    actual = daily_totals(db, start, end)
+    prev_week = daily_totals(db, prev, start)
+
+    savings = db.query(SavingsLog).filter(SavingsLog.ts >= start).all()
+    saved_pln = round(sum(s.saved_pln for s in savings), 2)
+    saved_kwh = round(sum(s.saved_kwh for s in savings), 2)
+
+    # база «без оптимізації»: фактична вартість + те, що заощадив оптимізатор
+    baseline_cost = round(actual["cost_pln"] + saved_pln, 2)
+
+    # поведінкова аналітика: топ девайсів за зміною кВт·год тиждень-до-тижжень
+    def per_device(s, e):
+        rows = (db.query(ResourceUsage)
+                .filter(ResourceUsage.ts >= s, ResourceUsage.ts < e,
+                        ResourceUsage.device_id.isnot(None),
+                        ResourceUsage.kind == "kwh").all())
+        acc: dict[str, float] = {}
+        for r in rows:
+            acc[r.device_id] = acc.get(r.device_id, 0.0) + r.amount
+        return acc
+    cur_dev, prev_dev = per_device(start, end), per_device(prev, start)
+    behavior = []
+    for dev in sorted(set(cur_dev) | set(prev_dev)):
+        c, p = cur_dev.get(dev, 0.0), prev_dev.get(dev, 0.0)
+        if c + p == 0:
+            continue
+        delta = round(((c - p) / p) * 100, 1) if p > 0 else (100.0 if c > 0 else 0.0)
+        behavior.append({"device": dev, "this_week_kwh": round(c, 2),
+                         "prev_week_kwh": round(p, 2), "delta_pct": delta})
+    behavior.sort(key=lambda x: abs(x["delta_pct"]), reverse=True)
+
+    forgotten = []
+    for d in db.query(DailySummary).filter(DailySummary.date >= start.date().isoformat()).all():
+        for f in (d.digest or {}).get("forgotten_devices", []):
+            forgotten.append({"date": d.date, **f})
+
+    return {
+        "period": {"from": start.date().isoformat(), "to": end.date().isoformat()},
+        "actual": actual, "baseline_cost_pln": baseline_cost,
+        "saved_pln": saved_pln, "saved_kwh": saved_kwh,
+        "savings_events": [{"at": str(s.ts), "what": s.what, "pln": s.saved_pln,
+                            "why": s.explanation} for s in savings],
+        "behavior": behavior[:8], "forgotten_devices": forgotten,
+        "week_over_week": {"kwh_prev": prev_week["kwh"], "kwh_now": actual["kwh"]},
+    }

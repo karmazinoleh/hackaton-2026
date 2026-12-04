@@ -1,0 +1,65 @@
+"""FastAPI entrypoint: lifespan (БД+seed+Runtime), WebSocket, роутери."""
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import seed as seed_mod
+from .api import auth, chat, devices, insights, rules, sim
+from .config import settings
+from .db import SessionLocal, engine
+from .jobs import Jobs
+from .models import Base
+from .runtime import Runtime
+
+logging.basicConfig(level=logging.INFO)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(engine)
+    db = SessionLocal()
+    try:
+        from .models import User
+        if db.query(User).first() is None:
+            seed_mod.seed_all(db)
+    finally:
+        db.close()
+    rt = Runtime()
+    rt.jobs = Jobs(rt)
+    rt.start()
+    app.state.rt = rt
+    yield
+    rt.persist_clock()
+    await rt.clock.stop()
+
+
+app = FastAPI(title="Ambient Smart Home", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
+                   allow_headers=["*"])
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket, request: Request):
+    rt: Runtime = request.app.state.rt
+    await rt.hub.connect(ws)
+    try:
+        await ws.send_json({"type": "snapshot", "data": rt.engine.snapshot()})
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        rt.hub.disconnect(ws)
+
+
+app.include_router(auth.router)
+app.include_router(devices.router)
+app.include_router(rules.router)
+app.include_router(chat.router)
+app.include_router(insights.router)
+app.include_router(sim.router)

@@ -1,0 +1,52 @@
+"""Structured-output моделі для всіх LLM-викликів (Pydantic = JSON Schema)."""
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class ArbiterOption(BaseModel):
+    value: Literal["execute", "skip", "delay"]
+    label: str = ""
+
+
+class ArbitrationDecision(BaseModel):
+    decision: Literal["execute", "skip", "delay", "ask_user"]
+    reason: str = ""
+    options: list[ArbiterOption] = []
+
+
+class RuleDraft(BaseModel):
+    """Чернетка правила від LLM — проходить rules/validator.py перед записом у БД."""
+    name: str
+    type: Literal["mandatory", "dynamic"]
+    trigger: dict[str, Any]
+    conditions: list[dict[str, Any]] = Field(default_factory=list)
+    actions: list[dict[str, Any]]
+    context_guard: Optional[dict[str, Any]] = None
+    explanation: str = ""
+
+
+class HabitSuggestion(BaseModel):
+    explanation: str
+    confidence: float = 0.0
+    rule: RuleDraft
+
+
+class DailySummaryText(BaseModel):
+    text: str
+
+
+class ToolCall(BaseModel):
+    name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatTurn(BaseModel):
+    """Протокол tool-calling поверх текстового API."""
+    reply: str = ""
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+
+
+class CalendarProposalOut(BaseModel):
+    explanation: str
+    rule: RuleDraft

@@ -1,0 +1,202 @@
+# SPEC — фундамент системи
+
+> Єдине джерело правди про архітектуру, схему БД, контракти та ШІ-харнес.
+> Фічеві специфікації — у **FEATURES.md**. Журнал задач — у **../TASKS.md**.
+
+## 1. Філософія: детерміноване ядро + ШІ на краях
+
+```
+VirtualClock → Simulator → RulesEngine → Devices → Meters → EventBus → WS/UI
+                     (чистий Python, 0 токенів на рутину)
+LLM торкається системи ЛИШЕ у 4 точках:
+  1) Арбітр — при розбіжності контексту dynamic-правила (рідко)
+  2) Дайджест/майнер звич — 1 раз/добу на СТИСНЕНОМУ зведенні
+  3) Чат / Mode Builder — on demand
+  4) Пропозиції з календаря — при синку подій
+Інваріант: усе, що породив ШІ, одразу компілюється у JSON у БД і далі
+виконується детерміністично. LLM не стоїть у критичному шляху: при відмові
+OpenCode-сервісу дім продовжує працювати (лише деградує чат/нові пропозиції).
+Лічильник викликів: GET /api/sim/time → ai.calls / ai.tokens_est.
+```
+
+## 2. Технології
+
+Python 3.12 · FastAPI · SQLAlchemy 2 + SQLite (файл = reset демо) · власний
+VirtualClock (фіксований крок 1 віртуальна хвилина) · **OpenCode API** як LLM-шлюз ·
+`icalendar` для .ics · фронтенд: Vite + React 18 + TS + TanStack Query.
+
+## 3. Віртуальний час (`app/clock.py`, `app/runtime.py`)
+
+- `speed` = віртуальних секунд за реальну секунду (60 → 1 хв/сек). `skip_to()` — промотування без очікування, `fast=True` на час skip: LLM-задачі (дайджест, календар) скипаються, правила/фізика — ні.
+- Персистентність: `sim_state` (clock_now/clock_speed), відновлення при старті, чекпоінт кожні 10 вірт-хвилин і при graceful shutdown. **Час ніколи не «откатується» при рестарті.**
+- Контроль: `GET /api/sim/time`, `POST /api/sim/speed`, `/skip`, `/generate_history {days}` (промотувати + одразу прогнати AI-задачі дня), `/scenario/stay_home {date}` (демо арбітра).
+
+## 4. Девайси: плагін-архітектура (`app/devices/`)
+
+- `BaseDevice` (ABC): `initial_state()`, `apply_action(action, params, now)`, `tick(now, minutes, ambient)`, клас-атрибути `type/display/sensitive/manifest`.
+- `@register("boiler")` → `REGISTRY`; `manifests()` віддає JSON для UI/валідатора/LLM.
+- **Маніфест — єдине джерело правди для трьох споживачів**: `rules/validator.py` (дія/параметри існують), фронтенд (кнопки карток), `ai/tools.py` (що дозволено LLM).
+- Реалізовані типи: `boiler`, `heater`, `light`, `smart_plug`, `coffee`, `washer`, `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor`, `temp_sensor`, `energy_meter`, `water_meter`.
+- Новий тип = один файл у `devices/` (скіл **create-device**).
+
+### Маніфест (Boiler)
+
+```json
+{
+  "type": "boiler",
+  "state": {
+    "power": {"type": "enum", "values": ["on", "off"]},
+    "mode": {"type": "enum", "values": ["eco", "boost", "off"]},
+    "target_c": {"type": "number", "min": 30, "max": 85},
+    "temp_c": {"type": "number", "readonly": true}
+  },
+  "actions": {
+    "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
+    "set_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
+    "turn_on": {"params": {}}, "turn_off": {"params": {}}
+  },
+  "telemetry": ["temp_c", "power_w"]
+}
+```
+
+`smart_lock` позначено `"sensitive": true`, дія `unlock` має `"requires": "unlock"` — окремий гранулярний дозвіл.
+
+## 5. Симулятор (`app/simulator/`)
+
+- `engine.py`: тік = occupants.step → фізика всіх девайсів → dirty-персист у `devices.state` → кВт·год акумулюються у 5-хвилинні відліки `resource_usage` з ціною за тарифом на момент ts; WS-пуш `tick`/`device_state`.
+- `occupants.py`: детерміновані сценарії буддень/вихідний з jitter ±5 хв (hash дати) — сирова поведінка для звич. `leave`/`return` керують `presence_hall`. П'ятниця: plug_tv «забувають» (сценарій для звіту).
+- `tariffs.py`: вікна у хвилинах доби (нині: ніч 0.45 / день 0.85 PLN/кВт·год; вода 0.012 PLN/л).
+- Фізика бойлера (перевірена): ΔT/хв = P·60/(c·V) → 2000 Вт ≈ +0.36°C/хв на 80 л; охолодження Ньютона k=0.05/год; водорозбір — зважене змішування з холодною.
+
+## 6. Правила: контракт і рушій (`app/rules/`)
+
+### JSON-контракт
+
+```json
+{
+  "id": "rule_eco_leave",
+  "name": "Економія вдень (робочий день)",
+  "type": "dynamic",                     // mandatory | dynamic
+  "origin": "user",                      // user | habit | mode | optimizer | calendar
+  "created_by": 1,
+  "trigger": {"kind": "time", "cron": "0 10 * * 1-5"},   // або
+  // {"kind": "telemetry", "device": "boiler_bath", "field": "temp_c", "op": "gt", "value": 85}
+  "conditions": [{"device": "x", "field": "power", "op": "eq", "value": "on"}],
+  "actions": [{"device": "boiler_bath", "action": "set_mode", "params": {"mode": "off"}}],
+  "context_guard": {                      // тільки dynamic
+    "expect": [{"device": "presence_hall", "field": "presence", "op": "eq", "value": "away"}]
+  },
+  "on_mismatch": "arbitrate",            // arbitrate | skip
+  "validity": {"date": "2026-12-04"},    // calendar-оверайди на конкретну дату
+  "priority": 10, "is_active": true
+}
+```
+
+### Потік виконання (усі кроки без LLM, крім останнього)
+
+1. Кожна віртуальна хвилина: time-тригери через `croniter`, телеметрія-тригери з cooldown 10 хв.
+2. `validity.date` не збігається → тихо ігнорується (одноразові правила).
+3. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
+4. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
+5. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
+6. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
+
+**Валідатор** (`validator.py`) — єдиний шлях у таблицю `rules` (API, чат-інструмент `create_rule`, прийняття звича, calendar-пропозиція): девайс існує · дія/параметри з маніфесту · cron парситься · **RBAC автора**: `created_by` має право `control`/`unlock` на кожен девайс у actions.
+
+## 7. ШІ-харнес — OpenCode API (`app/ai/llm.py`)
+
+```
+POST /api/experimental/generate/text
+  {"prompt": "...", "model": {"id": "glm-5.3", "providerID": "opencode-go"}}
+→ {"data": {"text": "..."}}
+```
+
+- **Транспорт авто**: якщо задано `OPENCODE_BASE_URL`+`OPENCODE_API_TOKEN` → прямий HTTP; інакше → `opencode api post ... --data '<json>'` через subprocess (CLI сам робить discovery+auth — перевірено; ~200 мс накладних).
+- Дискавері URL для діагностики: `opencode service status`.
+- **Structured outputs поверх текстового API**: `generate_json(prompt, PydanticModel)` → витяг JSON (`_extract_json`, знімає ```-fence) → `model_validate` → 1 авто-retry з текстом помилки. Схеми — `app/ai/schemas.py` (`ArbitrationDecision`, `HabitSuggestion`, `ChatTurn`, `DailySummaryText`, `CalendarProposalOut`, `RuleDraft`).
+- Лічильник `calls/tokens_est/errors`; cooldown 5 хв після першої помилки (`available=False`) — усі модулі мають детермінований fallback (арбітр → ask_user; майнер → шаблонна чернетка; чат → «AI офлайн»).
+- Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик). Під час `fast` промотування — скип LLM-задач.
+
+## 8. RBAC (`app/security/`)
+
+- Модель: рядки `permissions(user_id, resource, actions[])`. Ресурси: `device:<id>` · `room:<id>` (покриває девайси кімнати) · `module:rules` · `module:finance` · `*`. Дії: `control` · `read` · `create_rule` · `unlock` · `*`. Default deny; Owner має `('*','*')`.
+- **Три рубежі**: (1) API-dep `require_perm` (403 до бізнес-логіки); (2) валідатор правил (не впустить правило з девайсами поза правами автора); (3) чат: system-prompt містить лише дозволені девайси/дії, а кожен tool-handler перевіряє право ще раз — галюцинація виклику забороненого інструмента відбивається бекендом, модель чесно пояснює відмову.
+- Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня).
+- Auth демо: заголовок `X-User-Id` (перемикач у шапці UI). Задача E3 — замінити на токени.
+
+## 9. Оптимізатор (`app/optimizer/`)
+
+- Термомодель: `kwh = c·V·ΔT/3600` (η=0.98), час нагріву з P, охолодження k=0.05/год.
+- Планувальник (03:00): знайти найдешевше вікно [попит−8год … попит−τнагрів−10хв] (крок 15 хв) перед ранковим попитом (06:30) → створити **mandatory-правило** з `validity={date}` і рядок у `optimizer_plans` (expected_saving_pln + пояснення «Бойлер увімкнеться о 03:20 (0.45 PLN/кВт·год) на 45 хв — заощадить ~2.40 PLN»).
+- Виконання — детерміністичне; при спрацюванні правило списує економію в `savings_log` (банер UI «−2.40 PLN»).
+
+## 10. Календар (`app/calendar/`)
+
+`sync_ics` читає `backend/demo/mock_calendar.ics` (сумісно з Google/Apple експортом) у `calendar_events`; job 12:00 для подій без пропозицій створює `calendar_proposals` (детермінована чернетка правила-оверайда на дату події + LLM-пояснення). Прийняття → валідатор → правило `origin='calendar'` з `validity.date`.
+
+## 11. Схема БД (SQLite, `app/models.py`)
+
+```mermaid
+erDiagram
+    USER ||--o{ PERMISSION : granted
+    USER ||--o{ RULE : creates
+    USER ||--o{ CHAT_MESSAGE : writes
+    ROOM ||--o{ DEVICE : contains
+    DEVICE ||--o{ EVENT_LOG : emits
+    DEVICE ||--o{ RESOURCE_USAGE : consumes
+    RULE ||--o{ RULE_EXECUTION : runs
+    RULE ||--o{ ARBITRATION_REQUEST : raises
+    ARBITRATION_REQUEST ||--o{ QUICK_PROMPT : asks
+    HABIT_PROPOSAL ||--o{ RULE : compiles_to
+    CALENDAR_PROPOSAL ||--o{ RULE : compiles_to
+    CALENDAR_EVENT ||--o{ CALENDAR_PROPOSAL : triggers
+    OPTIMIZER_PLAN ||--o{ SAVINGS_LOG : yields
+```
+
+| Таблиця | Ключові поля | Призначення |
+|---|---|---|
+| `users` | name, display_name, role(owner/member/guest) | мешканці |
+| `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
+| `homes`, `rooms` | name | один дім, 5 кімнат |
+| `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
+| `event_log` | ts, device_id, kind(action/presence/water_draw), payload, source(user/rule/sim/optimizer/ai) | сирова поведінка для дайджесту |
+| `tariffs` | kind(kwh/liters), starts_min, ends_min, price | вікна хвилин доби |
+| `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
+| `rules` | type, origin, created_by, trigger/conditions/actions/context_guard[JSON], on_mismatch, validity, priority, is_active | правила = ДАНІ |
+| `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed), detail | доказ детермінізму |
+| `arbitration_requests` | expected, observed, decision, decided_by, status | робота арбітра |
+| `quick_prompts` | question, options, answer, status | «в один клік» |
+| `habit_proposals` | pattern, explanation, confidence, suggested_rule, status, accepted_as | звича-пропозиції |
+| `daily_summaries` | date, digest (ДО LLM), summary_text, tokens_spent | підсумки дня |
+| `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
+| `optimizer_plans` | window_start/end, expected_saving_pln, status, explanation | вікна оптимізатора |
+| `chat_messages` | user_id, role, content, tool_calls | чат |
+| `calendar_events`, `calendar_proposals` | title/starts_at; proposed_rule, status | .ics + пропозиції |
+| `sim_state` | key/value | персист віртуального часу |
+
+## 12. Карта API (всі під префіксом /api, авторизація через X-User-Id)
+
+| Метод, шлях | Право | Призначення |
+|---|---|---|
+| GET /auth/users, /auth/me | — | список користувачів, свої права |
+| PATCH /auth/permissions | owner | зміна прав |
+| GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
+| GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
+| POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
+| GET/POST/PATCH/DELETE /rules, POST /rules/validate, GET /rules/{id}/executions | module:rules create_rule | правила |
+| GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools) |
+| GET /chat/prompts, POST /chat/prompts/{id}/answer | — | арбітр «в один клік» |
+| GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
+| POST /habits/run-daily | — | форс-прогін AI-задач дня |
+| GET /savings, GET /reports/weekly | module:finance read | **ізольований модуль** |
+| GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | — | календар |
+| GET /sim/time, POST /sim/speed, /sim/skip, /sim/generate_history, /sim/scenario/stay_home | — | Time Machine |
+| WS /ws | — | snapshot + події дому |
+
+## 13. Що вже верифіковано смоук-тестами
+
+1. Правило `eco_leave` виконалось рівно о 10:00 буднього дня, `rule_executions.status=executed`, **ai.calls=0**.
+2. Чат-керування: промпт → LLM → `control_device` → світло ввімкнено (5.5 с, кінцевий ланцюжок OpenCode API → FastAPI → движок).
+3. Аліса → «скільки витратили?» → чесна відмова (фінанси поза правами). Марк → «відчини двері» → відмова (девайс поза правами). API-рівень: 403 на `/savings`, `/devices/smart_lock_door/action`.
+4. Персист часу: graceful stop → рестарт → продовження з 22:20.
+5. Фізика: boost 2000 Вт → +0.36°C/хв (збіг з формулою).

@@ -1,0 +1,241 @@
+"""Усі таблиці БД в одному файлі — див. docs/SPEC.md (розділ 'Схема БД').
+
+Доменна домовленість: home_id скрізь = 1 (один будинок на демо-інсталяцію).
+"""
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ---------- Користувачі та RBAC ----------
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    display_name: Mapped[str] = mapped_column(String(64))
+    role: Mapped[str] = mapped_column(String(16), default="member")  # owner | member | guest
+
+
+class Permission(Base):
+    """Гранулярні дозволи. resource: 'device:<id>' | 'room:<id>' | 'module:rules'
+    | 'module:finance' | '*' ; actions: список, напр. ["control","read"] або ["*"]."""
+    __tablename__ = "permissions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    resource: Mapped[str] = mapped_column(String(64))
+    actions: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# ---------- Дім ----------
+
+class Home(Base):
+    __tablename__ = "homes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), default="Home")
+
+
+class Room(Base):
+    __tablename__ = "rooms"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    home_id: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(32))
+
+
+class Device(Base):
+    __tablename__ = "devices"
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)  # 'boiler_bath'
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id"))
+    type: Mapped[str] = mapped_column(String(32))  # 'boiler' -> DeviceRegistry
+    name: Mapped[str] = mapped_column(String(64))
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# ---------- Телеметрія ----------
+
+class EventLog(Base):
+    """Дискретні події (дії, присутність, водорозбір). Живе тут для AI-дайджесту/майнера."""
+    __tablename__ = "event_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    device_id: Mapped[str] = mapped_column(String(48), index=True)
+    kind: Mapped[str] = mapped_column(String(32))   # action | presence | water_draw | state
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(16))  # user | rule | sim | optimizer | ai | system
+
+
+class Tariff(Base):
+    """Тарифи як вікна хвилин доби. kind: 'kwh' | 'liters'."""
+    __tablename__ = "tariffs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    starts_min: Mapped[int] = mapped_column(Integer)  # 0..1439
+    ends_min: Mapped[int] = mapped_column(Integer)
+    price: Mapped[float] = mapped_column(Float)      # PLN за одиницю
+
+
+class ResourceUsage(Base):
+    """5-хвилинні відліки лічильників + вартість за тарифом на момент ts."""
+    __tablename__ = "resource_usage"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    device_id: Mapped[str | None] = mapped_column(String(48), nullable=True)  # None = загальнодомове
+    kind: Mapped[str] = mapped_column(String(8))     # kwh | liters
+    amount: Mapped[float] = mapped_column(Float)
+    cost_pln: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+
+
+# ---------- Правила ----------
+
+class Rule(Base):
+    """Правило = ДАНІ, не код. Див. контракт у docs/SPEC.md."""
+    __tablename__ = "rules"
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    home_id: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(128))
+    type: Mapped[str] = mapped_column(String(16))     # mandatory | dynamic
+    origin: Mapped[str] = mapped_column(String(16))   # user | habit | mode | optimizer | calendar
+    created_by: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    mode: Mapped[str | None] = mapped_column(String(64), nullable=True)  # група "Режим"
+    trigger: Mapped[dict] = mapped_column(JSON)
+    conditions: Mapped[list] = mapped_column(JSON, default=list)
+    actions: Mapped[list] = mapped_column(JSON, default=list)
+    context_guard: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # тільки dynamic
+    on_mismatch: Mapped[str] = mapped_column(String(16), default="arbitrate")
+    validity: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {"date":"2026-12-04"} для calendar
+    priority: Mapped[int] = mapped_column(Integer, default=10)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    explanation: Mapped[str] = mapped_column(String(256), default="")
+
+
+class RuleExecution(Base):
+    """Доказ детермінізму: лог кожного спрацювання (включно зі skip)."""
+    __tablename__ = "rule_executions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    rule_id: Mapped[str] = mapped_column(String(48), index=True)
+    status: Mapped[str] = mapped_column(String(16))   # executed | skipped | arbitrated | delayed
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ArbitrationRequest(Base):
+    __tablename__ = "arbitration_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    rule_id: Mapped[str] = mapped_column(String(48))
+    expected: Mapped[dict] = mapped_column(JSON)
+    observed: Mapped[dict] = mapped_column(JSON)
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)  # execute|skip|delay|ask_user
+    reason: Mapped[str] = mapped_column(String(512), default="")
+    decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+
+
+class QuickPrompt(Base):
+    """Інтерактивне питання арбітра «в один клік»."""
+    __tablename__ = "quick_prompts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    arbitration_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    question: Mapped[str] = mapped_column(String(512))
+    options: Mapped[list] = mapped_column(JSON, default=list)  # [{"label","value"}]
+    answer: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | answered
+
+
+# ---------- Звича / AI ----------
+
+class HabitProposal(Base):
+    __tablename__ = "habit_proposals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    home_id: Mapped[int] = mapped_column(Integer, default=1)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    pattern: Mapped[dict] = mapped_column(JSON)          # сировий патерн від майнера
+    explanation: Mapped[str] = mapped_column(String(512))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    source_days: Mapped[list] = mapped_column(JSON, default=list)
+    suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
+
+
+class DailySummary(Base):
+    __tablename__ = "daily_summaries"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    date: Mapped[str] = mapped_column(String(10), index=True)  # '2026-12-04'
+    digest: Mapped[dict] = mapped_column(JSON, default=dict)   # компактне зведення ДО LLM
+    summary_text: Mapped[str] = mapped_column(String(2048), default="")
+    tokens_spent: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SavingsLog(Base):
+    """Live Feedback: конкретний внесок моделі з поясненням."""
+    __tablename__ = "savings_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    device_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    what: Mapped[str] = mapped_column(String(256))
+    saved_kwh: Mapped[float] = mapped_column(Float, default=0.0)
+    saved_liters: Mapped[float] = mapped_column(Float, default=0.0)
+    saved_pln: Mapped[float] = mapped_column(Float, default=0.0)
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+
+
+class OptimizerPlan(Base):
+    __tablename__ = "optimizer_plans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime)
+    device_id: Mapped[str] = mapped_column(String(48))
+    window_start: Mapped[datetime] = mapped_column(DateTime)
+    window_end: Mapped[datetime] = mapped_column(DateTime)
+    expected_saving_pln: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(16), default="planned")  # planned|done|skipped
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+
+
+# ---------- Чат і календар ----------
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime)
+    role: Mapped[str] = mapped_column(String(16))       # user | assistant
+    content: Mapped[str] = mapped_column(String(4096))
+    tool_calls: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+
+class CalendarEvent(Base):
+    __tablename__ = "calendar_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(256))
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    source: Mapped[str] = mapped_column(String(16), default="ics")  # ics | mock
+
+
+class CalendarProposal(Base):
+    __tablename__ = "calendar_proposals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(Integer, ForeignKey("calendar_events.id"))
+    explanation: Mapped[str] = mapped_column(String(512))
+    proposed_rule: Mapped[dict] = mapped_column(JSON)   # правило-оверайд на конкретну дату
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+
+
+# ---------- стан симулятора ----------
+
+class SimState(Base):
+    """Ключ-значення: збереження віртуального часу/швидкості між рестартами."""
+    __tablename__ = "sim_state"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(64))

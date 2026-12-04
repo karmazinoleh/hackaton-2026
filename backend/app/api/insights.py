@@ -1,0 +1,161 @@
+"""Звича, звіти, календар, статистика ШІ. Фінансові ендпоінти ізольовані RBAC."""
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from ..db import get_db
+from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
+                       Rule, SavingsLog, User)
+from ..metrics.collect import weekly_report
+from ..rules.validator import validate_rule
+from ..security.deps import get_current_user, require_perm
+from ..security.rbac import has_perm
+
+router = APIRouter(prefix="/api", tags=["insights"])
+
+
+# ---------- звича ----------
+
+@router.get("/habits/proposals")
+def proposals(db=Depends(get_db)):
+    rows = (db.query(HabitProposal).order_by(HabitProposal.id.desc()).limit(30).all())
+    return [{"id": p.id, "pattern": p.pattern, "explanation": p.explanation,
+             "confidence": p.confidence, "source_days": p.source_days,
+             "suggested_rule": p.suggested_rule, "status": p.status,
+             "accepted_as": p.accepted_as, "created": p.created} for p in rows]
+
+
+class AcceptIn(BaseModel):
+    as_type: str  # mandatory | dynamic
+
+
+@router.post("/habits/proposals/{pid}/accept")
+def accept(pid: int, body: AcceptIn, request: Request,
+           user: User = Depends(get_current_user), db=Depends(get_db)):
+    p = db.get(HabitProposal, pid)
+    if not p or p.status != "pending":
+        raise HTTPException(404, "proposal not pending")
+    draft = dict(p.suggested_rule)
+    draft["type"] = body.as_type
+    if body.as_type == "mandatory":
+        draft["context_guard"] = None
+    ok, errors = validate_rule(db, draft, user)
+    if not ok:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
+    import re, time
+    rid = re.sub(r"[^a-z0-9]+", "_", draft["name"].lower()).strip("_")[:40] or "habit"
+    rule = Rule(id=f"habit_{rid}_{int(time.time() * 1000) % 100000}",
+                name=draft["name"], type=draft["type"], origin="habit",
+                created_by=user.id, trigger=draft.get("trigger", {}),
+                conditions=draft.get("conditions", []), actions=draft.get("actions", []),
+                context_guard=draft.get("context_guard"),
+                explanation=draft.get("explanation", ""))
+    db.add(rule)
+    p.status, p.accepted_as = "accepted", body.as_type
+    db.commit()
+    request.app.state.rt.hub.broadcast_sync("rule_created",
+                                            {"id": rule.id, "name": rule.name,
+                                             "origin": "habit"})
+    return {"ok": True, "rule_id": rule.id}
+
+
+@router.post("/habits/proposals/{pid}/reject")
+def reject(pid: int, db=Depends(get_db)):
+    p = db.get(HabitProposal, pid)
+    if p:
+        p.status = "rejected"
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/habits/summaries")
+def summaries(days: int = 7, request: Request = None, db=Depends(get_db)):
+    rt = request.app.state.rt if request else None
+    rows = (db.query(DailySummary).order_by(DailySummary.date.desc())
+            .limit(days).all())
+    return {"days": [{"date": r.date, "text": r.summary_text} for r in rows],
+            "ai_stats": rt.llm.stats() if rt else {}}
+
+
+@router.post("/habits/run-daily")
+async def run_daily(request: Request, db=Depends(get_db)):
+    """Демо-кнопка: прогнати вечірній job (дайджест + звича + оптимізатор)."""
+    import asyncio
+    from ..ai.daily import make_daily_summary
+    from ..ai.miner import run_daily_mining
+    from ..optimizer.planner import run_plan_job
+    rt = request.app.state.rt
+    now = rt.clock.now()
+    await asyncio.to_thread(run_plan_job, now)
+    await asyncio.to_thread(make_daily_summary, db, rt.llm, now)
+    await asyncio.to_thread(run_daily_mining, db, rt.llm, now)
+    rt.jobs.run_daily_now(now)
+    return {"ok": True}
+
+
+# ---------- фінанси (ізольований модуль) ----------
+
+@router.get("/savings")
+def savings(user: User = Depends(require_perm("module:finance", "read")),
+            db=Depends(get_db)):
+    rows = db.query(SavingsLog).order_by(SavingsLog.id.desc()).limit(50).all()
+    return {"total_pln": round(sum(r.saved_pln for r in rows), 2),
+            "events": [{"ts": r.ts, "device_id": r.device_id, "what": r.what,
+                        "saved_pln": r.saved_pln, "saved_kwh": r.saved_kwh,
+                        "explanation": r.explanation} for r in rows]}
+
+
+@router.get("/reports/weekly")
+def weekly(request: Request,
+           user: User = Depends(require_perm("module:finance", "read")),
+           db=Depends(get_db)):
+    return weekly_report(db, request.app.state.rt.clock.now())
+
+
+# ---------- календар ----------
+
+@router.get("/calendar/events")
+def calendar_events(db=Depends(get_db)):
+    rows = db.query(CalendarEvent).order_by(CalendarEvent.starts_at).limit(30).all()
+    return [{"id": e.id, "title": e.title, "starts_at": e.starts_at,
+             "ends_at": e.ends_at} for e in rows]
+
+
+@router.get("/calendar/proposals")
+def calendar_proposals(db=Depends(get_db)):
+    rows = (db.query(CalendarProposal)
+            .order_by(CalendarProposal.id.desc()).limit(20).all())
+    return [{"id": p.id, "explanation": p.explanation, "proposed_rule": p.proposed_rule,
+             "status": p.status, "event_id": p.event_id} for p in rows]
+
+
+@router.post("/calendar/proposals/{pid}/accept")
+def accept_calendar(pid: int, request: Request,
+                    user: User = Depends(get_current_user), db=Depends(get_db)):
+    p = db.get(CalendarProposal, pid)
+    if not p or p.status != "pending":
+        raise HTTPException(404, "proposal not pending")
+    draft = dict(p.proposed_rule)
+    ok, errors = validate_rule(db, draft, user)
+    if not ok:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
+    import re, time
+    rid = re.sub(r"[^a-z0-9]+", "_", draft["name"].lower()).strip("_")[:40] or "cal"
+    rule = Rule(id=f"cal_{rid}_{int(time.time() * 1000) % 100000}",
+                name=draft["name"], type=draft.get("type", "dynamic"),
+                origin="calendar", created_by=user.id,
+                trigger=draft.get("trigger", {}), conditions=[],
+                actions=draft.get("actions", []), context_guard=None,
+                validity=draft.get("validity"), explanation=draft.get("explanation", ""))
+    db.add(rule)
+    p.status = "accepted"
+    db.commit()
+    return {"ok": True, "rule_id": rule.id}
+
+
+@router.post("/calendar/proposals/{pid}/reject")
+def reject_calendar(pid: int, db=Depends(get_db)):
+    p = db.get(CalendarProposal, pid)
+    if p:
+        p.status = "rejected"
+        db.commit()
+    return {"ok": True}

@@ -1,0 +1,97 @@
+"""Валідатор правил: JSON <-> маніфести девайсів + RBAC автора.
+
+Викликається з ЧОТИРЬОХ місць: API, чат (tool create_rule), прийняття звича,
+прийняття calendar-пропозиції. Єдиний шлях до таблиці rules — через цей валідатор.
+"""
+from datetime import datetime
+
+from croniter import croniter
+from sqlalchemy.orm import Session
+
+from ..devices import REGISTRY
+from ..models import Device, User
+from ..security.rbac import has_perm, required_action_for
+
+
+def _check_params(spec: dict, params: dict, errors: list, prefix: str) -> None:
+    for k, p in (spec or {}).items():
+        if k not in params:
+            errors.append(f"{prefix}: відсутній параметр '{k}'")
+            continue
+        v, pv = params[k], p
+        if pv.get("type") == "enum" and v not in pv.get("values", []):
+            errors.append(f"{prefix}: '{k}'='{v}' поза допустимими {pv.get('values')}")
+        if pv.get("type") == "number":
+            try:
+                fv = float(v)
+                if "min" in pv and fv < pv["min"]:
+                    errors.append(f"{prefix}: '{k}'<{pv['min']}")
+                if "max" in pv and fv > pv["max"]:
+                    errors.append(f"{prefix}: '{k}'>{pv['max']}")
+            except (TypeError, ValueError):
+                errors.append(f"{prefix}: '{k}' не число")
+
+
+def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    rtype = rule.get("type")
+    if rtype not in ("mandatory", "dynamic"):
+        errors.append("type має бути mandatory|dynamic")
+
+    trig = rule.get("trigger") or {}
+    if trig.get("kind") == "time":
+        try:
+            croniter(trig.get("cron", ""), datetime.now())
+        except Exception:
+            errors.append("trigger.cron невалідний")
+    elif trig.get("kind") == "telemetry":
+        _validate_device_ref(db, trig, errors, "trigger.device")
+    else:
+        errors.append("trigger.kind має бути time|telemetry")
+
+    # умови
+    for i, c in enumerate(rule.get("conditions") or []):
+        pre = f"conditions[{i}]"
+        if not _validate_device_ref(db, c, errors, f"{pre}.device"):
+            continue
+        if c.get("op") not in {"eq", "ne", "gt", "lt", "gte", "lte", "in"}:
+            errors.append(f"{pre}.op невалідний")
+
+    # context_guard (тільки dynamic)
+    guard = rule.get("context_guard")
+    if guard:
+        if rtype != "dynamic":
+            errors.append("context_guard допустимий лише для dynamic-правил")
+        for i, e in enumerate(guard.get("expect", [])):
+            _validate_device_ref(db, e, errors, f"context_guard.expect[{i}].device")
+
+    # дії + RBAC автора
+    if not rule.get("actions"):
+        errors.append("actions порожні")
+    for i, a in enumerate(rule.get("actions") or []):
+        pre = f"actions[{i}]"
+        dev_id = a.get("device")
+        row = db.query(Device).get(dev_id) if dev_id else None
+        if not row:
+            errors.append(f"{pre}: девайс '{dev_id}' не існує в БД")
+            continue
+        m = REGISTRY[row.type].manifest
+        spec = (m.get("actions") or {}).get(a.get("action", ""))
+        if spec is None:
+            errors.append(f"{pre}: дія '{a.get('action')}' не існує для {row.type}")
+            continue
+        _check_params(spec.get("params"), a.get("params") or {}, errors, pre)
+        need = required_action_for(db, dev_id, a["action"], REGISTRY[row.type].capability())
+        if not has_perm(db, user.id, f"device:{dev_id}", need):
+            errors.append(f"RBAC: у '{user.display_name}' нема права '{need}' "
+                          f"на девайс '{dev_id}'")
+    return len(errors) == 0, errors
+
+
+def _validate_device_ref(db: Session, node: dict, errors: list, path: str) -> bool:
+    dev_id = node.get("device")
+    row = db.query(Device).get(dev_id) if dev_id else None
+    if not row:
+        errors.append(f"{path}: девайс '{dev_id}' не існує в БД")
+        return False
+    return True
