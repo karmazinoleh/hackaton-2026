@@ -137,11 +137,15 @@ class WashingMachine(BaseDevice):
     }
 
     def initial_state(self) -> dict:
-        return {"power": "off", "running": False, "minutes_left": 0, "power_w": 0}
+        return {"power": "off", "running": False, "minutes_left": 0, "power_w": 0,
+                "last_wash_date": None}
 
     def apply_action(self, action: str, params: dict, now: datetime) -> None:
         if action == "start_wash":
-            self._set(power="on", running=True, minutes_left=float(params["program_minutes"]))
+            # гвард-дедуп (E5): оптимізатор і сценарій жильців не мусять
+            # запускати друге прання того ж дня
+            self._set(power="on", running=True, minutes_left=float(params["program_minutes"]),
+                      last_wash_date=now.date().isoformat())
         elif action == "turn_off":
             self._set(power="off", running=False, minutes_left=0)
         else:

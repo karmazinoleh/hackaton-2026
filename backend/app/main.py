@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
-from .api import auth, chat, devices, insights, rules, sim
+from .api import auth, chat, devices, economy, insights, rules, sim
 from .config import settings
 from .db import SessionLocal, engine
 from .jobs import Jobs
@@ -24,6 +24,7 @@ async def lifespan(app: FastAPI):
         from .models import User
         if db.query(User).first() is None:
             seed_mod.seed_all(db)
+        seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
     finally:
         db.close()
     rt = Runtime()
@@ -65,3 +66,4 @@ app.include_router(rules.router)
 app.include_router(chat.router)
 app.include_router(insights.router)
 app.include_router(sim.router)
+app.include_router(economy.router)

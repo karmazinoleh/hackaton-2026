@@ -106,6 +106,10 @@ class Occupants:
         elif name == "shower":
             eng.sim_water_draw(float(arg), now)
         elif name == "washer":
+            # E5 гвард-дедуп: якщо оптимізатор уже виправ сьогодні — не дублюємо
+            w = eng.devices["washer_bath"]
+            if w.state.get("last_wash_date") == now.date().isoformat():
+                return
             eng.do_action(arg, "start_wash", {"program_minutes": 90}, now, source="sim")
         elif name == "return":
             eng.sim_presence("home", now)

@@ -1,0 +1,76 @@
+"""Спільні хелпери слотів (без БД-логіки). Використовують планувальник, бенчмарк і API.
+
+Слот — {"starts_min": int, "ends_min": int, "price" | "price_pln_kwh": float}.
+Смуги плану МУСЯТЬ покривати 1440 хвилин без перерв і перекриттів
+(перевіряється при сіді та при switch — див. FEATURES E1 «Камені»).
+"""
+from sqlalchemy.orm import Session
+
+from ..models import Tariff
+
+
+def _price(s: dict) -> float:
+    return float(s.get("price", s.get("price_pln_kwh", 0.0)))
+
+
+def price_at(slots: list[dict], minute: int) -> float | None:
+    """Ціна за хвилиною доби. None -> хвилина не покрита смугами плану."""
+    m = minute % 1440
+    for s in slots:
+        if s["starts_min"] <= m < s["ends_min"]:
+            return _price(s)
+    return None
+
+
+def check_slots_cover(slots: list[dict]) -> list[str]:
+    """Помилки покриття доби (1440 хв) людською мовою. Порожній список = все гаразд."""
+    if not slots:
+        return ["Смуги плану не задані"]
+    errors: list[str] = []
+    cur = 0
+    for s in sorted(slots, key=lambda x: x["starts_min"]):
+        if s["starts_min"] > cur:
+            errors.append(f"Діра {cur}–{s['starts_min']} хв не покрита смугою")
+        elif s["starts_min"] < cur:
+            errors.append(f"Перекриття смуг на {s['starts_min']} хв")
+        cur = max(cur, s["ends_min"])
+    if cur < 1440:
+        errors.append(f"Діра {cur}–1440 хв не покрита смугою")
+    if cur > 1440:
+        errors.append("Смуга виходить за межі доби (ends_min > 1440)")
+    return errors
+
+
+def slots_from_tariffs(db: Session) -> list[dict]:
+    """kwh-тарифи як слоти (для планувальника і дефолтів пісочниці)."""
+    rows = db.query(Tariff).filter(Tariff.kind == "kwh").order_by(Tariff.starts_min).all()
+    return [{"starts_min": r.starts_min, "ends_min": r.ends_min, "price": r.price}
+            for r in rows]
+
+
+def heating_cost_pln(start_abs_min: int, tau_min: float, watts: float,
+                     slots: list[dict]) -> tuple[float | None, dict[float, float]]:
+    """Чесна вартість нагрівного вікна: 5-хвилинні чанки ГЛОБАЛЬНОЇ сітки, ціна
+    чанка на момент фіксу — дзеркало _flush_usage лічильника (engine.py), а не
+    «ціна старту × все кВт·год» (яка брехала при перетині тарифної межі).
+
+    start_abs_min — хвилина доби старту (можливо від'ємна: перехід доби).
+    -> (cost_pln | None, {price: kWh}) — None, якщо вікно вийшло за покриття плану.
+    """
+    cost = 0.0
+    breakdown: dict[float, float] = {}
+    kwh_per_min = watts / 60.0 / 1000.0
+    m = float(start_abs_min)
+    remaining = float(tau_min)
+    while remaining > 1e-9:
+        nxt = (int(m // 5) + 1) * 5          # кінець поточного чанка сітки
+        chunk = min(nxt - m, remaining)
+        p = price_at(slots, nxt)              # ціна на момент фіксу чанка
+        if p is None:
+            return None, {}
+        kwh = kwh_per_min * chunk
+        cost += kwh * p
+        breakdown[p] = breakdown.get(p, 0.0) + kwh
+        m += chunk
+        remaining -= chunk
+    return round(cost, 2), breakdown
