@@ -13,7 +13,7 @@
                                                   context_guard?, explanation?}}
 """
 import re
-import time
+import uuid
 
 from sqlalchemy.orm import Session
 
@@ -78,8 +78,12 @@ def validate_operations(db: Session, user: User,
             merged["actions"] = fill_action_defaults(db, merged["actions"])
             ok, errs = validate_rule(db, merged, user)
             errors.extend(f"{pre}: {e}" for e in errs)
+            # changes зберігаємо в normalized, щоб accept міг пере-злити їх з
+            # актуальним станом правила (правило могли змінити між пропозицією
+            # і підтвердженням) і повторно валідувати тим самим шляхом
             normalized.append({"op": "update", "rule_id": rid,
-                               "name": row.name, "merged": merged})
+                               "name": row.name, "changes": changes,
+                               "merged": merged})
         else:
             errors.append(f"{pre}.op: create | update")
 
@@ -87,8 +91,10 @@ def validate_operations(db: Session, user: User,
 
 
 def _slug(name: str) -> str:
+    """Колізіє-стійкий id: кириличні назви все одно стають 'rule', а пакет
+    створює кілька правил за одну мілісекунду -> uuid-суфікс замість часу."""
     s = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "rule"
-    return f"{s}_{int(time.time() * 1000) % 100000}"
+    return f"{s}_{uuid.uuid4().hex[:8]}"
 
 
 def apply_operations(db: Session, rt, user: User, mode_name: str,
