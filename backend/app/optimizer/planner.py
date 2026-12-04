@@ -191,17 +191,19 @@ def plan_boiler(db: Session, now: datetime) -> OptimizerPlan | None:
     day_price = price_at(slots, (demand_min - 30) % 1440)
     if day_price is None:
         day_price = 0.85
-    baseline = round(day_price * sim["kwh"], 2)
-    saved = round(baseline - best["cost_pln"], 2)
+    # симетрична база (однаковий kwh) — на однотарифному плані різниця = 0
+    saved = round((day_price - best["price"]) * sim["kwh"], 2)
     if saved <= 0:
         # план не економить (напр., однотарифний G11) — не нав'язуємо, ранковий boost сам впорається
         db.commit()
         return None
+    baseline = round(day_price * sim["kwh"], 2)
 
     best_start = demand_dt - timedelta(minutes=best["start_rel"])
     window_end = best_start + timedelta(minutes=sim["tau_min"])
     explanation = (sim["explanation"] +
-                   f" Економія проти ранкового нагріву ({day_price:.2f} PLN/кВт·год): ~{saved:.2f} PLN.")
+                   f" Економія проти ранкового нагріву ({day_price:.2f} PLN/кВт·год, "
+                   f"~{baseline:.2f} PLN): ~{saved:.2f} PLN.")
 
     owner = db.query(User).filter(User.role == "owner").first()
     cron = f"{best_start.minute} {best_start.hour} * * *"
