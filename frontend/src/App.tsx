@@ -1,79 +1,150 @@
-import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, attachUser, currentToken, logout } from './api/client'
-import Dashboard from './pages/Dashboard'
+import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { api, attachUser, currentToken, logout, MeDto } from './api/client'
+import { LiveProvider, useLive, useSim } from './api/live'
+import { Pix } from './pix'
+import Home from './pages/Home'
+import Plan from './pages/Plan'
+import Room from './pages/Room'
+import Devices from './pages/Devices'
+import Sim from './pages/Sim'
 import Moods from './pages/Moods'
+import Chat from './pages/Chat'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
 import Login from './pages/Login'
-import Chat from './pages/Chat'
 import Stub from './pages/Stub'
 
-type Tab = 'dashboard' | 'moods' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
-
-// Оболонка фундаменту: E3-login (admin) -> перемикач акаунтів (attach) + таби.
-// Реальні сторінки — задачі Аліси (front-end), див. docs/FEATURES.md.
-const OWNERS: Record<Tab, string> = {
-  dashboard: 'фундамент',
-  moods: 'Аліса (A6 — тест настроїв)',
-  chat: 'Олег (Mode Builder) + Аліса (UI)',
-  habits: 'Аліса',
-  rules: 'Аліса',
-  reports: 'Олег',
-  access: 'Олег',
-  playground: 'Олег (E1 пісочниця)',
-  precheck: 'Аліса (A1b — тест пре-чеку)',
-}
-
-const LABELS: Record<Tab, string> = {
-  dashboard: 'dashboard', moods: 'настрої (тест)', chat: 'chat', habits: 'habits',
-  rules: 'rules', reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
-  playground: '⚙️ sandbox',
-}
+// Оболонка FE0: router + pixel-terminal topbar/nav + глобальні банери
+// (арбітр «в один клік», тости економії). Таби RBAC-видимі: «звіти» —
+// лише з module:finance, «доступ» — лише Owner.
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(!!currentToken())
-  const [tab, setTab] = useState<Tab>('dashboard')
-  const { data: users } = useQuery({ queryKey: ['users'], queryFn: () => api.get('/auth/users'), enabled: authed })
-  const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get('/auth/me'), enabled: authed })
-  const { data: sim } = useQuery({ queryKey: ['sim'], queryFn: () => api.get('/sim/time'), refetchInterval: 5000, enabled: authed })
-
   if (!authed) return <Login onLogin={() => setAuthed(true)} />
+  return (
+    <LiveProvider>
+      <Shell />
+    </LiveProvider>
+  )
+}
+
+function Shell() {
+  const { data: users } = useQuery<any[]>({ queryKey: ['users'], queryFn: () => api.get('/auth/users') })
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
+  const { data: sim } = useSim()
+  const { totalW } = useLive()
+
+  const nav = useNavigate()
+
+  const tabs: { to: string; label: string; icon: string; if?: boolean }[] = [
+    { to: '/', label: 'дім', icon: 'home' },
+    { to: '/plan', label: 'план', icon: 'plan' },
+    { to: '/devices', label: 'девайси', icon: 'grid' },
+    { to: '/rules', label: 'правила', icon: 'rule' },
+    { to: '/habits', label: 'звича', icon: 'habit' },
+    { to: '/moods', label: 'настрої', icon: 'mood' },
+    { to: '/chat', label: 'чат', icon: 'chat' },
+    { to: '/calendar', label: 'календар', icon: 'calendar' },
+    { to: '/reports', label: 'звіти', icon: 'wallet', if: me?.permissions.finance },
+    { to: '/access', label: 'доступ', icon: 'user', if: me?.role === 'owner' },
+    { to: '/sim', label: 'час', icon: 'clock' },
+  ]
 
   return (
     <div className="app">
       <div className="topbar">
-        <h1>🏠 Ambient Smart Home</h1>
-        <span className="clock dim">{sim ? String(sim.now) : '…'}</span>
+        <h1>
+          <Pix name="home" state="on" size={18} />
+          AMBIENT <span className="logo-sub">//</span> SMART HOME
+        </h1>
+        <span className="clock dim">{sim ? String(sim.now).slice(5, 16) : '…'}</span>
+        <span className="badge">×{sim?.speed ?? '—'}</span>
+        <span className={`badge${totalW ? ' watts' : ''}`}>
+          {totalW != null ? Math.round(totalW) + ' Вт' : '— Вт'}
+        </span>
         <span className="badge">
           LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
         </span>
         <div className="spacer" />
         <span className="dim">
-          {me ? `акаунт: ${me.display_name} (${me.role})` : '…'}
+          {me ? `${me.display_name} (${me.role})` : '…'}
         </span>
         <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
           {(users ?? []).map((u: any) => (
             <option key={u.id} value={u.id}>{u.display_name}</option>
           ))}
         </select>
-        <button className="logout" onClick={logout}>Вийти</button>
+        <button className="logout" onClick={() => { logout(); nav('/') }}>Вийти</button>
       </div>
 
-      <div className="tabs">
-        {(['dashboard', 'moods', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {LABELS[t]}
-          </button>
+      <div className="nav">
+        {tabs.filter((t) => t.if !== false).map((t) => (
+          <NavLink key={t.to} to={t.to} end={t.to === '/'}
+            className={({ isActive }) => (isActive ? 'active' : '')}>
+            <Pix name={t.icon} state="text" size={14} className="pix" />
+            {t.label}
+          </NavLink>
         ))}
       </div>
 
-      {tab === 'dashboard' ? <Dashboard /> :
-        tab === 'moods' ? <Moods /> :
-        tab === 'chat' ? <Chat /> :
-        tab === 'playground' ? <PlannerPlayground /> :
-        tab === 'precheck' ? <PrecheckTest /> :
-        <Stub tab={tab} owner={OWNERS[tab]} />}
+      <GlobalBanners />
+
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/plan" element={<Plan />} />
+        <Route path="/rooms/:id" element={<Room />} />
+        <Route path="/devices" element={<Devices />} />
+        <Route path="/moods" element={<Moods />} />
+        <Route path="/chat" element={<Chat />} />
+        <Route path="/sim" element={<Sim />} />
+        <Route path="/playground" element={<PlannerPlayground />} />
+        <Route path="/precheck" element={<PrecheckTest />} />
+        <Route path="/rules" element={<Stub tab="rules" owner="Аліса (A1 — редактор правил)" />} />
+        <Route path="/habits" element={<Stub tab="habits" owner="Аліса (A2 — картки звич)" />} />
+        <Route path="/reports" element={<Stub tab="reports" owner="Олег (E1/E4 — економіка)" />} />
+        <Route path="/access" element={<Stub tab="access" owner="Олег (E3 — матриця прав)" />} />
+        <Route path="/calendar" element={<Stub tab="calendar" owner="спільне (календар .ics)" />} />
+        <Route path="*" element={<Stub tab="?" owner="—" />} />
+      </Routes>
+
+      <div className="dev-tools">
+        dev: <a href="/playground">пісочниця планувальника</a> ·{' '}
+        <a href="/precheck">тест пре-чеку</a> ·{' '}
+        <span>сесія: {me ? me.display_name : '…'}</span>
+      </div>
     </div>
+  )
+}
+
+// глобальні банери: sticky-арбітр (quick_prompts «в один клік») і
+// тости економії (savings_log через WS)
+function GlobalBanners() {
+  const { prompt, answerPrompt, dismissPrompt, saved, dismissSaved } = useLive()
+  return (
+    <>
+      {prompt && (
+        <div className="px-banner arb">
+          <b>АРБІТР:</b> {String(prompt.question)}
+          <span className="grow" />
+          {(prompt.options ?? []).map((o) => (
+            <button key={o.value} className="btn ghost"
+              onClick={() => answerPrompt(o.value)}>
+              {o.label}
+            </button>
+          ))}
+          <button className="btn ghost" onClick={dismissPrompt}>пізніше</button>
+        </div>
+      )}
+      {saved && (
+        <div className="px-banner save">
+          <span>💰 {saved.explanation}
+            {saved.saved_pln != null && ` (−${saved.saved_pln} PLN)`}</span>
+          <span className="grow" />
+          <button className="btn ghost" onClick={dismissSaved}>✕</button>
+        </div>
+      )}
+    </>
   )
 }
