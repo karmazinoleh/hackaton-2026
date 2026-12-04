@@ -340,6 +340,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
                         onChange={(e) => changeTarget(i, heatAct, e.target.value)} /> °C
                       {details[i].reaches_target_min
                         ? `, до цілі ~${details[i].reaches_target_min} хв` : ''}
+                      {' '}· горизонт прогнозу до {addTime(time, 180)}
                       {details[i].editTarget !== details[i].target_c &&
                         ' — ціль потрапить у правило (set_target)'}
                     </div>
@@ -414,10 +415,16 @@ function ProposalModal({ proposal, onClose, onDone }: {
 
 /* ---------- «Деталі»: крива нагріву (дзеркало тіку бойлера з бекенду) ---------- */
 
+function addTime(t: string, mins: number): string {
+  const [h, m] = t.split(':').map(Number)
+  const total = (((h * 60 + m + mins) % 1440) + 1440) % 1440
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`
+}
+
 function HeatChart({ p, startLabel, readyMin, readyAt }: {
   p: any; startLabel: string; readyMin: number | null; readyAt: string
 }) {
-  const W = 520, H = 150, PAD = 26
+  const W = 520, H = 170, PAD = 30
   const pts: { min: number; temp_c: number }[] = p.points ?? []
   const xMax = pts[pts.length - 1]?.min ?? 180
   const temps = pts.map((q) => q.temp_c)
@@ -429,28 +436,45 @@ function HeatChart({ p, startLabel, readyMin, readyAt }: {
   const readyPoint = readyMin != null
     ? pts.reduce((a, q) => (Math.abs(q.min - readyMin) < Math.abs(a.min - readyMin) ? q : a), pts[0])
     : null
+  // часова сітка: поділки кожні 30 хв з АБСОЛЮТНИМИ годинниками
+  const step = xMax > 240 ? 60 : 30
+  const ticks: { min: number; label: string }[] = []
+  for (let m = 0; m <= xMax; m += step) ticks.push({ min: m, label: addTime(startLabel, m) })
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 8 }}>
+      {ticks.map((tk) => (
+        <g key={tk.min}>
+          <line x1={x(tk.min)} x2={x(tk.min)} y1={PAD - 8} y2={H - PAD + 4}
+                stroke="var(--line)" strokeDasharray="3 4" strokeWidth={1} />
+          <text x={x(tk.min)} y={H - 8} fontSize={10.5} fill="var(--dim)"
+                textAnchor="middle">{tk.label}</text>
+        </g>
+      ))}
+      <text x={PAD + 2} y={PAD - 12} fontSize={11} fill="var(--dim)">
+        t°C
+      </text>
       <line x1={PAD} x2={W - PAD} y1={y(50)} y2={y(50)} stroke="#c34f4f"
             strokeDasharray="6 4" strokeWidth={1.2} />
       <text x={PAD + 4} y={y(50) - 4} fontSize={11} fill="#c34f4f">
         поріг комфорту 50°C
       </text>
       <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
-      <text x={x(0)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">
-        {startLabel} старт нагріву
-      </text>
+      <circle cx={x(0)} cy={y(pts[0]?.temp_c ?? 40)} r={3.5} fill="var(--accent)" />
       {p.reaches_target_min != null && (
-        <text x={x(p.reaches_target_min) - 30} y={H - 6} fontSize={11} fill="var(--dim)"
-              textAnchor="middle">до {p.target_c}°C ~{p.reaches_target_min}хв</text>
+        <text x={x(p.reaches_target_min)} y={y(p.target_c) + 18} fontSize={11}
+              fill="var(--dim)" textAnchor="middle">
+          до {p.target_c}°C ~{p.reaches_target_min}хв
+        </text>
       )}
       {readyPoint && (
         <>
-          <circle cx={x(readyPoint.min)} cy={y(readyPoint.temp_c)} r={4}
+          <line x1={x(readyPoint.min)} x2={x(readyPoint.min)} y1={PAD - 8}
+                y2={y(readyPoint.temp_c)} stroke="var(--warn)" strokeDasharray="4 4" />
+          <circle cx={x(readyPoint.min)} cy={y(readyPoint.temp_c)} r={4.5}
                   fill={readyPoint.temp_c >= 50 ? 'var(--ok)' : 'var(--warn)'} />
           <text x={x(readyPoint.min)} y={y(readyPoint.temp_c) - 8} fontSize={12}
-                textAnchor="end" fill="var(--text)">
-            {readyPoint.temp_c.toFixed(1)}°C о {readyAt}
+                textAnchor="middle" fill="var(--text)">
+            🚿 {readyAt} · {readyPoint.temp_c.toFixed(1)}°C
           </text>
         </>
       )}
