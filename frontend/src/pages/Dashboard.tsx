@@ -9,7 +9,12 @@ export default function Dashboard() {
   const [prompt, setPrompt] = useState<any | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
 
-  const load = () => api.get('/rooms').then((d: { rooms: RoomDto[] }) => setRooms(d.rooms))
+  // ФІКС: queryFn мусить повертати дані (react-query ругався «Query data cannot
+  // be undefined» на ключ ['rooms']); навколо локального стану — без змін логіки
+  const load = () => api.get('/rooms').then((d: { rooms: RoomDto[] }) => {
+    setRooms(d.rooms)
+    return d
+  })
   useQuery({ queryKey: ['rooms'], queryFn: load })
 
   useHomeWs((m) => {

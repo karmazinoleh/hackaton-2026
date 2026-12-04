@@ -2,18 +2,20 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, attachUser, currentToken, logout } from './api/client'
 import Dashboard from './pages/Dashboard'
+import Moods from './pages/Moods'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
 import Login from './pages/Login'
 import Chat from './pages/Chat'
 import Stub from './pages/Stub'
 
-type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
+type Tab = 'dashboard' | 'moods' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
 
 // Оболонка фундаменту: E3-login (admin) -> перемикач акаунтів (attach) + таби.
 // Реальні сторінки — задачі Аліси (front-end), див. docs/FEATURES.md.
 const OWNERS: Record<Tab, string> = {
   dashboard: 'фундамент',
+  moods: 'Аліса (A6 — тест настроїв)',
   chat: 'Олег (Mode Builder) + Аліса (UI)',
   habits: 'Аліса',
   rules: 'Аліса',
@@ -24,8 +26,8 @@ const OWNERS: Record<Tab, string> = {
 }
 
 const LABELS: Record<Tab, string> = {
-  dashboard: 'dashboard', chat: 'chat', habits: 'habits', rules: 'rules',
-  reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
+  dashboard: 'dashboard', moods: 'настрої (тест)', chat: 'chat', habits: 'habits',
+  rules: 'rules', reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
   playground: '⚙️ sandbox',
 }
 
@@ -59,7 +61,7 @@ export default function App() {
       </div>
 
       <div className="tabs">
-        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
+        {(['dashboard', 'moods', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
             {LABELS[t]}
           </button>
@@ -67,6 +69,7 @@ export default function App() {
       </div>
 
       {tab === 'dashboard' ? <Dashboard /> :
+        tab === 'moods' ? <Moods /> :
         tab === 'chat' ? <Chat /> :
         tab === 'playground' ? <PlannerPlayground /> :
         tab === 'precheck' ? <PrecheckTest /> :

@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..models import Device, Permission, User
 
-MODULES = {"rules": "керування правилами", "finance": "фінанси, тарифи та економія"}
+MODULES = {"rules": "керування правилами", "finance": "фінанси, тарифи та економія",
+           "moods": "настрої дому (світло+музика+напій+фільм одним кліком)"}
 
 
 def permissions_of(db: Session, user_id: int) -> list[Permission]:
@@ -62,4 +63,5 @@ def perm_summary(db: Session, user_id: int) -> dict:
     rows = [{"resource": p.resource, "actions": p.actions} for p in perms]
     return {"user_id": user_id, "grants": rows,
             "finance": has_perm(db, user_id, "module:finance", "read"),
-            "rules": has_perm(db, user_id, "module:rules", "create_rule")}
+            "rules": has_perm(db, user_id, "module:rules", "create_rule"),
+            "moods": has_perm(db, user_id, "module:moods", "control")}

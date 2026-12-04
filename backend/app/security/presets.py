@@ -12,14 +12,17 @@ from ..models import Permission, User
 ROLE_PRESETS: dict[str, list[tuple[str, list[str]]]] = {
     # власник: все (рядок-маска '*', дія-маска '*')
     "owner": [("*", ["*"])],
-    # мешканець: своя спальня + вибрані девайси + правила, БЕЗ фінансів і дверей
+    # мешканець: своя спальня + вибрані девайси + правила + настрої, БЕЗ фінансів і дверей
     "member": [
         ("room:5", ["*"]),                                  # спальня Аліси
         ("device:boiler_bath", ["control", "read"]),
         ("device:coffee_kitchen", ["control", "read"]),
         ("device:light_living", ["control", "read"]),
+        ("device:speaker_living", ["control", "read"]),
+        ("device:tv_living", ["control", "read"]),   # настрої: фільм вмикається і для неї
         ("module:rules", ["read", "create_rule"]),
-    ],
+        ("module:moods", ["read", "control"]),   # гірлянда — не її, той слот
+    ],                                        # чесно пропускається (демо RBAC)
     # гість: лише спальня (читати й керувати світлом)
     "guest": [
         ("room:5", ["read", "control"]),
