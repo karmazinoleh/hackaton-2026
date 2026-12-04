@@ -46,3 +46,31 @@ def slots_from_tariffs(db: Session) -> list[dict]:
     rows = db.query(Tariff).filter(Tariff.kind == "kwh").order_by(Tariff.starts_min).all()
     return [{"starts_min": r.starts_min, "ends_min": r.ends_min, "price": r.price}
             for r in rows]
+
+
+def heating_cost_pln(start_abs_min: int, tau_min: float, watts: float,
+                     slots: list[dict]) -> tuple[float | None, dict[float, float]]:
+    """Чесна вартість нагрівного вікна: 5-хвилинні чанки ГЛОБАЛЬНОЇ сітки, ціна
+    чанка на момент фіксу — дзеркало _flush_usage лічильника (engine.py), а не
+    «ціна старту × все кВт·год» (яка брехала при перетині тарифної межі).
+
+    start_abs_min — хвилина доби старту (можливо від'ємна: перехід доби).
+    -> (cost_pln | None, {price: kWh}) — None, якщо вікно вийшло за покриття плану.
+    """
+    cost = 0.0
+    breakdown: dict[float, float] = {}
+    kwh_per_min = watts / 60.0 / 1000.0
+    m = float(start_abs_min)
+    remaining = float(tau_min)
+    while remaining > 1e-9:
+        nxt = (int(m // 5) + 1) * 5          # кінець поточного чанка сітки
+        chunk = min(nxt - m, remaining)
+        p = price_at(slots, nxt)              # ціна на момент фіксу чанка
+        if p is None:
+            return None, {}
+        kwh = kwh_per_min * chunk
+        cost += kwh * p
+        breakdown[p] = breakdown.get(p, 0.0) + kwh
+        m += chunk
+        remaining -= chunk
+    return round(cost, 2), breakdown

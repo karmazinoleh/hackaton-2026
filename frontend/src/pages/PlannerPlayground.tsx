@@ -11,12 +11,14 @@ type Candidate = {
   hhmm: string
   start_rel: number
   price: number | null
+  heat_end_c: number | null
   kwh: number
   cost_pln: number | null
-  temp_at_demand: number
+  temp_at_demand: number | null
   wait_h: number
   feasible: boolean
   reject_reason: string | null
+  price_breakdown?: { price: number; kwh: number }[]
 }
 type SimResult = {
   candidates: Candidate[]
@@ -142,7 +144,7 @@ export default function PlannerPlayground() {
                    onChange={(e) => setTempC(+e.target.value)} />
           </label>
           <label>
-            Цільова t°C: <b>{targetC}°C</b>
+            Ціль на момент попиту: <b>{targetC}°C</b>
             <input type="range" min={40} max={85} value={targetC}
                    onChange={(e) => setTargetC(+e.target.value)} />
           </label>
@@ -283,8 +285,9 @@ export default function PlannerPlayground() {
             <table className="pg-table">
               <thead>
                 <tr>
-                  <th></th><th>старт</th><th>ціна</th><th>кВт·год</th>
-                  <th>вартість</th><th>t°C на попит</th><th>чекання</th><th>чому відсіяний</th>
+                  <th></th><th>старт</th><th>нагрів до</th><th>ціна</th>
+                  <th>кВт·год</th><th>вартість</th><th>t°C на попит</th>
+                  <th>чекання</th><th>чому відсіяний</th>
                 </tr>
               </thead>
               <tbody>
@@ -294,11 +297,12 @@ export default function PlannerPlayground() {
                       onClick={() => setSelRel(c.start_rel)}>
                     <td>{c.feasible ? (c === sim.best ? '🏆' : '✓') : '✗'}</td>
                     <td><b>{c.hhmm}</b></td>
+                    <td>{c.heat_end_c === null ? '—' : `${c.heat_end_c.toFixed(1)}°C`}</td>
                     <td>{c.price === null ? '—' : c.price.toFixed(2)}</td>
                     <td>{c.kwh.toFixed(2)}</td>
                     <td>{c.cost_pln === null ? '—' : c.cost_pln.toFixed(2)}</td>
-                    <td className={c.temp_at_demand >= COMFORT ? 'pg-ok' : 'pg-no'}>
-                      {c.temp_at_demand.toFixed(1)}
+                    <td className={c.temp_at_demand !== null && c.temp_at_demand >= COMFORT ? 'pg-ok' : 'pg-no'}>
+                      {c.temp_at_demand === null ? '—' : c.temp_at_demand.toFixed(1)}
                     </td>
                     <td>{c.wait_h.toFixed(1)} год</td>
                     <td className="dim">{c.reject_reason ?? ''}</td>
@@ -333,19 +337,22 @@ export default function PlannerPlayground() {
   )
 }
 
-/** Крива: нагрів (Δτ) + лінійне охолодження Ньютона до точки попиту; поріг 50°C. */
+/** Крива: нагрів до heat_end_c (компенсація) + лінійне охолодження Ньютона до
+ * точки попиту; поріг 50°C. t°C на попит = запитана (±0.25). */
 function CoolingCurve({ sim, cand, tempC, targetC }: {
   sim: SimResult; cand: Candidate; tempC: number; targetC: number
 }) {
   const W = 920, H = 170, PAD = 24
   const total = cand.start_rel
   const tau = sim.tau_min
-  const yMin = Math.min(tempC, cand.temp_at_demand, COMFORT) - 4
-  const yMax = targetC + 4
+  const heatEnd = cand.heat_end_c ?? targetC
+  const yMin = Math.min(tempC, cand.temp_at_demand ?? COMFORT, COMFORT) - 4
+  const yMax = Math.max(targetC, heatEnd) + 4
   const x = (m: number) => PAD + (m / total) * (W - 2 * PAD)
   const y = (t: number) => H - PAD - ((t - yMin) / (yMax - yMin)) * (H - 2 * PAD)
-  const heat = `M ${x(0)} ${y(tempC)} L ${x(tau)} ${y(targetC)}`
-  const cool = `L ${x(total)} ${y(cand.temp_at_demand)}`
+  const heat = `M ${x(0)} ${y(tempC)} L ${x(tau)} ${y(heatEnd)}`
+  const cool = `L ${x(total)} ${y(cand.temp_at_demand ?? heatEnd)}`
+  const delivers = (cand.temp_at_demand ?? 0) >= targetC - 0.3
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
       {/* сітка */}
@@ -356,18 +363,18 @@ function CoolingCurve({ sim, cand, tempC, targetC }: {
       </text>
       {/* маркери часу */}
       <text x={x(0)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">{cand.hhmm} старт</text>
-      <text x={x(tau)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">нагрів ~{tau}хв</text>
+      <text x={x(tau)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">нагрів ~{Math.round(tau)}хв</text>
       <text x={x(total)} y={H - 6} fontSize={11} fill="var(--warn)" textAnchor="end">🚿 попит</text>
       {/* крива */}
       <path d={`${heat} ${cool}`} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
-      <circle cx={x(total)} cy={y(cand.temp_at_demand)} r={4}
-              fill={cand.temp_at_demand >= COMFORT ? 'var(--ok)' : '#c34f4f'} />
-      <text x={x(total) - 8} y={y(cand.temp_at_demand) - 8} fontSize={12}
+      <circle cx={x(total)} cy={y(cand.temp_at_demand ?? heatEnd)} r={4}
+              fill={delivers ? 'var(--ok)' : '#c34f4f'} />
+      <text x={x(total) - 8} y={y(cand.temp_at_demand ?? heatEnd) - 8} fontSize={12}
             textAnchor="end" fill="var(--text)">
-        {cand.temp_at_demand.toFixed(1)}°C
+        {(cand.temp_at_demand ?? heatEnd).toFixed(1)}°C
       </text>
-      <text x={x(tau)} y={y(targetC) - 8} fontSize={11} fill="var(--dim)" textAnchor="middle">
-        {targetC}°C
+      <text x={x(tau)} y={y(heatEnd) - 8} fontSize={11} fill="var(--dim)" textAnchor="middle">
+        до {heatEnd.toFixed(1)}°C
       </text>
     </svg>
   )

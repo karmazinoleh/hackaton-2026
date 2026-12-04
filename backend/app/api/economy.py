@@ -12,7 +12,7 @@ from ..db import get_db
 from ..economy.benchmark import benchmark
 from ..economy.core import check_slots_cover, slots_from_tariffs
 from ..models import EventLog, ProviderPlan, Tariff, User
-from ..optimizer.planner import TARGET_C, plan_boiler, simulate_slots
+from ..optimizer.planner import DEMAND_TARGET_C, plan_boiler, simulate_slots
 from ..security.deps import require_perm
 
 router = APIRouter(prefix="/api/economy", tags=["economy"])
@@ -94,7 +94,7 @@ class SlotIn(BaseModel):
 
 class SimulateIn(BaseModel):
     temp_c: float = 32.0
-    target_c: float = TARGET_C
+    target_c: float = DEMAND_TARGET_C   # запитана t°C НА МОМЕНТ ПОПИТУ
     volume_l: float = 80.0
     watts: float = 2000.0
     demand_min: int = 440        # якір попиту, хвилина доби (07:20 будень)
