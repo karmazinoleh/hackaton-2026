@@ -9,10 +9,12 @@ from fastapi import WebSocket
 class WSHub:
     def __init__(self) -> None:
         self._clients: set[WebSocket] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self._clients.add(ws)
+        self._loop = asyncio.get_running_loop()  # для broadcast_sync з тредпулу
 
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
@@ -31,9 +33,18 @@ class WSHub:
             self.disconnect(ws)
 
     def broadcast_sync(self, type_: str, data: dict[str, Any]) -> None:
-        """Публікація з синхронного контексту (EventBus) — безпечний fire-and-forget."""
+        """Публікація з ЛЮБОГО контексту: event-loop потік або тредпул синхронних
+        роутів (FastAPI). Досі get_running_loop() у тредпулу кидав RuntimeError
+        і події ТИХО губились (напр. device_state з /devices/{id}/action,
+        mood_changed з /moods/{id}/activate) — тепер луп захоплюється в
+        connect() і планується потокобезпечно."""
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self.broadcast(type_, data))
         except RuntimeError:
-            pass
+            loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(lambda: loop.create_task(self.broadcast(type_, data)))
+        except RuntimeError:
+            pass  # луп уже закривається (shutdown) — клієнтів більше нема
