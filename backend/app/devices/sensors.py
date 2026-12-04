@@ -1,4 +1,5 @@
 """Сенсори та лічильники. Стан мутує симулятор/occupants (не користувач через actions)."""
+import math
 from datetime import datetime
 
 from .base import BaseDevice
@@ -122,3 +123,55 @@ class WaterMeter(BaseDevice):
 
     def add_liters(self, liters: float) -> None:
         self._set(total_liters=round(self.state["total_liters"] + liters, 2))
+
+
+@register
+class HumiditySensor(BaseDevice):
+    """Датчик вологості: пливе до «оточуючої» вологості конфігу + легка добова
+    хвиля (ніч вологіша). Детермінований — жодного random."""
+    type = "humidity_sensor"
+    display = "Датчик вологості"
+
+    manifest = {
+        "state": {"humidity_pct": {"type": "number", "readonly": True, "label": "Вологість"}},
+        "actions": {},
+        "telemetry": ["humidity_pct"],
+    }
+
+    def initial_state(self) -> dict:
+        return {"humidity_pct": 45.0}
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        ambient_h = self.config.get("ambient_humidity", 45.0)
+        # добова хвиля: максимум о 04:00 (+3%), мінімум о 16:00 (-3%)
+        wave = 3.0 * -math.cos((now.hour + now.minute / 60 - 4) / 24 * 2 * math.pi)
+        target = ambient_h + wave
+        k = 0.15 / 60 * minutes
+        h = self.state["humidity_pct"]
+        self._set(humidity_pct=round(target + (h - target) * (1 - k), 1))
+
+
+@register
+class AirQualitySensor(BaseDevice):
+    """CO₂-датчик: детермінована добова крива зайнятості — вечірній пік
+    ~900 ppm о 21:00, ранковий мінімум ~500 ppm о 09:00."""
+    type = "air_quality_sensor"
+    display = "Якість повітря (CO₂)"
+
+    manifest = {
+        "state": {"co2_ppm": {"type": "number", "readonly": True, "label": "CO₂"}},
+        "actions": {},
+        "telemetry": ["co2_ppm"],
+    }
+
+    def initial_state(self) -> dict:
+        return {"co2_ppm": 500.0}
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        h = now.hour + now.minute / 60
+        # -cos дає максимум, коли (h-21)/24*2π = 0 -> пік о 21:00
+        phase = -math.cos((h - 21) / 24 * 2 * math.pi)
+        target = 500.0 + 400.0 * max(0.0, phase) ** 2
+        k = 0.3 / 60 * minutes
+        cur = self.state["co2_ppm"]
+        self._set(co2_ppm=round(target + (cur - target) * (1 - k)))

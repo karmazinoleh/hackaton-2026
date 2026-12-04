@@ -114,3 +114,169 @@ class ClimateHeater(ThermalDevice):
 
     def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
         self._thermal_tick(minutes, ambient_c)
+
+
+@register
+class Thermostat(ThermalDevice):
+    """Кімнатний термостат з ГІСТЕРЕЗИСОМ (як у реальних): нагрів вмикається при
+    temp <= target - delta, вимикається при досягненні target -> у телеметрії
+    видно чесні цикли увімк/вимк замість безперервного підходу до цілі."""
+    type = "thermostat"
+    display = "Термостат кімнати"
+    hyst_delta_c: float = 0.5
+
+    manifest = {
+        "state": {
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Режим"},
+            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Ціль"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
+            "heating": {"type": "bool", "readonly": True, "label": "Нагрів"},
+            "power_w": {"type": "number", "readonly": True},
+        },
+        "actions": {
+            "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
+            "set_target": {"params": {"target_c": {"type": "number", "min": 16, "max": 28}}},
+            "turn_on": {"params": {}}, "turn_off": {"params": {}},
+        },
+        "telemetry": ["temp_c", "heating", "power_w"],
+        "defaults": {"config": {"volume_l": 90, "watts_eco": 600, "watts_boost": 1200,
+                                  "standby_w": 2}},
+    }
+
+    def initial_state(self) -> dict:
+        return {"power": "on", "mode": "eco", "target_c": 21, "temp_c": 20.0,
+                "heating": False, "power_w": 0}
+
+    def apply_action(self, action: str, params: dict, now: datetime) -> None:
+        Boiler.apply_action(self, action, params, now)
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        st = self.state
+        heating = bool(st.get("heating"))
+        watts = 0
+        if st["power"] == "on" and st["mode"] in ("eco", "boost"):
+            target = float(st["target_c"])
+            if not heating and st["temp_c"] <= target - self.hyst_delta_c:
+                heating = True
+            elif heating and st["temp_c"] >= target:
+                heating = False
+            if heating:
+                watts = self.config["watts_" + st["mode"]]
+                gain = watts * minutes * 60.0 / (4186.0 * self.config["volume_l"])
+                st["temp_c"] = min(target, st["temp_c"] + gain)
+            else:
+                watts = self.config.get("standby_w", 2)
+            if bool(st.get("heating")) != heating:
+                self._set(heating=heating)
+        elif heating:
+            self._set(heating=False)
+        # охолодження Ньютона — завжди
+        k = self.cool_k_per_h / 60 * minutes
+        st["temp_c"] = ambient_c + (st["temp_c"] - ambient_c) * (1 - k)
+        st["power_w"] = watts
+        self.dirty = True
+
+
+@register
+class AirConditioner(BaseDevice):
+    """Кондиціонер — єдиний девайс, що ОХОЛОДЖУЄ нижче ambient (своя повітряна
+    маса прагне до target). Компресор у паузі / FAN / standby — різні Вт."""
+    type = "ac"
+    display = "Кондиціонер"
+
+    manifest = {
+        "state": {
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "mode": {"type": "enum", "values": ["cool", "fan", "off"], "label": "Режим"},
+            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Ціль"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
+            "power_w": {"type": "number", "readonly": True},
+        },
+        "actions": {
+            "set_mode": {"params": {"mode": {"type": "enum", "values": ["cool", "fan", "off"]}}},
+            "set_target": {"params": {"target_c": {"type": "number", "min": 16, "max": 28}}},
+            "turn_on": {"params": {}}, "turn_off": {"params": {}},
+        },
+        "telemetry": ["temp_c", "power_w"],
+        "defaults": {"config": {"watts_cool": 900, "watts_fan": 60, "standby_w": 3}},
+    }
+
+    def initial_state(self) -> dict:
+        return {"power": "off", "mode": "off", "target_c": 22, "temp_c": 22.0, "power_w": 3}
+
+    def apply_action(self, action: str, params: dict, now: datetime) -> None:
+        if action == "set_mode":
+            self._set(mode=params["mode"],
+                      power="on" if params["mode"] != "off" else "off")
+        elif action == "set_target":
+            self._set(target_c=float(params["target_c"]))
+        elif action == "turn_on":
+            self._set(power="on")
+        elif action == "turn_off":
+            self._set(power="off")
+        else:
+            super().apply_action(action, params, now)
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        st = self.state
+
+        def drift(k_per_h: float) -> float:
+            k = k_per_h / 60 * minutes
+            return ambient_c + (st["temp_c"] - ambient_c) * (1 - k)
+
+        if st["power"] == "off":
+            watts = self.config.get("standby_w", 3)   # «вампір» у standby
+            st["temp_c"] = drift(0.3)
+        elif st["mode"] == "fan":
+            watts = self.config.get("watts_fan", 60)
+            st["temp_c"] = drift(0.3)
+        elif st["mode"] == "cool":
+            if st["temp_c"] > st["target_c"]:
+                watts = self.config.get("watts_cool", 900)
+                # експоненційне зближення до цілі (0.8/год)
+                k = 0.8 / 60 * minutes
+                st["temp_c"] = st["target_c"] + (st["temp_c"] - st["target_c"]) * (1 - k)
+            else:
+                watts = 40   # компресор у паузі
+                st["temp_c"] = drift(0.1)
+        else:
+            watts = self.config.get("standby_w", 3)
+        st["power_w"] = watts
+        self.dirty = True
+
+
+@register
+class FloorHeating(ThermalDevice):
+    """Тепла підлога: велика теплова інерція бетонної плити — мала потужність,
+    великий «об'єм», повільне охолодження. Реагує годинами, не хвилинами."""
+    type = "floor_heating"
+    display = "Тепла підлога"
+    cool_k_per_h: float = 0.03
+
+    manifest = {
+        "state": {
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Режим"},
+            "target_c": {"type": "number", "min": 18, "max": 28, "label": "Ціль"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
+            "power_w": {"type": "number", "readonly": True},
+        },
+        "actions": {
+            "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
+            "set_target": {"params": {"target_c": {"type": "number", "min": 18, "max": 28}}},
+            "turn_on": {"params": {}}, "turn_off": {"params": {}},
+        },
+        "telemetry": ["temp_c", "power_w"],
+        "defaults": {"config": {"volume_l": 800, "watts_eco": 400, "watts_boost": 700,
+                                  "standby_w": 2}},
+    }
+
+    def initial_state(self) -> dict:
+        return {"power": "off", "mode": "off", "target_c": 23, "temp_c": 20.0, "power_w": 0}
+
+    def apply_action(self, action: str, params: dict, now: datetime) -> None:
+        Boiler.apply_action(self, action, params, now)
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        self._thermal_tick(minutes, ambient_c)

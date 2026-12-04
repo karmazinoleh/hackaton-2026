@@ -126,6 +126,20 @@ def seed_all(db) -> None:
     add_device("temp_bedroom", "bed", "temp_sensor", "Температура (спальня)")
     add_device("window_bedroom", "bed", "window_sensor", "Вікно (спальня)")
 
+    # ---------- A3: нові типи (демо розширюваності плагін-архітектури) ----------
+    add_device("thermostat_bed", "bed", "thermostat", "Термостат (спальня)")
+    add_device("ac_living", "living", "ac", "Кондиціонер (вітальня)")
+    add_device("floor_bath", "bath", "floor_heating", "Тепла підлога (ванна)")
+    add_device("kettle_kitchen", "kitchen", "kettle", "Чайник")
+    add_device("tv_living", "living", "tv", "Телевізор")
+    add_device("vacuum_living", "living", "robot_vacuum", "Робот-пилосос")
+    add_device("humidifier_bed", "bed", "humidifier", "Зволожувач (спальня)")
+    add_device("dishwasher_kitchen", "kitchen", "dishwasher", "Посудомийка")
+    add_device("curtain_living", "living", "curtain", "Штори (вітальня)")
+    add_device("garage_hall", "hall", "garage_door", "Гаражні двері")
+    add_device("humidity_bed", "bed", "humidity_sensor", "Вологість (спальня)")
+    add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (спальня)")
+
     # ---------- тарифи ----------
     if not db.query(Tariff).first():
         db.add_all([
