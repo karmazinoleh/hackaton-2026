@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, currentUserId, RoomDto, DeviceDto } from '../api/client'
+import { api, RoomDto, DeviceDto } from '../api/client'
 import { useHomeWs } from '../api/ws'
 
 // Dashboard фундаменту: живі девайси (WS), TimeMachine, QuickPrompt арбітра.
