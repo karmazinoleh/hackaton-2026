@@ -3,6 +3,7 @@
 // БЕЗ правок фронтенду: кнопки з actions, значення зі state-схеми.
 import { useState } from 'react'
 import { api, DeviceDto } from '../api/client'
+import PixelIcon from './PixelIcon'
 
 export interface FieldSchema {
   type?: string
@@ -188,7 +189,9 @@ export default function DeviceCard({ device, manifest }: { device: DeviceDto; ma
   return (
     <div className="dev">
       <div className="name">
-        {device.name} <span className="badge">{manifest.display}</span>
+        <PixelIcon type={device.type} />
+        <span>{device.name}</span>
+        <span className="badge">{manifest.display}</span>
       </div>
       <div className="dev-state">
         {stateFields.map(([key, sch]) => {

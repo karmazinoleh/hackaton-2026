@@ -33,7 +33,9 @@ body {
 .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 .devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .dev { background: #12161e; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.dev .name { font-size: 13px; color: var(--dim); }
+.dev .name { font-size: 13px; color: var(--dim); display: flex; align-items: center;
+  gap: 5px; flex-wrap: wrap; }
+.pixicon { flex: none; color: var(--dim); }
 .dev .val { font-size: 15px; margin: 2px 0; }
 .dev button { margin: 2px 4px 0 0; font-size: 12px; padding: 3px 8px; border-radius: 6px;
   border: 1px solid var(--line); background: #1d2330; color: var(--text); cursor: pointer; }
