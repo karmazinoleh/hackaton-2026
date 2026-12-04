@@ -80,6 +80,19 @@ class Tariff(Base):
     price: Mapped[float] = mapped_column(Float)      # PLN за одиницю
 
 
+class ProviderPlan(Base):
+    """План постачання електроенергії (E1). slots МУСЯТЬ покривати 1440 хв без
+    перерв (перевірка: economy.core.check_slots_cover, при сіді та при switch).
+    Поточний план (is_current) = дзеркало kwh-рядків tariffs."""
+    __tablename__ = "provider_plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(64))
+    monthly_fee_pln: Mapped[float] = mapped_column(Float, default=0.0)
+    slots: Mapped[list] = mapped_column(JSON, default=list)  # [{starts_min, ends_min, price_pln_kwh}]
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ResourceUsage(Base):
     """5-хвилинні відліки лічильників + вартість за тарифом на момент ts."""
     __tablename__ = "resource_usage"

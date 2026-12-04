@@ -7,14 +7,19 @@ from ..models import DailySummary, ResourceUsage, SavingsLog
 
 
 def daily_totals(db: Session, start: datetime, end: datetime) -> dict:
-    rows = (db.query(ResourceUsage)
-            .filter(ResourceUsage.ts >= start, ResourceUsage.ts < end).all())
-    kwh = [r for r in rows if r.kind == "kwh"]
-    water = [r for r in rows if r.kind == "liters"]
-    return {"kwh": round(sum(r.amount for r in kwh), 2),
-            "cost_pln": round(sum(r.cost_pln for r in kwh), 2),
-            "liters": round(sum(r.amount for r in water), 1),
-            "water_cost_pln": round(sum(r.cost_pln for r in water), 2)}
+    # кВт·год: ТОТАЛ дому (device_id=None; движок пише і по-девайсні рядки —
+    # сумування всіх рядків задвоювало б споживання); вода — по-девайсні
+    kwh_rows = (db.query(ResourceUsage)
+                .filter(ResourceUsage.ts >= start, ResourceUsage.ts < end,
+                        ResourceUsage.kind == "kwh",
+                        ResourceUsage.device_id.is_(None)).all())
+    water_rows = (db.query(ResourceUsage)
+                  .filter(ResourceUsage.ts >= start, ResourceUsage.ts < end,
+                          ResourceUsage.kind == "liters").all())
+    return {"kwh": round(sum(r.amount for r in kwh_rows), 2),
+            "cost_pln": round(sum(r.cost_pln for r in kwh_rows), 2),
+            "liters": round(sum(r.amount for r in water_rows), 1),
+            "water_cost_pln": round(sum(r.cost_pln for r in water_rows), 2)}
 
 
 def weekly_report(db: Session, now: datetime) -> dict:

@@ -5,8 +5,49 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Permission, Room, Rule,
-                     Tariff, User)
+from .models import (Base, CalendarEvent, Device, Home, Permission, ProviderPlan,
+                     Room, Rule, Tariff, User)
+
+
+# ---------- Економіка (E1): демо-плани постачання ----------
+# Поточний план = дзеркало seed-тарифів (ніч 0.45 / день 0.85), щоб «факт по
+# поточному плану» ± збігався з weekly_report. Див. FEATURES E1.
+PROVIDER_PLANS = [
+    {"name": "G12w день/ніч", "provider": "Tauron", "monthly_fee_pln": 12.0,
+     "is_current": True,
+     "slots": [
+         {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.45},  # ніч 22:00–06:00
+         {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.45},
+         {"starts_min": 360, "ends_min": 1320, "price_pln_kwh": 0.85},   # день
+     ]},
+    {"name": "G11 однотарифний", "provider": "Tauron", "monthly_fee_pln": 10.0,
+     "slots": [{"starts_min": 0, "ends_min": 1440, "price_pln_kwh": 0.78}]},
+    {"name": "G12d 3-зонний", "provider": "PGE", "monthly_fee_pln": 15.0,
+     "slots": [
+         {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.35},  # ніч
+         {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.35},
+         {"starts_min": 360, "ends_min": 600, "price_pln_kwh": 0.70},    # плече (ранок)
+         {"starts_min": 600, "ends_min": 1080, "price_pln_kwh": 0.95},   # пік
+         {"starts_min": 1080, "ends_min": 1320, "price_pln_kwh": 0.70},  # плече (вечір)
+     ]},
+]
+
+
+def seed_economy(db) -> None:
+    """Ідемпотентно: 3 демо-плани постачання. Викликається з lifespan навіть на
+    існуючій БД (на відміну від seed_all)."""
+    from .economy.core import check_slots_cover
+    if db.query(ProviderPlan).first() is not None:
+        return
+    for p in PROVIDER_PLANS:
+        gaps = check_slots_cover(p["slots"])
+        if gaps:
+            raise RuntimeError(f"Слоти плану «{p['name']}» некоректні: {gaps}")
+        db.add(ProviderPlan(name=p["name"], provider=p["provider"],
+                            monthly_fee_pln=p["monthly_fee_pln"],
+                            slots=p["slots"],
+                            is_current=p.get("is_current", False)))
+    db.commit()
 
 
 def seed_all(db) -> None:
