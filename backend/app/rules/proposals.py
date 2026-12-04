@@ -39,6 +39,20 @@ def merged_rule_dict(rule: Rule, changes: dict) -> dict:
     }
 
 
+def _clean_outcome(o) -> dict | None:
+    """Необовʼязкові метадані операції для UI модалки (E2): КОЛИ РЕЗУЛЬТАТ
+    буде готовий користувачу (ready_at) — не плутати з часом спрацювання
+    правила (trigger). Заповнює LLM у propose_mode; UI показує ready_at
+    великим акцентом, а час тригера — другим рядком.
+    """
+    if not isinstance(o, dict) or not o.get("ready_at"):
+        return None
+    ra = str(o["ready_at"]).strip()
+    if not re.match(r"^\d{1,2}:\d{2}$", ra):
+        return None
+    return {"ready_at": ra, "goal": str(o.get("goal", ""))[:120]}
+
+
 def validate_operations(db: Session, user: User,
                         operations: list[dict]) -> tuple[bool, list[str], list[dict]]:
     """Валідує пакет операцій (RBAC автора + маніфести + validity).
@@ -63,7 +77,8 @@ def validate_operations(db: Session, user: User,
             draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
             ok, errs = validate_rule(db, draft, user)
             errors.extend(f"{pre}: {e}" for e in errs)
-            normalized.append({"op": "create", "rule": draft})
+            normalized.append({"op": "create", "rule": draft,
+                               "outcome": _clean_outcome(op.get("outcome"))})
         elif kind == "update":
             rid = op.get("rule_id")
             row = db.query(Rule).get(rid) if rid else None
@@ -83,7 +98,8 @@ def validate_operations(db: Session, user: User,
             # і підтвердженням) і повторно валідувати тим самим шляхом
             normalized.append({"op": "update", "rule_id": rid,
                                "name": row.name, "changes": changes,
-                               "merged": merged})
+                               "merged": merged,
+                               "outcome": _clean_outcome(op.get("outcome"))})
         else:
             errors.append(f"{pre}.op: create | update")
 

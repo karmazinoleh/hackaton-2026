@@ -194,6 +194,21 @@ def test_propose_mode_tool_denied_without_rules_perm():
     assert res.get("error", "").startswith("ACCESS_DENIED"), res
 
 
+def test_outcome_metadata_preserved_in_normalized_ops():
+    db = _db(); oleg = db.get(User, 1)
+    op = _op_boiler_boost()
+    op["rule"]["trigger"]["cron"] = "0 11 * * 5"
+    op["outcome"] = {"ready_at": "12:00", "goal": "Гаряча вода до душу"}
+    ok, errors, norm = validate_operations(db, oleg, [op])
+    assert ok, errors
+    assert norm[0]["outcome"] == {"ready_at": "12:00",
+                                  "goal": "Гаряча вода до душу"}, norm[0]
+    # невалідний формат outcome тихо відкидається (не блокує пакет)
+    op["outcome"] = {"ready_at": "завтра"}
+    ok, errors, norm = validate_operations(db, oleg, [op])
+    assert ok and norm[0]["outcome"] is None
+
+
 def main() -> None:
     tests = [(n, f) for n, f in globals().items()
              if n.startswith("test_") and callable(f)]

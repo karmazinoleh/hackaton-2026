@@ -100,9 +100,15 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
       '"trigger":{"kind":"time","cron":"M H * * DOW"},'
       '"actions":[{"device":"...","action":"...","params":{}}],'
       '"validity":{"date":"YYYY-MM-DD"} або відсутнє,'
-      '"explanation":"..."}}, '
+      '"explanation":"..."},'
+      '"outcome":{"ready_at":"HH:MM","goal":"Гаряча вода до душу"}}, '
       '{"op":"update","rule_id":"...","changes":{"trigger":{...},'
-      '"actions":[...],"validity":{...}|null}}]. '
+      '"actions":[...],"validity":{...}|null},'
+      '"outcome":{"ready_at":"HH:MM","goal":"..."}}]. '
+      "outcome.ready_at = час, КОЛИ РЕЗУЛЬТАТ БУДЕ ГОТОВИЙ користувачу (час "
+      "його події: душ, прихід), НЕ час спрацювання правила; goal = що саме "
+      "буде готово. Для підготовчих правил (нагрів заздалегідь) outcome "
+      "ОБОВʼЯЗКОВИЙ. "
       "cron: 5-те поле = день тижня (1-5 пн–пт, 6 сб, 0/7 нд, * щодня). "
       "Повторюваний розклад -> день тижня в cron, validity НЕ задавай; "
       "правило на конкретну дату -> validity={'date':...}.",

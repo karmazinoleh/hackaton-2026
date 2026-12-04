@@ -7,7 +7,7 @@ import { useHomeWs } from '../api/ws'
    редагування з модалки проходить той самий валідатор на бекенді. */
 
 type Msg = { role: string; content: string; ts?: string; tool_calls?: any[] }
-type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any }
+type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any; outcome?: { ready_at: string; goal?: string } }
 type Proposal = { id: number; name: string; kind: string; explanation: string; operations: Op[] }
 
 const DAYS: [string, number][] = [['пн', 1], ['вт', 2], ['ср', 3], ['чт', 4], ['пт', 5], ['сб', 6], ['нд', 0]]
@@ -168,6 +168,15 @@ function initEdit(op: Op): EditState {
   return { time, days: parseDow(dow), date: base.validity?.date ?? '' }
 }
 
+function readyMinutes(outcome: Op['outcome'], startTime: string): number | null {
+  if (!outcome?.ready_at) return null
+  const [sh, sm] = startTime.split(':').map(Number)
+  const [rh, rm] = outcome.ready_at.split(':').map(Number)
+  let diff = (rh * 60 + rm) - (sh * 60 + sm)
+  if (diff < 0) diff += 1440
+  return diff
+}
+
 function rebuildOp(op: Op, ed: EditState): Op {
   // JS getDay(): 0=нд…6=сб — збігається з cron-полем дня тижня (0/7=нд)
   const dow = ed.date ? String(new Date(ed.date + 'T00:00:00').getDay()) : buildDow(ed.days)
@@ -187,8 +196,21 @@ function ProposalModal({ proposal, onClose, onDone }: {
 }) {
   const [editing, setEditing] = useState(false)
   const [edits, setEdits] = useState<EditState[]>(() => proposal.operations.map(initEdit))
+  const [details, setDetails] = useState<Record<number, any>>({})
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const toggleDetails = async (i: number, heatAct: any) => {
+    if (details[i]) {
+      setDetails((d) => { const n = { ...d }; delete n[i]; return n })
+      return
+    }
+    const [h, m] = edits[i].time.split(':').map(Number)
+    const res = await api.get(
+      `/devices/${heatAct.device}/heat-preview?mode=${heatAct.params.mode}` +
+      `&start_min=${h * 60 + m}&minutes=180`)
+    setDetails((d) => ({ ...d, [i]: res }))
+  }
 
   const reject = async () => {
     setBusy(true)
@@ -225,12 +247,50 @@ function ProposalModal({ proposal, onClose, onDone }: {
         <div className="ops">
           {proposal.operations.map((op, i) => {
             const base = op.op === 'update' ? (op.merged ?? {}) : (op.rule ?? {})
+            const { time, dow } = parseCron(base.trigger?.cron ?? '')
+            const heatAct = (base.actions ?? []).find(
+              (a: any) => a.action === 'set_mode' && ['boost', 'eco'].includes(a.params?.mode))
             return (
               <div key={i} className="op">
-                <div className="op-title">{describeOp(op)}</div>
-                {base.explanation && (
-                  <div className="dim op-note">{base.explanation}</div>
+                {op.outcome ? (
+                  <>
+                    <div className="op-outcome">
+                      ✅ {op.outcome.goal || 'Буде готово'} — <b>о {op.outcome.ready_at}</b>
+                    </div>
+                    <div className="dim op-note">
+                      спрацює о {time} · {dowLabel(dow, base.validity?.date)}
+                      {base.explanation ? ` — ${base.explanation}` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="op-title">{describeOp(op)}</div>
+                    {base.explanation && (
+                      <div className="dim op-note">{base.explanation}</div>
+                    )}
+                  </>
                 )}
+
+                {heatAct && !editing && (
+                  <button className="btn ghost tiny" style={{ marginTop: 8 }}
+                    onClick={() => toggleDetails(i, heatAct)}>
+                    {details[i] ? 'сховати деталі' : 'деталі 📈'}
+                  </button>
+                )}
+                {details[i] && (
+                  <div className="op-details">
+                    <HeatChart p={details[i]} startLabel={time}
+                      readyMin={readyMinutes(op.outcome, time)}
+                      readyAt={op.outcome?.ready_at ?? ''} />
+                    <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
+                      за актуальних умов: зараз {details[i].current_temp_c}°C,
+                      ціль {details[i].target_c}°C
+                      {details[i].reaches_target_min
+                        ? `, до цілі ~${details[i].reaches_target_min} хв` : ''}
+                    </div>
+                  </div>
+                )}
+
                 {editing && (
                   <div className="op-edit">
                     <label>
@@ -294,5 +354,51 @@ function ProposalModal({ proposal, onClose, onDone }: {
         </div>
       </div>
     </div>
+  )
+}
+
+/* ---------- «Деталі»: крива нагріву (дзеркало тіку бойлера з бекенду) ---------- */
+
+function HeatChart({ p, startLabel, readyMin, readyAt }: {
+  p: any; startLabel: string; readyMin: number | null; readyAt: string
+}) {
+  const W = 520, H = 150, PAD = 26
+  const pts: { min: number; temp_c: number }[] = p.points ?? []
+  const xMax = pts[pts.length - 1]?.min ?? 180
+  const temps = pts.map((q) => q.temp_c)
+  const yMin = Math.min(...temps, 50) - 4
+  const yMax = Math.max(...temps, 50) + 4
+  const x = (m: number) => PAD + (m / xMax) * (W - 2 * PAD)
+  const y = (t: number) => H - PAD - ((t - yMin) / (yMax - yMin)) * (H - 2 * PAD)
+  const path = pts.map((q, j) => `${j ? 'L' : 'M'} ${x(q.min)} ${y(q.temp_c)}`).join(' ')
+  const readyPoint = readyMin != null
+    ? pts.reduce((a, q) => (Math.abs(q.min - readyMin) < Math.abs(a.min - readyMin) ? q : a), pts[0])
+    : null
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 8 }}>
+      <line x1={PAD} x2={W - PAD} y1={y(50)} y2={y(50)} stroke="#c34f4f"
+            strokeDasharray="6 4" strokeWidth={1.2} />
+      <text x={PAD + 4} y={y(50) - 4} fontSize={11} fill="#c34f4f">
+        поріг комфорту 50°C
+      </text>
+      <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+      <text x={x(0)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">
+        {startLabel} старт нагріву
+      </text>
+      {p.reaches_target_min != null && (
+        <text x={x(p.reaches_target_min) - 30} y={H - 6} fontSize={11} fill="var(--dim)"
+              textAnchor="middle">до {p.target_c}°C ~{p.reaches_target_min}хв</text>
+      )}
+      {readyPoint && (
+        <>
+          <circle cx={x(readyPoint.min)} cy={y(readyPoint.temp_c)} r={4}
+                  fill={readyPoint.temp_c >= 50 ? 'var(--ok)' : 'var(--warn)'} />
+          <text x={x(readyPoint.min)} y={y(readyPoint.temp_c) - 8} fontSize={12}
+                textAnchor="end" fill="var(--text)">
+            {readyPoint.temp_c.toFixed(1)}°C о {readyAt}
+          </text>
+        </>
+      )}
+    </svg>
   )
 }
