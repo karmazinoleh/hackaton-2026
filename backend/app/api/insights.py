@@ -20,6 +20,8 @@ def proposals(db=Depends(get_db)):
     rows = (db.query(HabitProposal).order_by(HabitProposal.id.desc()).limit(30).all())
     return [{"id": p.id, "pattern": p.pattern, "explanation": p.explanation,
              "confidence": p.confidence, "source_days": p.source_days,
+             "streak": len(p.source_days) if isinstance(p.source_days, list) else 0,
+             "day_class": p.day_class, "pattern_key": p.pattern_key,
              "suggested_rule": p.suggested_rule, "status": p.status,
              "accepted_as": p.accepted_as, "created": p.created} for p in rows]
 
@@ -61,10 +63,12 @@ def accept(pid: int, body: AcceptIn, request: Request,
 
 
 @router.post("/habits/proposals/{pid}/reject")
-def reject(pid: int, db=Depends(get_db)):
+def reject(pid: int, request: Request, db=Depends(get_db)):
     p = db.get(HabitProposal, pid)
     if p:
         p.status = "rejected"
+        # кулдаун 7 діб рахуємо за ВІРТУАЛЬНИМ часом (правило №5 AGENTS.md)
+        p.rejected_at = request.app.state.rt.clock.now()
         db.commit()
     return {"ok": True}
 
