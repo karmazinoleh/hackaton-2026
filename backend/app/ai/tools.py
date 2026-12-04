@@ -79,7 +79,8 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
         type=draft.get("type", "mandatory"), origin="user", created_by=user.id,
         trigger=draft.get("trigger", {}), conditions=draft.get("conditions", []),
         actions=draft.get("actions", []), context_guard=draft.get("context_guard"),
-        mode=draft.get("mode"), explanation=draft.get("explanation", ""))
+        validity=draft.get("validity"), mode=draft.get("mode"),
+        explanation=draft.get("explanation", ""))
     db.add(rule)
     db.commit()
     rt.hub.broadcast_sync("rule_created", {"id": rule.id, "name": rule.name,

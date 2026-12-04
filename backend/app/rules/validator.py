@@ -74,6 +74,18 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         if guard.get("source") not in (None, "manual", "learned", "learning"):
             errors.append("context_guard.source: manual | learned | learning")
 
+    # validity: одноразове правило на конкретну дату (календар, чат, режими).
+    # Див. SPEC §6 — {"date": "YYYY-MM-DD"}; рушій тихо ігнорує інші дати.
+    v = rule.get("validity")
+    if v:
+        if not isinstance(v, dict) or not v.get("date"):
+            errors.append("validity має бути {'date':'YYYY-MM-DD'} або відсутнім")
+        else:
+            try:
+                datetime.strptime(str(v["date"]), "%Y-%m-%d")
+            except ValueError:
+                errors.append("validity.date: невалідна дата, формат YYYY-MM-DD")
+
     # дії + RBAC автора
     if not rule.get("actions"):
         errors.append("actions порожні")
