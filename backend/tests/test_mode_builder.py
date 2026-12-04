@@ -209,6 +209,65 @@ def test_outcome_metadata_preserved_in_normalized_ops():
     assert ok and norm[0]["outcome"] is None
 
 
+def test_fixup_heat_triggers_use_optimizer():
+    """E2: тригер нагріву ставиться КАНОНІЧНИМ планувальником — найдешевше
+    ФІЗИЧНО придатне вікно слотів G12d, set_target з компенсацією остигання."""
+    from app.devices import REGISTRY
+    from app.rules.proposals import fixup_heat_triggers
+
+    cls = REGISTRY["boiler"]
+    dev = cls("boiler_bath", "Бойлер", 1,
+             {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000}, None)
+    dev.state = dev.initial_state()          # 32°C, ціль 55
+
+    class FRt:
+        class clock:
+            @staticmethod
+            def now(): return NOW
+        class engine:
+            devices = {"boiler_bath": dev}
+            @staticmethod
+            def ambient(now): return 20.0
+
+    db = _db(); oleg = db.get(User, 1)
+    ops = [{"op": "create", "rule": {
+        "name": "Вечірній душ", "type": "mandatory",
+        "trigger": {"kind": "time", "cron": "0 18 * * 5"},   # інтуїція ШІ: за годину
+        "actions": [
+            {"device": "boiler_bath", "action": "set_target", "params": {"target_c": 65}},
+            {"device": "boiler_bath", "action": "set_mode", "params": {"mode": "boost"}}]},
+        "outcome": {"ready_at": "19:00", "goal": "Гаряча вода до душу"}}]
+    ok, errors, norm = validate_operations(db, oleg, ops)
+    assert ok, errors
+    fixup_heat_triggers(db, FRt(), norm)
+    rule = norm[0]["rule"]
+    m, h = (int(x) for x in rule["trigger"]["cron"].split()[:2])
+    start = h * 60 + m
+    # з 32°C до 65°C треба ~95 хв: дешеве плече 18:00+ фізично НЕ встигає,
+    # тож найкраще придатне вікно — пік до 18:00 (0.95), раніше за душ
+    assert 1020 <= start < 1140, f"тригер {m} {h} має бути раніше 19:00 і придатним"
+    # set_target піднято з компенсацією остигання — не нижче запитаних 65°C
+    st = next(a for a in rule["actions"] if a["action"] == "set_target")
+    assert st["params"]["target_c"] >= 65, st
+    out = norm[0]["outcome"]
+    assert out.get("cost_pln") is not None, "у outcome мусить бути чесна вартість"
+    assert out.get("saved_pln") is None or out["saved_pln"] >= 0
+    assert "вікно" in rule["explanation"].lower() or "pln" in rule["explanation"].lower()
+
+    # без outcome.ready_at («повернення в eco») — тригер не чіпаємо
+    ops_ret = [{"op": "create", "rule": {
+        "name": "Норма", "type": "mandatory",
+        "trigger": {"kind": "time", "cron": "0 20 * * 5"},
+        "actions": [
+            {"device": "boiler_bath", "action": "set_target", "params": {"target_c": 55}},
+            {"device": "boiler_bath", "action": "set_mode", "params": {"mode": "eco"}}]}}]
+    ok, errors, norm2 = validate_operations(db, oleg, ops_ret)
+    assert ok, errors
+    fixup_heat_triggers(db, FRt(), norm2)
+    assert norm2[0]["rule"]["trigger"]["cron"] == "0 20 * * 5", \
+        "операції без ready_at планувальник не переміщує"
+
+
 def test_boiler_default_temperatures_actions():
     """E2: дефолти бойлера — підтримувана/використання; зміна НЕ гріє одразу."""
     from datetime import datetime as dtm

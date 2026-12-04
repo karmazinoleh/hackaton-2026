@@ -53,6 +53,102 @@ def _clean_outcome(o) -> dict | None:
     return {"ready_at": ra, "goal": str(o.get("goal", ""))[:120]}
 
 
+def fixup_heat_triggers(db: Session, rt, normalized: list[dict]) -> None:
+    """Оптимізатор замість інтуїції LLM (E2): операції, що гріють до цілі до
+    outcome.ready_at, переплановуються КАНОНІЧНИМ планувальником (simulate_slots):
+      · тригер -> найдешевше ФІЗИЧНО придатне вікно серед тарифних смуг
+        поточного плану (дефолт G12d 3-зонний), а не «за годину до душу»;
+      · set_target -> heat_end_c з компенсацією остигання (бісекція до 85°C);
+      · у explanation/outcome -> чесна вартість + економія проти контрфакту
+        «нагрів просто перед попитом».
+    LLM знає НАМІР (душ о 19:00, 65°C), фізику і гроші рахує ядро (0 токенів).
+
+    Операції без outcome.ready_at («повернення в eco») не чіпаємо.
+    """
+    from ..economy.core import slots_from_tariffs
+    from ..optimizer.planner import simulate_slots
+    from ..optimizer.thermal import heat_with_cooling
+
+    now = rt.clock.now()
+    slots = slots_from_tariffs(db)
+    for op in normalized:
+        if op.get("op") != "create":
+            continue        # update-опи — правки користувача, не переплануємо
+        outcome = op.get("outcome") or {}
+        ready_at = outcome.get("ready_at")
+        if not ready_at:
+            continue
+        rule = op.get("rule") or {}
+        acts = rule.get("actions") or []
+        heat = next((a for a in acts if a.get("action") == "set_mode"
+                     and (a.get("params") or {}).get("mode") in ("eco", "boost")),
+                    None)
+        if not heat:
+            continue
+        trig = rule.get("trigger") or {}
+        if trig.get("kind") != "time":
+            continue
+        dev = (getattr(rt.engine, "devices", {}) or {}).get(heat["device"])
+        if dev is None or getattr(dev, "type", "") not in ("boiler", "heater"):
+            continue
+        t_act = next((a for a in acts if a.get("action") == "set_target"), None)
+        target = float((t_act or {}).get("params", {}).get("target_c")
+                       or dev.state.get("target_c", 55))
+        temp_now = float(dev.state.get("temp_c", 32))
+        if temp_now >= target:
+            continue          # вже готово — нічого готувати заздалегідь
+        watts = dev.config.get("watts_" + heat["params"]["mode"])
+        if not watts:
+            continue
+        ambient = rt.engine.ambient(now)
+        try:
+            rh, rm = (int(x) for x in str(ready_at).split(":"))
+        except ValueError:
+            continue
+        demand_min = rh * 60 + rm
+
+        res = simulate_slots(temp_now, target, dev.config.get("volume_l", 80),
+                             float(watts), demand_min, slots, ambient)
+        best = res.get("best")
+        if not best:
+            # нема придатного вікна (або слотів) — честний фолбек: фізика без цін
+            req, _ = heat_with_cooling(temp_now, target, ambient,
+                                       dev.config.get("volume_l", 80), float(watts))
+            start = (demand_min - int(req) - 5) % 1440
+            op["outcome"] = {**outcome, "heat_min": int(req)}
+        else:
+            start = int(best["start_min"]) % 1440
+            # дії = як у правилі оптимізатора: ціль з компенсацією + boost
+            for a in acts:
+                if a.get("action") == "set_target":
+                    a["params"] = {**a.get("params", {}),
+                                   "target_c": best["heat_end_c"]}
+                elif a.get("action") == "set_mode":
+                    a["params"] = {**a.get("params", {}), "mode": "boost"}
+            saved = res.get("saved_pln")
+            if saved is not None and saved > 0:
+                money = (res.get("why") or [""])[0]
+                rule["explanation"] = f"{money} {res.get('explanation', '')}".strip()[:256]
+            else:
+                # дешевші смуги фізично не встигають прогрітись до попиту —
+                # чесно кажемо, що вікно найдешевше СЕРЕД ПРИДАТНИХ
+                saved = None
+                rule["explanation"] = (
+                    f"Найдешевше придатне вікно {best['hhmm']} "
+                    f"({best['price']:.2f} PLN/кВт·год): дешевші слоти не "
+                    f"встигають прогрітись. {res.get('explanation', '')}").strip()[:256]
+            op["outcome"] = {**outcome, "heat_min": int(best.get("tau_min", 0)),
+                             "cost_pln": best.get("cost_pln"),
+                             "saved_pln": saved,
+                             "window_start": start}
+        fields = str(trig.get("cron", "")).split()
+        while len(fields) < 5:
+            fields.append("*")
+        fields[0], fields[1] = str(start % 60), str(start // 60)
+        trig["cron"] = " ".join(fields[:5])
+        rule["trigger"] = trig
+
+
 def validate_operations(db: Session, user: User,
                         operations: list[dict]) -> tuple[bool, list[str], list[dict]]:
     """Валідує пакет операцій (RBAC автора + маніфести + validity).

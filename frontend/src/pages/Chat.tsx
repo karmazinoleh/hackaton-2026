@@ -7,7 +7,7 @@ import { useHomeWs } from '../api/ws'
    редагування з модалки проходить той самий валідатор на бекенді. */
 
 type Msg = { role: string; content: string; ts?: string; tool_calls?: any[] }
-type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any; outcome?: { ready_at: string; goal?: string } }
+type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any; outcome?: { ready_at: string; goal?: string; heat_min?: number; cost_pln?: number; saved_pln?: number; window_start?: number } }
 type Proposal = { id: number; name: string; kind: string; explanation: string; operations: Op[] }
 
 const DAYS: [string, number][] = [['пн', 1], ['вт', 2], ['ср', 3], ['чт', 4], ['пт', 5], ['сб', 6], ['нд', 0]]
@@ -207,11 +207,29 @@ function ProposalModal({ proposal, onClose, onDone }: {
     return a ? Number(a.params?.target_c) : null
   }
 
+  const expectedStartTemp = (i: number): number | null => {
+    // очікувана t°C на момент спрацювання цієї дії: ціль ПОПЕРЕДНЬОЇ дії
+    // режиму (напр. «повернення в eco» стартує з ~65°C після душу, не з поточної)
+    let exp: number | null = null
+    for (let j = 0; j < i; j++) {
+      const b = proposal.operations[j].op === 'update'
+        ? proposal.operations[j].merged : proposal.operations[j].rule
+      const st = (b?.actions ?? []).find((a: any) => a.action === 'set_target')
+      if (st && Number.isFinite(Number(st.params?.target_c))) exp = Number(st.params.target_c)
+    }
+    return exp
+  }
+
   const fetchPreview = async (i: number, heatAct: any, target: number | null) => {
     const [h, m] = edits[i].time.split(':').map(Number)
+    const readyMin = readyMinutes(proposal.operations[i].outcome, edits[i].time)
+    // горизонт мусить покривати ready_at (+год) — вікно плану може бути раніше
+    const minutes = Math.max(180, (readyMin ?? 0) + 60)
     let url = `/devices/${heatAct.device}/heat-preview?mode=${heatAct.params.mode}` +
-      `&start_min=${h * 60 + m}&minutes=180`
+      `&start_min=${h * 60 + m}&minutes=${minutes}`
     if (target != null) url += `&target_c=${target}`
+    const ft = expectedStartTemp(i)
+    if (ft != null && (target == null || ft > target)) url += `&from_temp=${ft}`
     const seq = (seqRef.current[i] = (seqRef.current[i] ?? 0) + 1)
     const res = await api.get(url)
     if (seqRef.current[i] !== seq) return          // останнє введення виграє
@@ -302,6 +320,8 @@ function ProposalModal({ proposal, onClose, onDone }: {
                     </div>
                     <div className="dim op-note">
                       спрацює о {time} · {dowLabel(dow, base.validity?.date)}
+                      {op.outcome?.saved_pln != null &&
+                        ` · 💰 план: ${op.outcome.cost_pln} PLN (економія ~${op.outcome.saved_pln} PLN)`}
                       {base.explanation ? ` — ${base.explanation}` : ''}
                     </div>
                   </>
@@ -334,13 +354,16 @@ function ProposalModal({ proposal, onClose, onDone }: {
                       readyMin={readyMinutes(op.outcome, time)}
                       readyAt={op.outcome?.ready_at ?? ''} />
                     <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
-                      за актуальних умов: зараз {details[i].current_temp_c}°C, ціль{' '}
+                      {details[i].from_temp != null
+                        ? <>стартує з ~{details[i].from_temp}°C (стан після
+                           попередньої дії режиму), ціль{' '}</>
+                        : <>за актуальних умов: зараз {details[i].current_temp_c}°C, ціль{' '}</>}
                       <input className="target-in" type="number" min={30} max={85}
                         value={details[i].editTarget}
                         onChange={(e) => changeTarget(i, heatAct, e.target.value)} /> °C
                       {details[i].reaches_target_min
                         ? `, до цілі ~${details[i].reaches_target_min} хв` : ''}
-                      {' '}· горизонт прогнозу до {addTime(time, 180)}
+                      {' '}· горизонт до {addTime(time, details[i].points?.[details[i].points.length - 1]?.min ?? 180)}
                       {details[i].editTarget !== details[i].target_c &&
                         ' — ціль потрапить у правило (set_target)'}
                     </div>
@@ -413,7 +436,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
   )
 }
 
-/* ---------- «Деталі»: крива нагріву (дзеркало тіку бойлера з бекенду) ---------- */
+/* ---------- «Деталі»: крива нагріву/охолодження (дзеркало тіку з бекенду) ---------- */
 
 function addTime(t: string, mins: number): string {
   const [h, m] = t.split(':').map(Number)
@@ -424,38 +447,62 @@ function addTime(t: string, mins: number): string {
 function HeatChart({ p, startLabel, readyMin, readyAt }: {
   p: any; startLabel: string; readyMin: number | null; readyAt: string
 }) {
-  const W = 520, H = 170, PAD = 30
+  const [hover, setHover] = useState<{ min: number; temp_c: number } | null>(null)
+  const W = 560, H = 190, PL = 48, PR = 20, PT = 26, PB = 30
   const pts: { min: number; temp_c: number }[] = p.points ?? []
   const xMax = pts[pts.length - 1]?.min ?? 180
   const temps = pts.map((q) => q.temp_c)
   const yMin = Math.min(...temps, 50) - 4
   const yMax = Math.max(...temps, 50) + 4
-  const x = (m: number) => PAD + (m / xMax) * (W - 2 * PAD)
-  const y = (t: number) => H - PAD - ((t - yMin) / (yMax - yMin)) * (H - 2 * PAD)
+  const x = (m: number) => PL + (m / xMax) * (W - PL - PR)
+  const y = (t: number) => H - PB - ((t - yMin) / (yMax - yMin)) * (H - PT - PB)
   const path = pts.map((q, j) => `${j ? 'L' : 'M'} ${x(q.min)} ${y(q.temp_c)}`).join(' ')
   const readyPoint = readyMin != null
     ? pts.reduce((a, q) => (Math.abs(q.min - readyMin) < Math.abs(a.min - readyMin) ? q : a), pts[0])
     : null
-  // часова сітка: поділки кожні 30 хв з АБСОЛЮТНИМИ годинниками
+  // часова сітка: поділки з АБСОЛЮТНИМИ годинниками
   const step = xMax > 240 ? 60 : 30
   const ticks: { min: number; label: string }[] = []
   for (let m = 0; m <= xMax; m += step) ticks.push({ min: m, label: addTime(startLabel, m) })
+  // вісь температур зліва
+  const tstep = (yMax - yMin) > 50 ? 20 : 10
+  const yticks: number[] = []
+  for (let t = Math.ceil(yMin / tstep) * tstep; t <= yMax; t += tstep) yticks.push(t)
+
+  const onMove = (e: any) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (!rect.width || !pts.length) return
+    const vx = (e.clientX - rect.left) * (W / rect.width)
+    if (vx < PL || vx > W - PR) { setHover(null); return }
+    const m = ((vx - PL) / (W - PL - PR)) * xMax
+    setHover(pts.reduce((a, q) => (Math.abs(q.min - m) < Math.abs(a.min - m) ? q : a), pts[0]))
+  }
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 8 }}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 8 }}
+      onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+      {/* вертикальна часова сітка */}
       {ticks.map((tk) => (
         <g key={tk.min}>
-          <line x1={x(tk.min)} x2={x(tk.min)} y1={PAD - 8} y2={H - PAD + 4}
+          <line x1={x(tk.min)} x2={x(tk.min)} y1={PT - 6} y2={H - PB + 4}
                 stroke="var(--line)" strokeDasharray="3 4" strokeWidth={1} />
           <text x={x(tk.min)} y={H - 8} fontSize={10.5} fill="var(--dim)"
                 textAnchor="middle">{tk.label}</text>
         </g>
       ))}
-      <text x={PAD + 2} y={PAD - 12} fontSize={11} fill="var(--dim)">
-        t°C
-      </text>
-      <line x1={PAD} x2={W - PAD} y1={y(50)} y2={y(50)} stroke="#c34f4f"
+      {/* горизонтальна сітка температур + підписи зліва */}
+      {yticks.map((t) => (
+        <g key={t}>
+          <line x1={PL} x2={W - PR} y1={y(t)} y2={y(t)} stroke="var(--line)"
+                strokeDasharray="3 4" strokeWidth={1} />
+          <text x={PL - 6} y={y(t) + 3.5} fontSize={10.5} fill="var(--dim)"
+                textAnchor="end">{t}°</text>
+        </g>
+      ))}
+      <text x={PL - 6} y={PT - 10} fontSize={11} fill="var(--dim)" textAnchor="end">t°C</text>
+      <line x1={PL} x2={W - PR} y1={y(50)} y2={y(50)} stroke="#c34f4f"
             strokeDasharray="6 4" strokeWidth={1.2} />
-      <text x={PAD + 4} y={y(50) - 4} fontSize={11} fill="#c34f4f">
+      <text x={PL + 4} y={y(50) - 4} fontSize={11} fill="#c34f4f">
         поріг комфорту 50°C
       </text>
       <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
@@ -468,15 +515,30 @@ function HeatChart({ p, startLabel, readyMin, readyAt }: {
       )}
       {readyPoint && (
         <>
-          <line x1={x(readyPoint.min)} x2={x(readyPoint.min)} y1={PAD - 8}
+          <line x1={x(readyPoint.min)} x2={x(readyPoint.min)} y1={PT - 6}
                 y2={y(readyPoint.temp_c)} stroke="var(--warn)" strokeDasharray="4 4" />
           <circle cx={x(readyPoint.min)} cy={y(readyPoint.temp_c)} r={4.5}
                   fill={readyPoint.temp_c >= 50 ? 'var(--ok)' : 'var(--warn)'} />
-          <text x={x(readyPoint.min)} y={y(readyPoint.temp_c) - 8} fontSize={12}
+          <text x={Math.min(Math.max(x(readyPoint.min), PL + 56), W - PR - 56)}
+                y={y(readyPoint.temp_c) - 8} fontSize={12}
                 textAnchor="middle" fill="var(--text)">
             🚿 {readyAt} · {readyPoint.temp_c.toFixed(1)}°C
           </text>
         </>
+      )}
+      {hover && (
+        <g>
+          <line x1={x(hover.min)} x2={x(hover.min)} y1={PT - 6} y2={H - PB}
+                stroke="var(--accent)" strokeWidth={1} />
+          <circle cx={x(hover.min)} cy={y(hover.temp_c)} r={3.5} fill="var(--accent)" />
+          <rect x={Math.min(Math.max(x(hover.min) - 52, PL), W - PR - 108)} y={PT - 22}
+                width={104} height={17} rx={4} fill="var(--panel, #12161e)"
+                stroke="var(--line)" />
+          <text x={Math.min(Math.max(x(hover.min), PL + 52), W - PR - 56)} y={PT - 10}
+                fontSize={11} textAnchor="middle" fill="var(--text)">
+            {addTime(startLabel, hover.min)} · {hover.temp_c.toFixed(1)}°C
+          </text>
+        </g>
       )}
     </svg>
   )

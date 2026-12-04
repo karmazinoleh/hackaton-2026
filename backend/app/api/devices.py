@@ -38,13 +38,17 @@ def device_state(device_id: str, db=Depends(get_db)):
 @router.get("/devices/{device_id}/heat-preview")
 def heat_preview(device_id: str, request: Request, db=Depends(get_db),
                  mode: str = "boost", start_min: int = 0, minutes: int = 180,
-                 target_c: float | None = None):
+                 target_c: float | None = None, from_temp: float | None = None):
     """E2 Mode Builder, кнопка «Деталі» в модалці пропозиції: як термо-девайс
-    грітиметься ПРИ АКТУАЛЬНИХ УМОВАХ, якщо правило спрацює о start_min.
+    грітиметься до ready_at, якщо правило спрацює о start_min.
 
     Детермінований прогноз (0 токенів): дзеркало ThermalDevice._thermal_tick —
     1-хвилинні кроки, нагрів з клампом по target + охолодження Ньютона,
     ambient як у симулятора на цю хвилину доби.
+
+    from_temp — очікувана температура НА МОМЕНТ спрацювання правила (напр.
+    «повернення в eco після душу» стартує з ~65°C, а не з поточної):
+    дозволяє малювати криву охолодження для follow-up операцій режиму.
     """
     from datetime import timedelta
 
@@ -64,7 +68,8 @@ def heat_preview(device_id: str, request: Request, db=Depends(get_db),
     ambient = rt.engine.ambient(now.replace(hour=0, minute=0, second=0,
                                             microsecond=0)
                                 + timedelta(minutes=int(start_min)))
-    t = float(st.get("temp_c", 32.0))
+    t = float(from_temp if from_temp is not None else st.get("temp_c", 32.0))
+    started_below = t < target
     points = [{"min": 0, "temp_c": round(t, 2)}]
     reaches = None
     k = 0.05 / 60.0
@@ -73,14 +78,15 @@ def heat_preview(device_id: str, request: Request, db=Depends(get_db),
         if t < target:                       # дзеркало тіку: кламп + холод
             t = min(target, t + gain)
         t = ambient + (t - ambient) * (1 - k)
-        if reaches is None and t >= target - 0.1:
-            # термостат осцилює біля цілі (кламп + охолодження) — тому допуск
+        # «до цілі» має сенс лише якщо стартували ЗНИЗУ (інакше це охолодження)
+        if started_below and reaches is None and t >= target - 0.1:
             reaches = m
         if m % 5 == 0 or m == int(minutes):
             points.append({"min": m, "temp_c": round(t, 2)})
     return {"ok": True, "device": row.id, "mode": mode, "watts": watts,
             "volume_l": vol, "target_c": target, "ambient_c": round(ambient, 1),
             "current_temp_c": float(st.get("temp_c", 32.0)),
+            "from_temp": float(from_temp) if from_temp is not None else None,
             "reaches_target_min": reaches, "points": points}
 
 

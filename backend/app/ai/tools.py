@@ -124,6 +124,10 @@ def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors,
                 "hint": "виправ operations і виклич propose_mode ще раз"}
+    # фізика замість інтуїції: тригери нагріву виставляємо за термо-моделлю,
+    # щоб цільова t°C була досягнута саме до outcome.ready_at
+    from ..rules.proposals import fixup_heat_triggers
+    fixup_heat_triggers(db, rt, norm)
     kind = "update" if all(o["op"] == "update" for o in norm) else "mode"
     p = RuleProposal(user_id=user.id, created=rt.clock.now(), kind=kind,
                      name=name, explanation=(args.get("explanation") or "")[:512],
