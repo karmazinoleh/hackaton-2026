@@ -148,7 +148,22 @@ class QuickPrompt(Base):
     options: Mapped[list] = mapped_column(JSON, default=list)  # [{"label","value"}]
     answer: Mapped[str | None] = mapped_column(String(64), nullable=True)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | answered
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | answered | consumed
+    # пре-чек (T-5): плановий час спрацювання правила. Відповідь зберігається
+    # одразу, але ЗАСТОСОВУЄТЬСЯ рушієм у момент fire_at (не при кліку).
+    fire_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+
+
+class ContextSnapshot(Base):
+    """«Пам'ять» динамічного правила: що відбувалось у момент спрацювання.
+
+    Джерело для автозакріплення context_guard (learning-режим) та аудит
+    «чому арбітр запитав саме тоді»."""
+    __tablename__ = "context_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    rule_id: Mapped[str] = mapped_column(String(48), index=True)
+    observed: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 # ---------- Звича / AI ----------
