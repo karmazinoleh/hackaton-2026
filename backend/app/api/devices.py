@@ -73,7 +73,8 @@ def heat_preview(device_id: str, request: Request, db=Depends(get_db),
         if t < target:                       # дзеркало тіку: кламп + холод
             t = min(target, t + gain)
         t = ambient + (t - ambient) * (1 - k)
-        if reaches is None and t >= target - 0.01:
+        if reaches is None and t >= target - 0.1:
+            # термостат осцилює біля цілі (кламп + охолодження) — тому допуск
             reaches = m
         if m % 5 == 0 or m == int(minutes):
             points.append({"min": m, "temp_c": round(t, 2)})

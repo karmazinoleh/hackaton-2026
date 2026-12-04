@@ -23,6 +23,13 @@ export default function Dashboard() {
     api.post(`/devices/${dev.id}/action`, { action, params: {} }).catch((e) =>
       alert(e.data?.detail ?? e.message))
 
+  const setTarget = (dev: DeviceDto, v: string) => {
+    const t = Number(v)
+    if (!Number.isFinite(t) || t < 30 || t > 85) return
+    api.post(`/devices/${dev.id}/action`, { action: 'set_target', params: { target_c: t } })
+      .catch((e) => alert(e.data?.detail ?? e.message))
+  }
+
   const answer = async (value: string) => {
     if (!prompt) return
     await api.post(`/chat/prompts/${prompt.id}/answer`, { answer: value })
@@ -65,6 +72,16 @@ export default function Dashboard() {
                       .map((a) => (
                         <button key={a} onClick={() => act(d, a)}>{a}</button>
                       ))}
+                    {(d.actions ?? {}).set_target && (
+                      <span className="row" style={{ gap: 4, marginLeft: 8 }}>
+                        <span className="dim">ціль:</span>
+                        <input className="target-in" type="number" min={30} max={85}
+                          defaultValue={(d.state as any).target_c}
+                          onBlur={(e) => setTarget(d, e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                        <span className="dim">°C</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}

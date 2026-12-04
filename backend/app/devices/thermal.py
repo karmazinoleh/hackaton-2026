@@ -55,7 +55,7 @@ class Boiler(ThermalDevice):
             "turn_on": {"params": {}},
             "turn_off": {"params": {}},
         },
-        "telemetry": ["temp_c", "power_w"],
+        "telemetry": ["temp_c", "power_w", "target_c"],
         "defaults": {"config": {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000,
                                  "standby_w": 15}},
     }

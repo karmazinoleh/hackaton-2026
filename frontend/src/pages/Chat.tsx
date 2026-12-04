@@ -200,16 +200,38 @@ function ProposalModal({ proposal, onClose, onDone }: {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const toggleDetails = async (i: number, heatAct: any) => {
+  const seqRef = useRef<Record<number, number>>({})
+
+  const opTarget = (base: any): number | null => {
+    const a = (base.actions ?? []).find((x: any) => x.action === 'set_target')
+    return a ? Number(a.params?.target_c) : null
+  }
+
+  const fetchPreview = async (i: number, heatAct: any, target: number | null) => {
+    const [h, m] = edits[i].time.split(':').map(Number)
+    let url = `/devices/${heatAct.device}/heat-preview?mode=${heatAct.params.mode}` +
+      `&start_min=${h * 60 + m}&minutes=180`
+    if (target != null) url += `&target_c=${target}`
+    const seq = (seqRef.current[i] = (seqRef.current[i] ?? 0) + 1)
+    const res = await api.get(url)
+    if (seqRef.current[i] !== seq) return          // останнє введення виграє
+    setDetails((d) => ({ ...d, [i]: { ...res, editTarget: target ?? res.target_c } }))
+  }
+
+  const toggleDetails = async (i: number, heatAct: any, base: any) => {
     if (details[i]) {
       setDetails((d) => { const n = { ...d }; delete n[i]; return n })
       return
     }
-    const [h, m] = edits[i].time.split(':').map(Number)
-    const res = await api.get(
-      `/devices/${heatAct.device}/heat-preview?mode=${heatAct.params.mode}` +
-      `&start_min=${h * 60 + m}&minutes=180`)
-    setDetails((d) => ({ ...d, [i]: res }))
+    // ціль із самого правила (set_target) — якщо ШІ її запропонував
+    await fetchPreview(i, heatAct, opTarget(base))
+  }
+
+  const changeTarget = (i: number, heatAct: any, v: string) => {
+    const t = Number(v)
+    if (!Number.isFinite(t)) return
+    setDetails((d) => d[i] ? { ...d, [i]: { ...d[i], editTarget: t } } : d)
+    fetchPreview(i, heatAct, Math.min(85, Math.max(30, t)))
   }
 
   const reject = async () => {
@@ -223,7 +245,27 @@ function ProposalModal({ proposal, onClose, onDone }: {
   const accept = async (ops?: Op[]) => {
     setBusy(true); setErr(null)
     try {
-      const body = ops ? { operations: ops } : {}
+      // редаговану в деталях цільову t°C запікаємо в правило як set_target —
+      // режим лишається самодостатнім (не залежить від цілі девайса «на зараз»)
+      let body: any = {}
+      if (ops) {
+        body = { operations: ops }
+      } else {
+        const baked = proposal.operations.map((op, i) => {
+          const det = details[i]
+          if (!det?.editTarget || det.editTarget === det.target_c) return op
+          const setT = { device: det.device, action: 'set_target',
+                         params: { target_c: det.editTarget } }
+          if (op.op === 'create') {
+            return { ...op, rule: { ...op.rule, actions: [...(op.rule?.actions ?? []), setT] } }
+          }
+          const acts = op.merged?.actions ?? []
+          return { ...op, changes: { ...(op.changes ?? {}), actions: [...acts, setT] } }
+        })
+        if (baked.some((o, i) => o !== proposal.operations[i])) {
+          body = { operations: baked }
+        }
+      }
       const res = await api.post(`/proposals/${proposal.id}/accept`, body)
       const parts = [
         res.created?.length ? `${res.created.length} нових правил` : '',
@@ -273,7 +315,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
 
                 {heatAct && !editing && (
                   <button className="btn ghost tiny" style={{ marginTop: 8 }}
-                    onClick={() => toggleDetails(i, heatAct)}>
+                    onClick={() => toggleDetails(i, heatAct, base)}>
                     {details[i] ? 'сховати деталі' : 'деталі 📈'}
                   </button>
                 )}
@@ -283,10 +325,14 @@ function ProposalModal({ proposal, onClose, onDone }: {
                       readyMin={readyMinutes(op.outcome, time)}
                       readyAt={op.outcome?.ready_at ?? ''} />
                     <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
-                      за актуальних умов: зараз {details[i].current_temp_c}°C,
-                      ціль {details[i].target_c}°C
+                      за актуальних умов: зараз {details[i].current_temp_c}°C, ціль{' '}
+                      <input className="target-in" type="number" min={30} max={85}
+                        value={details[i].editTarget}
+                        onChange={(e) => changeTarget(i, heatAct, e.target.value)} /> °C
                       {details[i].reaches_target_min
                         ? `, до цілі ~${details[i].reaches_target_min} хв` : ''}
+                      {details[i].editTarget !== details[i].target_c &&
+                        ' — ціль потрапить у правило (set_target)'}
                     </div>
                   </div>
                 )}
