@@ -123,7 +123,8 @@ def fill_action_defaults(db: Session, actions: list[dict]) -> list[dict]:
         if row and row.type in REGISTRY:
             spec = (REGISTRY[row.type].manifest.get("actions") or {}).get(a.get("action", ""))
             params = dict(a.get("params") or {})
-            for k, p in (spec.get("params") or {}).items():
+            # неіснуюча дія -> params лишається як є, далі її відхилить validate_rule
+            for k, p in ((spec or {}).get("params") or {}).items():
                 if k not in params and isinstance(p, dict) and "default" in p:
                     params[k] = p["default"]
             a["params"] = params

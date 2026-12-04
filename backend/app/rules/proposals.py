@@ -1,0 +1,143 @@
+"""E2 Mode Builder: операції пропозицій над правилами (validate + apply).
+
+Єдиний шлях у БД для пакетів з чату: validate_operations() перевіряє ВСІ
+операції до будь-якого запису (транзакційність), apply_operations()
+застосовує вже перевірений пакет. Проміжних станів нема: або всі операції
+валідні, або користувач бачить VALIDATION_FAILED і дім не змінюється.
+
+Операції (контракт з LLM і модалки):
+  {"op": "create", "rule": {name, type, trigger, conditions?, actions,
+                            context_guard?, validity?, explanation?}}
+  {"op": "update", "rule_id": "...", "changes": {trigger?, actions?, validity?,
+                                                  name?, conditions?,
+                                                  context_guard?, explanation?}}
+"""
+import re
+import time
+
+from sqlalchemy.orm import Session
+
+from ..models import Rule, User
+from .learning import learn_guard
+from .validator import fill_action_defaults, validate_rule
+
+CONTENT_FIELDS = ("name", "trigger", "conditions", "actions",
+                  "context_guard", "validity", "explanation")
+
+
+def merged_rule_dict(rule: Rule, changes: dict) -> dict:
+    """Зміни поверх поточного правила -> повний чернетку-словник для валідатора."""
+    return {
+        "name": changes.get("name", rule.name),
+        "type": rule.type,
+        "trigger": changes.get("trigger", rule.trigger or {}),
+        "conditions": changes.get("conditions", rule.conditions or []),
+        "actions": changes.get("actions", rule.actions or []),
+        "context_guard": changes.get("context_guard", rule.context_guard),
+        "validity": changes.get("validity", rule.validity),
+        "explanation": changes.get("explanation", rule.explanation),
+    }
+
+
+def validate_operations(db: Session, user: User,
+                        operations: list[dict]) -> tuple[bool, list[str], list[dict]]:
+    """Валідує пакет операцій (RBAC автора + маніфести + validity).
+
+    Повертає (ok, errors, normalized): normalized містить для create
+    дозаповнені дефолтами правила, для update — повний merged-чернетку
+    (щоб apply не повторював злиття й не розсинхронізувався з перевіркою).
+    """
+    errors: list[str] = []
+    normalized: list[dict] = []
+    if not operations:
+        return False, ["operations порожні — нема що пропонувати"], []
+
+    for i, op in enumerate(operations or []):
+        pre = f"operations[{i}]"
+        if not isinstance(op, dict):
+            errors.append(f"{pre}: має бути обʼєктом")
+            continue
+        kind = op.get("op")
+        if kind == "create":
+            draft = dict(op.get("rule") or {})
+            draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
+            ok, errs = validate_rule(db, draft, user)
+            errors.extend(f"{pre}: {e}" for e in errs)
+            normalized.append({"op": "create", "rule": draft})
+        elif kind == "update":
+            rid = op.get("rule_id")
+            row = db.query(Rule).get(rid) if rid else None
+            if not row:
+                errors.append(f"{pre}: правило '{rid}' не існує в БД")
+                continue
+            changes = op.get("changes") or {}
+            if not any(f in changes for f in CONTENT_FIELDS):
+                errors.append(f"{pre}.changes порожні — нема що змінювати")
+                continue
+            merged = merged_rule_dict(row, changes)
+            merged["actions"] = fill_action_defaults(db, merged["actions"])
+            ok, errs = validate_rule(db, merged, user)
+            errors.extend(f"{pre}: {e}" for e in errs)
+            normalized.append({"op": "update", "rule_id": rid,
+                               "name": row.name, "merged": merged})
+        else:
+            errors.append(f"{pre}.op: create | update")
+
+    return len(errors) == 0, errors, normalized
+
+
+def _slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "rule"
+    return f"{s}_{int(time.time() * 1000) % 100000}"
+
+
+def apply_operations(db: Session, rt, user: User, mode_name: str,
+                    normalized: list[dict]) -> dict:
+    """Застосовує ВЖЕ перевірений пакет (validate_operations вернув ok=True).
+
+    Створені правила: origin='mode', спільний mode_id (режим = група),
+    is_active=True — користувач підтвердив у модалці. Update — запис
+    merged-чернетки. Кожна зміна пушить WS rule_created.
+    """
+    mode_id = None
+    if any(op["op"] == "create" for op in normalized):
+        mode_id = "mode_" + _slug(mode_name)
+
+    created: list[dict] = []
+    updated: list[dict] = []
+    now = rt.clock.now()
+    for op in normalized:
+        if op["op"] == "create":
+            d = op["rule"]
+            rule = Rule(
+                id=_slug(d.get("name", "rule")), name=d.get("name", "Правило"),
+                type=d.get("type", "mandatory"), origin="mode", created_by=user.id,
+                trigger=d.get("trigger", {}), conditions=d.get("conditions", []),
+                actions=d.get("actions", []), context_guard=d.get("context_guard"),
+                validity=d.get("validity"), mode=mode_id,
+                explanation=d.get("explanation", ""))
+            if rule.type == "dynamic" and not (rule.context_guard or {}).get("expect"):
+                rule.context_guard = learn_guard(db, rule, now)
+            db.add(rule)
+            db.commit()
+            rt.hub.broadcast_sync("rule_created",
+                                  {"id": rule.id, "name": rule.name, "mode": mode_id,
+                                   "by": user.display_name})
+            created.append({"id": rule.id, "name": rule.name, "mode": mode_id})
+        else:  # update
+            row = db.query(Rule).get(op["rule_id"])
+            m = op["merged"]
+            row.name = m["name"]
+            row.trigger = m["trigger"]
+            row.conditions = m["conditions"]
+            row.actions = m["actions"]
+            row.context_guard = m["context_guard"]
+            row.validity = m["validity"]
+            row.explanation = m["explanation"]
+            db.commit()
+            rt.hub.broadcast_sync("rule_created",
+                                  {"id": row.id, "name": row.name, "updated": True,
+                                   "by": user.display_name})
+            updated.append({"id": row.id, "name": row.name})
+
+    return {"created": created, "updated": updated, "mode_id": mode_id}

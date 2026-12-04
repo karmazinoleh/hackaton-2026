@@ -22,17 +22,34 @@ def _system_prompt(db: Session, user: User, rt) -> str:
           "state": {k: d["state"].get(k) for k in list(d["state"])[:6]}}
          for d in devices], ensure_ascii=False)
     rules = db.query(Rule).filter(Rule.is_active.is_(True)).all()
+    rules_desc = json.dumps(
+        [{"id": r.id, "name": r.name, "type": r.type,
+          "cron": (r.trigger or {}).get("cron", ""), "validity": r.validity,
+          "devices": [a.get("device") for a in (r.actions or [])]}
+         for r in rules], ensure_ascii=False)
     tools = json.dumps(tool_specs_for(db, user), ensure_ascii=False)
     return (
         f"Ти — AI-асистент розумного дому «Дім», спілкуєшся з користувачем "
-        f"{user.display_name}. Поточний час дому: {rt.clock.now()}.\n"
+        f"{user.display_name}. Поточна дата/час дому: {rt.clock.now()} "
+        f"(«завтра»/«у п'ятницю» рахуй від цієї дати).\n"
         f"ДОСТУПНІ ЙОМУ ДЕВАЙСИ (лише ці!): {dev_desc}\n"
-        f"АКТИВНІ ПРАВИЛА: {json.dumps([r.name for r in rules], ensure_ascii=False)}\n"
+        f"АКТИВНІ ПРАВИЛА: {rules_desc}\n"
         f"Права користувача обмежені: якщо щось не в списку — не виконуй і чесно "
         f"скажи, що бракує прав (без деталей чужих даних).\n"
-        f"Ти можеш керувати девайсами і створювати режими (набори правил) природною "
-        f"мовою. Правило створюй через create_rule; тригер time.cron у форматі "
-        f"'хв год * * *'. Після цього правило виконується детерміністично без ШІ.\n"
+        f"РОЗКЛАДИ І РЕЖИМИ (опис тижня/дня/конкретної дати):\n"
+        f"— ПЕРЕД пропозицією звір з АКТИВНИМИ ПРАВИЛАМИ: якщо прохання перекриває "
+        f"існуюче правило (той самий девайс і час) — запропонуй ОНОВЛЕННЯ існуючого "
+        f"(op:update з його rule_id), а не дубль (op:create).\n"
+        f"— повторюваний розклад → день тижня в 5-му полі cron: 'хв год * * 1-5' "
+        f"= пн–пт, 'хв год * * 6' = сб, 'хв год * * *' = щодня; validity НЕ задавай.\n"
+        f"— правило на конкретну дату → validity={{'date':'YYYY-MM-DD'}} і той день "
+        f"тижня у cron (напр. '0 19 * * 5' + validity={{'date':'2026-12-11'}}).\n"
+        f"— УСІ операції ОДНИМ tool_call propose_mode — він нічого не застосовує до "
+        f"дому: користувач побачить вікно з кнопками Підтвердити/Скасувати/Редагувати. "
+        f"Після успіху дай коротке резюме українською і скажи, що відкрито вікно "
+        f"пропозиції.\n"
+        f"— негайна дія без розкладу → control_device; окреме правило без розкладу "
+        f"→ create_rule.\n"
         f"ІНСТРУМЕНТИ: {tools}\n"
         'Відповідай ЛИШЕ JSON: {"reply":"текст для користувача українською",'
         '"tool_calls":[{"name":"...","args":{...}}]}. '
