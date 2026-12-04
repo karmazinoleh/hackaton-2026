@@ -38,7 +38,7 @@ opencode api get /api/model | head -c 800
 
 # 3) PONG test:
 opencode api post /api/experimental/generate/text \
-  --data '{"prompt":"Reply with exactly this word: PONG","model":{"id":"glm-5.3","providerID":"opencode-go"}}'
+  --data '{"prompt":"Reply with exactly this word: PONG","model":{"id":"deepseek-v4.1-flash","providerID":"opencode-go"}}'
 # expected -> {"data":{"text":"PONG"}}
 ```
 
@@ -68,7 +68,7 @@ npm install
 `backend/.env` (all optional, see `.env.example`):
 
 ```ini
-OPENCODE_LLM_MODEL_ID=glm-5.3        # model id from `opencode api get /api/model`
+OPENCODE_LLM_MODEL_ID=deepseek-v4.1-flash # model id from `opencode api get /api/model`
 OPENCODE_LLM_PROVIDER_ID=opencode-go # provider id
 SMARTHOME_DB=smarthome.db            # SQLite file (delete to reset the demo home)
 SIM_DEFAULT_SPEED=60                 # virtual seconds per real second (60 = 1 min/sec)
