@@ -45,9 +45,15 @@ class Occupants:
     def __init__(self) -> None:
         self._applied: set[tuple[str, str]] = set()
         self.stay_home_dates: set[str] = set()   # демо-сценарій арбітра
+        self.leave_early: dict[str, int] = {}    # демо-сценарій пре-чеку {date: хвилина}
 
     def stay_home(self, date_str: str) -> None:
         self.stay_home_dates.add(date_str)
+
+    def leave_early_on(self, date_str: str, at_min: int) -> None:
+        """Вийти з дому в нестандартний час (напр. 17:50 замість звичного вечора
+        вдома) -> presence=away -> пре-чек dynamic-правила побачить відхилення."""
+        self.leave_early[date_str] = at_min
 
     def _jitter(self, date_str: str, name: str) -> int:
         h = int(hashlib.md5(f"{date_str}:{name}".encode()).hexdigest(), 16)
@@ -70,6 +76,16 @@ class Occupants:
                 continue
             self._applied.add(key)
             self._run(name, arg, now, eng)
+
+        # демо-сценарій пре-чеку: нестандартний вихід з дому (будні/вихідні),
+        # незалежний від основного розкладу — окремий ключ, щоб не конфліктувати
+        # з ранковим 'leave'
+        le = self.leave_early.get(date_str)
+        if le is not None:
+            key = (date_str, "leave_early")
+            if minute == le and key not in self._applied:
+                self._applied.add(key)
+                self._run("leave", None, now, eng)
 
     def _run(self, name: str, arg, now, eng) -> None:
         if name == "motion":

@@ -10,10 +10,14 @@ from croniter import croniter
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
-from ..models import (ArbitrationRequest, OptimizerPlan, QuickPrompt, ResourceUsage,
-                      Rule, RuleExecution, SavingsLog, User)
+from ..models import (ArbitrationRequest, ChatMessage, OptimizerPlan, QuickPrompt,
+                      ResourceUsage, Rule, RuleExecution, SavingsLog, User)
 from .conditions import eval_all, eval_condition
 from .context import context_matches
+from .learning import maybe_promote, record_snapshot
+
+PROMPT_LABELS = {"execute": "Виконати все одно", "skip": "Пропустити сьогодні",
+                 "delay": "Перенести на 20 хв"}
 
 
 def cron_matches(cron: str, now: datetime) -> bool:
@@ -45,6 +49,9 @@ class RulesEngine:
                 if trig.get("kind") == "time":
                     if cron_matches(trig.get("cron", "* * * * *"), now):
                         await self._fire(db, rule, now, fast)
+                    elif not fast:
+                        # пре-чек: за N хв до спрацювання dynamic-правила
+                        self._precheck(db, rule, now)
                 elif trig.get("kind") == "telemetry":
                     cond = {"device": trig.get("device"), "field": trig.get("field"),
                             "op": trig.get("op"), "value": trig.get("value")}
@@ -74,12 +81,113 @@ class RulesEngine:
         if not eval_all(rule.conditions or [], self._get_state):
             self._log_exec(db, rule, now, "skipped", {"reason": "conditions"})
             return
-        if rule.type == "dynamic" and rule.context_guard:
-            ok, observed = context_matches(rule.context_guard, self._get_state)
-            if not ok:
-                await self._arbitrate(db, rule, rule.context_guard, observed, now, fast)
+        if rule.type == "dynamic":
+            # 1) якщо був пре-чек (T-5) — застосувати відповідь/замовчування
+            pre = await self._resolve_precheck(db, rule, now)
+            if pre == "handled":
                 return
+            # 2) звичайний ContextGuard (другий рубіж: зміни між T-5 і T)
+            if rule.context_guard:
+                ok, observed = context_matches(rule.context_guard, self._get_state)
+                if not ok:
+                    await self._arbitrate(db, rule, rule.context_guard, observed, now, fast)
+                    return
         self._execute(db, rule, now, {})
+
+    # ---------- пре-чек динамічних правил (T-5, детермінований, 0 токенів) ----------
+    def _precheck(self, db: Session, rule: Rule, now: datetime) -> None:
+        """За pre_check_min хв до time-спрацювання: контекст типовий?
+
+        Збіг -> тихо (правило спрацює саме). Розбіжність -> запитання
+        користувачу ЗАРАЗ (quick_prompt + чат), відповідь застосовується о T.
+        """
+        guard = rule.context_guard or {}
+        if not (guard.get("expect") or []):
+            return  # learning-правило або без guard — пре-чек нема чого робити
+        lead = guard.get("pre_check_min", 5)
+        try:
+            lead = int(lead)
+        except (TypeError, ValueError):
+            lead = 5
+        fire_at = now + timedelta(minutes=lead)
+        if not cron_matches((rule.trigger or {}).get("cron", ""), fire_at):
+            return
+        ok, observed = context_matches(guard, self._get_state)
+        if ok:
+            return
+        # дедуплікація: запит на це спрацювання вже створено
+        dup = (db.query(QuickPrompt)
+               .join(ArbitrationRequest,
+                     QuickPrompt.arbitration_id == ArbitrationRequest.id)
+               .filter(ArbitrationRequest.rule_id == rule.id,
+                       QuickPrompt.fire_at == fire_at,
+                       QuickPrompt.status.in_(("pending", "answered"))).first())
+        if dup:
+            return
+        expected = {e.get("device"): e.get("value") for e in guard.get("expect", [])}
+        req = ArbitrationRequest(ts=now, rule_id=rule.id,
+                                 expected=expected, observed=observed,
+                                 status="pending")
+        db.add(req)
+        db.flush()
+        self._log_exec(db, rule, now, "precheck",
+                       {"expected": expected, "observed": observed,
+                        "fire_at": str(fire_at)})
+        ask_uid = rule.created_by or 1
+        exp_s = ", ".join(f"{k}={v}" for k, v in expected.items())
+        obs_s = ", ".join(f"{k}={v}" for k, v in observed.items())
+        question = (f"Правило «{rule.name}» спрацює о {fire_at.strftime('%H:%M')}. "
+                    f"Типовий контекст ({exp_s}) не збігається з поточним ({obs_s}). "
+                    f"Виконати все одно?")
+        opts = ["execute", "skip", "delay"]
+        q = QuickPrompt(arbitration_id=req.id, user_id=ask_uid, question=question,
+                        options=[{"label": PROMPT_LABELS[o], "value": o} for o in opts],
+                        fire_at=fire_at)
+        db.add(q)
+        # дзеркалимо питання в чат, щоб воно було видно в історії
+        db.add(ChatMessage(user_id=ask_uid, ts=now, role="assistant",
+                           content=question))
+        db.commit()
+        self.hub.broadcast_sync("quick_prompt", {
+            "id": q.id, "question": q.question, "options": q.options,
+            "rule_id": rule.id, "fire_at": str(fire_at)})
+
+    # ---------- застосування пре-чек рішення у момент спрацювання ----------
+    async def _resolve_precheck(self, db: Session, rule: Rule,
+                                now: datetime) -> str | None:
+        """None — пре-чеку не було; 'handled' — рішення застосовано;
+        'fallthrough' — рішення 'arbitrate' -> далі йде звичайний арбітраж."""
+        q = (db.query(QuickPrompt)
+             .join(ArbitrationRequest,
+                   QuickPrompt.arbitration_id == ArbitrationRequest.id)
+             .filter(ArbitrationRequest.rule_id == rule.id,
+                     QuickPrompt.fire_at.isnot(None),
+                     QuickPrompt.fire_at <= now,
+                     QuickPrompt.status.in_(("pending", "answered")))
+             .order_by(QuickPrompt.id.desc()).first())
+        if not q:
+            return None
+        req = db.get(ArbitrationRequest, q.arbitration_id) if q.arbitration_id else None
+        decision = q.answer or (rule.context_guard or {}).get("on_no_answer", "execute")
+        who = "user" if q.answer else "default"
+        detail = {"precheck": who, "answer": q.answer}
+        q.status = "consumed"
+        if req:
+            req.decision, req.decided_by, req.status = decision, who, "resolved"
+        db.commit()
+        if decision == "execute":
+            self._execute(db, rule, now, detail)
+        elif decision == "skip":
+            self._log_exec(db, rule, now, "skipped", detail)
+        elif decision == "delay":
+            self._delayed.append((now + timedelta(minutes=20), rule.id))
+            self._log_exec(db, rule, now, "delayed", detail)
+        elif decision == "arbitrate":
+            return "fallthrough"      # продовжити до ContextGuard -> LLM-арбітр
+        self.hub.broadcast_sync("precheck_resolved", {
+            "rule_id": rule.id, "decision": decision, "decided_by": who,
+            "at": str(now)})
+        return "handled"
 
     # ---------- виконання ----------
     def _execute(self, db: Session, rule: Rule, now: datetime, detail: dict) -> None:
@@ -94,6 +202,11 @@ class RulesEngine:
                                               for a in rule.actions]})
         if rule.origin == "optimizer":
             self._log_optimizer_savings(db, rule, now)
+        # «пам'ять» dynamic-правила: фіксуємо контекст спрацювання
+        if rule.type == "dynamic" and (rule.context_guard or {}).get("source") == "learning":
+            record_snapshot(db, rule, now,
+                            {"presence_hall": self._get_state("presence_hall").get("presence")})
+            maybe_promote(db, rule)
         self.hub.broadcast_sync("rule_fired", {
             "rule_id": rule.id, "name": rule.name, "type": rule.type,
             "origin": rule.origin, "at": str(now), "results": results})
@@ -164,13 +277,11 @@ class RulesEngine:
             self._log_exec(db, rule, now, "delayed", {"arbiter": reason, "minutes": m})
         elif decision == "ask_user":
             opts = options or ["execute", "skip", "delay"]
-            labels = {"execute": "Виконати все одно", "skip": "Пропустити сьогодні",
-                      "delay": "Перенести на 20 хв"}
             owner = db.query(User).filter(User.role == "owner").first()
             q = QuickPrompt(arbitration_id=req.id, user_id=owner.id if owner else 1,
                             question=(f"Правило «{rule.name}»: контекст суперечить типовій "
                                       f"поведінці. {reason} Виконати?"),
-                            options=[{"label": labels.get(o, o), "value": o} for o in opts])
+                            options=[{"label": PROMPT_LABELS.get(o, o), "value": o} for o in opts])
             db.add(q)
             db.commit()
             self.hub.broadcast_sync("quick_prompt", {
@@ -179,6 +290,12 @@ class RulesEngine:
     # ---------- відповідь користувача «в один клік» ----------
     def answer_prompt(self, db: Session, prompt: QuickPrompt, answer: str,
                       now: datetime) -> dict:
+        # пре-чек (T-5): відповідь лише ЗАПАМ'ЯТОВУЄТЬСЯ; рушій застосує її
+        # о T (fire_at). Виконати «негайно» означало б спрацювати раніше розкладу.
+        if prompt.fire_at and prompt.fire_at > now:
+            prompt.answer, prompt.answered_at, prompt.status = answer, now, "answered"
+            db.commit()
+            return {"ok": True, "answer": answer, "applied_at": str(prompt.fire_at)}
         prompt.answer, prompt.answered_at, prompt.status = answer, now, "answered"
         req = db.get(ArbitrationRequest, prompt.arbitration_id) if prompt.arbitration_id else None
         rule = db.query(Rule).get(req.rule_id) if req else None

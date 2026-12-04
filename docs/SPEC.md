@@ -29,7 +29,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 
 - `speed` = віртуальних секунд за реальну секунду (60 → 1 хв/сек). `skip_to()` — промотування без очікування, `fast=True` на час skip: LLM-задачі (дайджест, календар) скипаються, правила/фізика — ні.
 - Персистентність: `sim_state` (clock_now/clock_speed), відновлення при старті, чекпоінт кожні 10 вірт-хвилин і при graceful shutdown. **Час ніколи не «откатується» при рестарті.**
-- Контроль: `GET /api/sim/time`, `POST /api/sim/speed`, `/skip`, `/generate_history {days}` (промотувати + одразу прогнати AI-задачі дня), `/scenario/stay_home {date}` (демо арбітра).
+- Контроль: `GET /api/sim/time`, `POST /api/sim/speed`, `/skip`, `/generate_history {days}` (промотувати + одразу прогнати AI-задачі дня), `/scenario/stay_home {date}` (демо арбітра), `/scenario/leave_early {date, at}` (демо пре-чеку: нестандартний вихід → запитання за 5 хв до правила).
 
 ## 4. Девайси: плагін-архітектура (`app/devices/`)
 
@@ -84,7 +84,11 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
   "conditions": [{"device": "x", "field": "power", "op": "eq", "value": "on"}],
   "actions": [{"device": "boiler_bath", "action": "set_mode", "params": {"mode": "off"}}],
   "context_guard": {                      // тільки dynamic
-    "expect": [{"device": "presence_hall", "field": "presence", "op": "eq", "value": "away"}]
+    "expect": [{"device": "presence_hall", "field": "presence", "op": "eq", "value": "away"}],
+    "source": "learned",                  // manual | learned | learning (автонавчання)
+    "samples": 4,                         // скільки днів підтримує висновок
+    "pre_check_min": 5,                   // пре-чек за N хв до спрацювання (дефолт 5)
+    "on_no_answer": "execute"             // нема відповіді до T: execute | skip | arbitrate
   },
   "on_mismatch": "arbitrate",            // arbitrate | skip
   "validity": {"date": "2026-12-04"},    // calendar-оверайди на конкретну дату
@@ -96,10 +100,17 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 
 1. Кожна віртуальна хвилина: time-тригери через `croniter`, телеметрія-тригери з cooldown 10 хв.
 2. `validity.date` не збігається → тихо ігнорується (одноразові правила).
-3. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
-4. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
-5. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
-6. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
+3. **Пре-чек (T−5, тільки dynamic з time-тригером і непорожнім guard):** за
+   `pre_check_min` хв до спрацювання guard звіряється з сенсорами; розбіжність →
+   `quick_prompts` з `fire_at` + питання в чаті (`rule_executions.status=precheck`).
+   Відповідь зберігається одразу, застосовується о T; без відповіді — `on_no_answer`
+   (дефолт execute). У `fast` пре-чеки не створюються.
+4. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
+5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
+6. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
+7. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
+8. Спрацювання learning-правила (guard.source=learning) пише `context_snapshots`;
+   після накопичення (строга більшість, вікно 3 доби) guard піднімається автоматично.
 
 **Валідатор** (`validator.py`) — єдиний шлях у таблицю `rules` (API, чат-інструмент `create_rule`, прийняття звича, calendar-пропозиція): девайс існує · дія/параметри з маніфесту · cron парситься · **RBAC автора**: `created_by` має право `control`/`unlock` на кожен девайс у actions.
 
@@ -163,9 +174,10 @@ erDiagram
 | `tariffs` | kind(kwh/liters), starts_min, ends_min, price | вікна хвилин доби |
 | `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
 | `rules` | type, origin, created_by, trigger/conditions/actions/context_guard[JSON], on_mismatch, validity, priority, is_active | правила = ДАНІ |
-| `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed), detail | доказ детермінізму |
+| `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed/precheck), detail | доказ детермінізму |
 | `arbitration_requests` | expected, observed, decision, decided_by, status | робота арбітра |
-| `quick_prompts` | question, options, answer, status | «в один клік» |
+| `quick_prompts` | question, options, answer, status(pending/answered/consumed), fire_at | «в один клік»; fire_at = пре-чек, відповідь застосовується о T |
+| `context_snapshots` | ts, rule_id, observed | «пам'ять» dynamic-правила: контекст у момент спрацювання (learning + аудит) |
 | `habit_proposals` | pattern, explanation, confidence, suggested_rule, status, accepted_as | звича-пропозиції |
 | `daily_summaries` | date, digest (ДО LLM), summary_text, tokens_spent | підсумки дня |
 | `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
@@ -183,14 +195,14 @@ erDiagram
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
-| GET/POST/PATCH/DELETE /rules, POST /rules/validate, GET /rules/{id}/executions | module:rules create_rule | правила |
+| GET/POST/PATCH/DELETE /rules, POST /rules/validate, POST /rules/{id}/learn-guard, GET /rules/{id}/executions | module:rules create_rule | правила (PATCH/DELETE/learn-guard теж під RBAC) |
 | GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools) |
 | GET /chat/prompts, POST /chat/prompts/{id}/answer | — | арбітр «в один клік» |
 | GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
 | POST /habits/run-daily | — | форс-прогін AI-задач дня |
 | GET /savings, GET /reports/weekly | module:finance read | **ізольований модуль** |
 | GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | — | календар |
-| GET /sim/time, POST /sim/speed, /sim/skip, /sim/generate_history, /sim/scenario/stay_home | — | Time Machine |
+| GET /sim/time, POST /sim/speed, /sim/skip, /sim/generate_history, /sim/scenario/stay_home, /sim/scenario/leave_early | — | Time Machine |
 | WS /ws | — | snapshot + події дому |
 
 ## 13. Що вже верифіковано смоук-тестами

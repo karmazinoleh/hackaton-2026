@@ -2,7 +2,7 @@
 import asyncio
 from datetime import timedelta
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/sim", tags=["sim"])
@@ -81,3 +81,29 @@ def stay_home(body: StayHomeIn, request: Request):
     return {"ok": True, "date": date,
             "note": "Подію 'leave' скасовано на цю дату; чекайте arbiter-запит "
                     "після наступного спрацювання dynamic-правила."}
+
+
+class LeaveEarlyIn(BaseModel):
+    date: str | None = None
+    at: str  # "HH:MM", напр. "17:50"
+
+
+@router.post("/scenario/leave_early")
+def leave_early(body: LeaveEarlyIn, request: Request):
+    """Демо пре-чеку (T-5): мешканець сьогодні виходить у нестандартний час
+    (напр. 17:50). presence стане 'away' -> за 5 хв до спрацювання
+    dynamic-правила прийде запитання «виконати все одно?»."""
+    rt = request.app.state.rt
+    date = body.date or rt.clock.now().date().isoformat()
+    try:
+        hh, mm = body.at.strip().split(":")
+        at_min = int(hh) * 60 + int(mm)
+        if not (0 <= at_min < 1440):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                   "errors": ["at: час у форматі HH:MM (00:00..23:59)"]})
+    rt.engine.occupants.leave_early_on(date, at_min)
+    return {"ok": True, "date": date, "at": body.at.strip(),
+            "note": f"О {body.at.strip()} presence -> away; dynamic-правила з "
+                    f"пре-чеком поставлять запитання за 5 хв до свого спрацювання."}
