@@ -189,10 +189,15 @@ class HabitProposal(Base):
     pattern: Mapped[dict] = mapped_column(JSON)          # сировий патерн від майнера
     explanation: Mapped[str] = mapped_column(String(512))
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
-    source_days: Mapped[list] = mapped_column(JSON, default=list)
+    source_days: Mapped[list] = mapped_column(JSON, default=list)  # ISO-даті поспіль (streak)
     suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
     accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
+    pattern_key: Mapped[str | None] = mapped_column(String(160), index=True,
+                                                    nullable=True)  # клас|бакет|послідовність
+    day_class: Mapped[str] = mapped_column(String(8), default="mixed")  # weekday|weekend|mixed
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)  # кулдаун повтору
 
 
 class DailySummary(Base):
