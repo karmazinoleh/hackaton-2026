@@ -76,6 +76,8 @@ select, input[type="text"] { background: #12161e; color: var(--text); border: 1p
 .pg-table tr.pg-sel-row td { background: #1a2333; }
 .pg-ok { color: var(--ok); }
 .pg-no { color: #f08c8c; }
+.pg-money { background: #101a24; border-radius: 8px; padding: 8px 10px; margin-top: 6px;
+  font-size: 14px; }
 .pg-why { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pg-why ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .pg-trace div { display: flex; gap: 8px; font-size: 13px; padding: 2px 0; }

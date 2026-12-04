@@ -229,13 +229,28 @@ def simulate_slots(temp_c: float, target_c: float, volume_l: float, watts: float
     best_out = dict(best)
     best_out["tau_min"] = round(best["kwh"] * 60000.0 / watts, 1)
     best_out["why"] = why
+
+    # база (контрфакт, E5-прозорість): boost просто перед попитом — ті самі
+    # чесні чанки; ЕКОНОМІЯ = база − план (виграємо ціною, не кількістю)
+    tau_base, _ = heat_with_cooling(temp_c, target_c, ambient_c, volume_l, watts,
+                                     cool_k_per_h=COOL_K_PER_H)
+    baseline_cost, _ = heating_cost_pln(demand_min - 30, tau_base, watts, slots)
+    saved_pln = (round(baseline_cost - best["cost_pln"], 2)
+                 if baseline_cost is not None else None)
+    if baseline_cost is not None:
+        why.insert(0, f"Гроші: база (нагрів просто перед попитом) ~{baseline_cost:.2f} PLN "
+                      f"проти плану {best['cost_pln']:.2f} PLN — економія ~{saved_pln:.2f} PLN.")
+
     explanation = (f"Гріти о {best['hhmm']} до {best['heat_end_c']:.0f}°C "
                    f"(~{best_out['tau_min']:.0f} хв, {best['kwh']:.2f} кВт·год): "
                    f"на момент попиту {_hhmm(demand_min)} вода буде "
                    f"{best['temp_at_demand']:.1f}°C.")
     return {"candidates": candidates, "best": best_out, "why": why,
             "inputs_trace": inputs_trace, "kwh": best["kwh"],
-            "tau_min": best_out["tau_min"], "explanation": explanation}
+            "tau_min": best_out["tau_min"], "explanation": explanation,
+            "baseline": ({"label": "нагрів просто перед попитом",
+                          "cost_pln": baseline_cost} if baseline_cost is not None else None),
+            "saved_pln": saved_pln}
 
 
 def _reject_summary(candidates: list[dict]) -> str:

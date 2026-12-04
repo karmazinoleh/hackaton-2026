@@ -84,6 +84,31 @@ def test_washer_dedup_guard():
     assert w.state.get("last_wash_date") == "2026-12-05"
 
 
+G12W_SLOTS = [
+    {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.45},
+    {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.45},
+    {"starts_min": 360, "ends_min": 1320, "price_pln_kwh": 0.85},
+]
+
+
+def test_simulate_washer_pure():
+    """Чиста симуляція (пісочниця): нічний слот проти звички 10:30."""
+    from app.optimizer.washer_planner import simulate_washer
+    sim = simulate_washer(90, 500.0, 12 * 60, 10 * 60 + 30, G12W_SLOTS)
+    best = sim["best"]
+    assert best is not None and best["hhmm"] < "06:00", "прання у ночі"
+    assert sim["baseline"]["label"].startswith("звичне")
+    assert sim["baseline"]["cost_pln"] == 0.64   # 0.75 кВт·год × 0.85
+    assert sim["saved_pln"] > 0
+    assert any("економія" in w for w in sim["why"])
+    # звичка глибоко в ночі -> зсув не дає нічого
+    sim2 = simulate_washer(90, 500.0, 12 * 60, 3 * 60, G12W_SLOTS)
+    assert sim2["saved_pln"] == 0
+    # а звичка «на межі» (05:00) чесно платить за перетин 06:00 — і це видно
+    sim3 = simulate_washer(90, 500.0, 12 * 60, 5 * 60, G12W_SLOTS)
+    assert sim3["saved_pln"] > 0
+
+
 def main() -> None:
     tests = [(n, f) for n, f in globals().items()
              if n.startswith("test_") and callable(f)]

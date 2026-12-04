@@ -98,11 +98,25 @@ class SlotIn(BaseModel):
 
 
 class SimulateIn(BaseModel):
+    kind: str = "boiler"          # boiler | battery | washer (E5: три типи навантажень)
+    # --- бойлер (компенсація остигання) ---
     temp_c: float = 32.0
     target_c: float = DEMAND_TARGET_C   # запитана t°C НА МОМЕНТ ПОПИТУ
     volume_l: float = 80.0
     watts: float = 2000.0
     demand_min: int = 440        # якір попиту, хвилина доби (07:20 будень)
+    # --- батарея (арбітраж вечірнього піку) ---
+    forecast_kwh: float = 0.8    # прогноз вечірнього споживання
+    eta_round: float = 0.92
+    charge_w: float = 2500.0
+    capacity_kwh: float = 5.0
+    peak_min: int = 1080          # 18:00
+    # --- пральна (зсуваємий вантаж) ---
+    wash_minutes: float = 90.0
+    wash_watts: float = 500.0
+    deadline_min: int = 720       # «готове до 12:00»
+    habit_min: int = 630          # звичка мешканців 10:30
+    # --- спільне ---
     slots: list[SlotIn] | None = None   # None -> слоти поточних kwh-тарифів
 
 
@@ -113,6 +127,20 @@ def planner_simulate(body: SimulateIn, request: Request,
     """Пісочниця планувальника: чисте рішення на довільних умовах, у БД НЕ пише."""
     slots = ([s.model_dump() for s in body.slots]
              if body.slots else slots_from_tariffs(db))
-    return simulate_slots(temp_c=body.temp_c, target_c=body.target_c,
-                          volume_l=body.volume_l, watts=body.watts,
-                          demand_min=body.demand_min, slots=slots)
+    if body.kind == "battery":
+        from ..optimizer.battery_planner import simulate_battery
+        sim = simulate_battery(body.forecast_kwh, body.eta_round, body.charge_w,
+                              body.capacity_kwh, slots, peak_min=body.peak_min)
+        sim["kind"] = "battery"
+        return sim
+    if body.kind == "washer":
+        from ..optimizer.washer_planner import simulate_washer
+        sim = simulate_washer(body.wash_minutes, body.wash_watts,
+                              body.deadline_min, body.habit_min, slots)
+        sim["kind"] = "washer"
+        return sim
+    sim = simulate_slots(temp_c=body.temp_c, target_c=body.target_c,
+                         volume_l=body.volume_l, watts=body.watts,
+                         demand_min=body.demand_min, slots=slots)
+    sim["kind"] = "boiler"
+    return sim

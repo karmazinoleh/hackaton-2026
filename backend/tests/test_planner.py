@@ -39,6 +39,11 @@ def test_night_window_delivers_requested_temp():
     assert abs(best["temp_at_demand"] - 55.0) <= 0.25
     assert best["heat_end_c"] >= 55.0, "компенсація: гріємо не нижче запитаного"
     assert best["heat_end_c"] <= BOILER_MAX_C
+    # ГРОШІ (база vs план): база — boost просто перед попитом
+    assert sim["baseline"] is not None
+    assert sim["baseline"]["cost_pln"] > best["cost_pln"]
+    assert sim["saved_pln"] == round(sim["baseline"]["cost_pln"] - best["cost_pln"], 2)
+    assert sim["saved_pln"] > 0
     # при рівних нічних цінах виграє найдешевший з найменшими втратами:
     feasible = [c for c in sim["candidates"] if c["feasible"]]
     assert best["cost_pln"] == min(c["cost_pln"] for c in feasible)

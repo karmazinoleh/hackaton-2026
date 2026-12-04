@@ -100,6 +100,31 @@ def test_battery_advance_past_peak():
     assert plans and all("2026-12-05" in i for i in ids)
 
 
+G12D_SLOTS = [
+    {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.35},
+    {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.35},
+    {"starts_min": 360, "ends_min": 600, "price_pln_kwh": 0.70},
+    {"starts_min": 600, "ends_min": 1080, "price_pln_kwh": 0.95},
+    {"starts_min": 1080, "ends_min": 1320, "price_pln_kwh": 0.70},
+]
+
+
+def test_simulate_battery_pure():
+    """Чиста симуляція (пісочниця): заряд у ночі, база — вечір, економія > 0."""
+    from app.optimizer.battery_planner import simulate_battery
+    sim = simulate_battery(3.0, 0.92, 2500.0, 5.0, G12D_SLOTS)
+    best = sim["best"]
+    assert best is not None and best["hhmm"] < "06:00", "заряд у нічній смузі"
+    assert sim["kwh"] == 3.26, "3.0 / η 0.92 = 3.26 кВт·год з урахуванням втрат"
+    # вечір 18:00-21:00 у G12d — плече 0.70: база = 3.0 кВт·год × 0.70 = 2.10
+    assert sim["baseline"]["cost_pln"] == 2.10
+    assert sim["saved_pln"] > 0
+    assert any("round-trip" in w for w in sim["why"])
+    # limit_rel: пізніше 17:00 заряду нема -> шукає з-під нічного слоту лише до межі
+    sim2 = simulate_battery(3.0, 0.92, 2500.0, 5.0, G12D_SLOTS, limit_rel=30)
+    assert sim2["best"] is None or sim2["best"]["start_rel"] <= 30
+
+
 def main() -> None:
     tests = [(n, f) for n, f in globals().items()
              if n.startswith("test_") and callable(f)]
