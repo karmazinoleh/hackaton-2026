@@ -6,7 +6,8 @@
 """
 from sqlalchemy.orm import Session
 
-from ..models import Device, Rule, User, CalendarEvent, SavingsLog, ResourceUsage
+from ..models import (Device, Rule, User, CalendarEvent, SavingsLog,
+                       ResourceUsage, RuleProposal)
 from ..security.rbac import (can_run_action, has_perm, perm_summary)
 from ..devices import REGISTRY
 
@@ -79,13 +80,67 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
         type=draft.get("type", "mandatory"), origin="user", created_by=user.id,
         trigger=draft.get("trigger", {}), conditions=draft.get("conditions", []),
         actions=draft.get("actions", []), context_guard=draft.get("context_guard"),
-        mode=draft.get("mode"), explanation=draft.get("explanation", ""))
+        validity=draft.get("validity"), mode=draft.get("mode"),
+        explanation=draft.get("explanation", ""))
     db.add(rule)
     db.commit()
     rt.hub.broadcast_sync("rule_created", {"id": rule.id, "name": rule.name,
                                            "by": user.display_name})
     return {"ok": True, "rule_id": rule.id,
             "note": "Правило збережено й активне. Виконання: детерміністичне, 0 токенів."}
+
+
+@tool("propose_mode",
+      "Запропонувати режим або зміни правил з розкладу користувача. НІЧОГО не "
+      "застосовує до дому одразу: зберігає пропозицію — користувач побачить "
+      "вікно з кнопками Підтвердити/Скасувати/Редагувати. Спершу звір з "
+      "наявними правилами: якщо нове перекриває існуюче — запропонуй "
+      "op:update того правила, а не дубль op:create. Формат operations: "
+      '[{"op":"create","rule":{"name":"...","type":"mandatory",'
+      '"trigger":{"kind":"time","cron":"M H * * DOW"},'
+      '"actions":[{"device":"...","action":"...","params":{}}],'
+      '"validity":{"date":"YYYY-MM-DD"} або відсутнє,'
+      '"explanation":"..."},'
+      '"outcome":{"ready_at":"HH:MM","goal":"Гаряча вода до душу"}}, '
+      '{"op":"update","rule_id":"...","changes":{"trigger":{...},'
+      '"actions":[...],"validity":{...}|null},'
+      '"outcome":{"ready_at":"HH:MM","goal":"..."}}]. '
+      "outcome.ready_at = час, КОЛИ РЕЗУЛЬТАТ БУДЕ ГОТОВИЙ користувачу (час "
+      "його події: душ, прихід), НЕ час спрацювання правила; goal = що саме "
+      "буде готово. Для підготовчих правил (нагрів заздалегідь) outcome "
+      "ОБОВʼЯЗКОВИЙ. "
+      "cron: 5-те поле = день тижня (1-5 пн–пт, 6 сб, 0/7 нд, * щодня). "
+      "Повторюваний розклад -> день тижня в cron, validity НЕ задавай; "
+      "правило на конкретну дату -> validity={'date':...}.",
+      '{"name":"...","explanation":"...","operations":[...]}')
+def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
+    from ..rules.proposals import validate_operations
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: у '{user.display_name}' нема права "
+                          "створювати правила"}
+    ops = args.get("operations") or []
+    name = (args.get("name") or "Режим").strip()[:128]
+    ok, errors, norm = validate_operations(db, user, ops)
+    if not ok:
+        return {"error": "VALIDATION_FAILED", "errors": errors,
+                "hint": "виправ operations і виклич propose_mode ще раз"}
+    # фізика замість інтуїції: тригери нагріву виставляємо за термо-моделлю,
+    # щоб цільова t°C була досягнута саме до outcome.ready_at
+    from ..rules.proposals import fixup_heat_triggers
+    fixup_heat_triggers(db, rt, norm)
+    kind = "update" if all(o["op"] == "update" for o in norm) else "mode"
+    p = RuleProposal(user_id=user.id, created=rt.clock.now(), kind=kind,
+                     name=name, explanation=(args.get("explanation") or "")[:512],
+                     operations=norm)
+    db.add(p)
+    db.commit()
+    rt.hub.broadcast_sync("proposal_ready",
+                          {"proposal_id": p.id, "name": name,
+                           "kind": kind, "by": user.display_name})
+    return {"ok": True, "proposal_id": p.id,
+            "note": "Пропозицію збережено; користувачу відкрито вікно "
+                    "підтвердження. Дім ще НЕ змінено — правило(я) застосуються "
+                    "лише після підтвердження."}
 
 
 @tool("list_rules", "Список активних правил дому", "{}")

@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
-from .api import auth, chat, devices, economy, insights, rules, sim
+from .api import auth, chat, devices, economy, insights, proposals, rules, sim
 from .config import settings
 from .db import SessionLocal, engine
 from .jobs import Jobs
@@ -67,3 +67,4 @@ app.include_router(chat.router)
 app.include_router(insights.router)
 app.include_router(sim.router)
 app.include_router(economy.router)
+app.include_router(proposals.router)

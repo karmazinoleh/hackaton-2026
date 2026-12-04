@@ -189,10 +189,15 @@ class HabitProposal(Base):
     pattern: Mapped[dict] = mapped_column(JSON)          # сировий патерн від майнера
     explanation: Mapped[str] = mapped_column(String(512))
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
-    source_days: Mapped[list] = mapped_column(JSON, default=list)
+    source_days: Mapped[list] = mapped_column(JSON, default=list)  # ISO-даті поспіль (streak)
     suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
     accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
+    pattern_key: Mapped[str | None] = mapped_column(String(160), index=True,
+                                                    nullable=True)  # клас|бакет|послідовність
+    day_class: Mapped[str] = mapped_column(String(8), default="mixed")  # weekday|weekend|mixed
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)  # кулдаун повтору
 
 
 class DailySummary(Base):
@@ -240,6 +245,25 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(16))       # user | assistant
     content: Mapped[str] = mapped_column(String(4096))
     tool_calls: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+
+class RuleProposal(Base):
+    """Пропозиція ШІ з чату (E2 Mode Builder): пакет операцій над правилами.
+
+    operations: [{"op":"create","rule":{...}} |
+                {"op":"update","rule_id":"...","changes":{"trigger":{...},"actions":[...]}}]
+    НІЧОГО не застосовується до дому до accept: користувач бачить модалку
+    (Підтвердити/Скасувати/Редагувати), застосування — лише через validator.py.
+    """
+    __tablename__ = "rule_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(16), default="mode")  # mode | update
+    name: Mapped[str] = mapped_column(String(128))
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+    operations: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
 
 
 class CalendarEvent(Base):

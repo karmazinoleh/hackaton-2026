@@ -183,6 +183,7 @@ erDiagram
 | `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
 | `optimizer_plans` | window_start/end, expected_saving_pln, status, explanation | вікна оптимізатора |
 | `chat_messages` | user_id, role, content, tool_calls | чат |
+| `rule_proposals` | user_id, kind(mode/update), name, operations[JSON], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2): пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
 | `calendar_events`, `calendar_proposals` | title/starts_at; proposed_rule, status | .ics + пропозиції |
 | `sim_state` | key/value | персист віртуального часу |
 
@@ -196,7 +197,8 @@ erDiagram
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
 | GET/POST/PATCH/DELETE /rules, POST /rules/validate, POST /rules/{id}/learn-guard, GET /rules/{id}/executions | module:rules create_rule | правила (PATCH/DELETE/learn-guard теж під RBAC) |
-| GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools) |
+| GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools); history повертає tool_calls |
+| GET /proposals, POST /proposals/{id}/accept|reject | accept: module:rules create_rule (+валідатор) | E2 Mode Builder: пропозиції ШІ (accept приймає відредагований пакет) |
 | GET /chat/prompts, POST /chat/prompts/{id}/answer | — | арбітр «в один клік» |
 | GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
 | POST /habits/run-daily | — | форс-прогін AI-задач дня |
