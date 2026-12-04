@@ -23,6 +23,12 @@ export default function Dashboard() {
     api.post(`/devices/${dev.id}/action`, { action, params: {} }).catch((e) =>
       alert(e.data?.detail ?? e.message))
 
+  // E2: дефолти бойлера — зміна НЕ гріє одразу (set_standby/usage_target
+  // лише запамʼятовуються: для стану спокою та нових правил ШІ)
+  const devAction = (dev: DeviceDto, action: string, params: unknown) =>
+    api.post(`/devices/${dev.id}/action`, { action, params })
+      .catch((e) => alert(e.data?.detail ?? e.message))
+
   const answer = async (value: string) => {
     if (!prompt) return
     await api.post(`/chat/prompts/${prompt.id}/answer`, { answer: value })
@@ -65,6 +71,23 @@ export default function Dashboard() {
                       .map((a) => (
                         <button key={a} onClick={() => act(d, a)}>{a}</button>
                       ))}
+                    {(d.actions ?? {}).set_usage_target && (
+                      <span className="row" style={{ gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
+                        <span className="dim">підтримка:</span>
+                        <input className="target-in" type="number" min={30} max={85}
+                          defaultValue={(d.state as any).standby_target_c ?? 55}
+                          onBlur={(e) => devAction(d, 'set_standby_target',
+                            { target_c: Number(e.target.value) })}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                        <span className="dim">використання:</span>
+                        <input className="target-in" type="number" min={30} max={85}
+                          defaultValue={(d.state as any).usage_target_c ?? 65}
+                          onBlur={(e) => devAction(d, 'set_usage_target',
+                            { target_c: Number(e.target.value) })}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                        <span className="dim">°C</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}

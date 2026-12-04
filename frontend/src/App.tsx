@@ -4,6 +4,7 @@ import { api, currentUserId, setUser } from './api/client'
 import Dashboard from './pages/Dashboard'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
+import Chat from './pages/Chat'
 import Stub from './pages/Stub'
 
 type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
@@ -59,6 +60,7 @@ export default function App() {
       </div>
 
       {tab === 'dashboard' ? <Dashboard /> :
+        tab === 'chat' ? <Chat /> :
         tab === 'playground' ? <PlannerPlayground /> :
         tab === 'precheck' ? <PrecheckTest /> :
         <Stub tab={tab} owner={OWNERS[tab]} />}
