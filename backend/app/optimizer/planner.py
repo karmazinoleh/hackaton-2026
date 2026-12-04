@@ -31,19 +31,33 @@ HORIZON_H = 8             # наскільки назад від попиту ш
 STEP_MIN = 15             # крок сітки кандидатів
 BUFFER_MIN = 10           # нагрів мусить закінчитись щонайменше за 10 хв до попиту
 
-# Якір попиту: прогнозований забір гарячої води, узгоджено зі сценаріями occupants.py
-# (будень: душ 07:20, вихідний: душ 09:15). P2: усереднення water_draw з event_log.
-DEMAND_ANCHORS = {"weekday": (7, 20), "weekend": (9, 15)}
+# Розклад попиту гарячої води на добу (клас будень/вихідний). Кожен якір — окрема
+# точка попиту зі своєю цільовою t°C та об'ємом забору. Планувальник генерує
+# правило НА КОЖЕН якір; ланцюжок станів: після забору вода змішується з холодною,
+# далі остигає до наступного вікна. P2: якорі з event_log (середні water_draw).
+DEMAND_SCHEDULE = {
+    "weekday": [
+        {"key": "am", "at": (7, 20), "liters": 40, "target_c": 55.0},   # ранковий душ
+        {"key": "pm", "at": (19, 45), "liters": 15, "target_c": 45.0},  # посуд/умивання
+    ],
+    "weekend": [
+        {"key": "am", "at": (9, 15), "liters": 40, "target_c": 55.0},
+        {"key": "pm", "at": (19, 45), "liters": 15, "target_c": 45.0},
+    ],
+}
+
+
+def _anchors_of(day) -> list[dict]:
+    return DEMAND_SCHEDULE["weekend" if day.weekday() >= 5 else "weekday"]
 
 
 def demand_anchor_for(day) -> tuple[int, int]:
-    """(год, хв) якоря попиту для дати."""
-    key = "weekend" if day.weekday() >= 5 else "weekday"
-    return DEMAND_ANCHORS[key]
+    """(год, хв) ПЕРШОГО якоря попиту для дати (зворотна сумісність)."""
+    return _anchors_of(day)[0]["at"]
 
 
 def demand_anchor(day) -> int:
-    """Хвилина доби якоря попиту для дати."""
+    """Хвилина доби ПЕРШОГО якоря попиту для дати."""
     hh, mm = demand_anchor_for(day)
     return hh * 60 + mm
 
@@ -238,10 +252,9 @@ def _reject_summary(candidates: list[dict]) -> str:
 
 # ---------- продакшн-планувальник (тонка обгортка над simulate_slots) ----------
 
-def _demand_dt(day):
-    hh, mm = demand_anchor_for(day)
-    dt = datetime.combine(day, datetime.min.time()).replace(hour=hh, minute=mm)
-    return dt, hh * 60 + mm
+def _anchor_dt(day, anchor: dict) -> datetime:
+    hh, mm = anchor["at"]
+    return datetime.combine(day, datetime.min.time()).replace(hour=hh, minute=mm)
 
 
 def _cleanup_day(db: Session, demand_day) -> None:
@@ -258,79 +271,104 @@ def _cleanup_day(db: Session, demand_day) -> None:
     ).update({"status": "skipped"})
 
 
-def plan_boiler(db: Session, now: datetime) -> OptimizerPlan | None:
-    """План на НАСТУПНИЙ ранок (або сьогоднішній, якщо ранок ще попереду)."""
+def plan_boiler_day(db: Session, now: datetime) -> list[OptimizerPlan]:
+    """Плани на КОЖЕН якір попиту гарячої води (душ + посуд; FEATURES E5).
+
+    Ланцюжок станів: після виконання якора вода змішується з холодною
+    (забір L літрів) і остигає до наступного вікна. Якір без економії ->
+    чесне «не варто», без правила.
+    """
     dev = db.query(Device).get("boiler_bath")
     if not dev:
-        return None
+        return []
     state = dev.state
     vol = state.get("volume_l", 80)
     watts = 2000  # boost
-    temp_c = state.get("temp_c", 30.0)
 
-    demand_day = now.date()
-    demand_dt, demand_min = _demand_dt(demand_day)
-    if demand_dt <= now:
-        demand_day += timedelta(days=1)
-        demand_dt, demand_min = _demand_dt(demand_day)
+    day = now.date()
+    anchors = [{"dt": _anchor_dt(day, a), **a} for a in _anchors_of(day)]
+    upcoming = [a for a in anchors if a["dt"] > now]
+    if not upcoming:
+        day += timedelta(days=1)
+        anchors = [{"dt": _anchor_dt(day, a), **a} for a in _anchors_of(day)]
+        upcoming = anchors
 
     slots = slots_from_tariffs(db)
-    sim = simulate_slots(temp_c, DEMAND_TARGET_C, vol, watts, demand_min, slots)
-    best = sim["best"]
-
-    _cleanup_day(db, demand_day)
-    if best is None:
-        db.commit()
-        return None
-
-    # база: що зробив би мешканець — ранковий boost просто перед попитом
-    tau_base, kwh_base = heat_with_cooling(temp_c, DEMAND_TARGET_C, AMBIENT_C, vol,
-                                           watts, cool_k_per_h=COOL_K_PER_H)
-    baseline_cost, _ = heating_cost_pln(demand_min - 30, tau_base, watts, slots)
-    if baseline_cost is None:
-        baseline_cost = round(kwh_base * max(
-            (s.get("price", s.get("price_pln_kwh", 0.0)) for s in slots), default=0.85), 2)
-    saved = round(baseline_cost - best["cost_pln"], 2)
-    if saved <= 0:
-        # план не економить (напр., однотарифний G11) — не нав'язуємо
-        db.commit()
-        return None
-
-    best_start = demand_dt - timedelta(minutes=best["start_rel"])
-    window_end = best_start + timedelta(minutes=best["tau_min"])
-    explanation = (sim["explanation"] +
-                   f" Ранковий обігрів обійшовся б у ~{baseline_cost:.2f} PLN "
-                   f"(τ≈{tau_base:.0f} хв) — економія ~{saved:.2f} PLN.")
+    _cleanup_day(db, day)
 
     owner = db.query(User).filter(User.role == "owner").first()
-    cron = f"{best_start.minute} {best_start.hour} * * *"
-    rule = Rule(
-        id=f"optimizer_boiler_{demand_day.isoformat()}",
-        name=f"Оптимальний нагрів бойлера {demand_day.isoformat()}",
-        type="mandatory", origin="optimizer",
-        created_by=owner.id if owner else 1,
-        trigger={"kind": "time", "cron": cron},
-        actions=[
-            {"device": "boiler_bath", "action": "set_target",
-             "params": {"target_c": best["heat_end_c"]}},
-            {"device": "boiler_bath", "action": "set_mode",
-             "params": {"mode": "boost"}},
-        ],
-        validity={"date": demand_day.isoformat()},
-        explanation=explanation, priority=50)
-    db.add(rule)
-    plan = OptimizerPlan(ts=now, device_id="boiler_bath",
-                         window_start=best_start, window_end=window_end,
-                         expected_saving_pln=saved, status="planned",
-                         explanation=explanation)
-    db.add(plan)
+    temp_eff = state.get("temp_c", 30.0)
+    plans: list[OptimizerPlan] = []
+
+    for i, anchor in enumerate(upcoming):
+        demand_min = anchor["dt"].hour * 60 + anchor["dt"].minute
+        sim = simulate_slots(temp_eff, anchor["target_c"], vol, watts,
+                             demand_min, slots)
+        best = sim["best"]
+
+        if best is not None:
+            # база: що зробив би мешканець — boost просто перед якорем
+            tau_base, kwh_base = heat_with_cooling(temp_eff, anchor["target_c"],
+                                                   AMBIENT_C, vol, watts,
+                                                   cool_k_per_h=COOL_K_PER_H)
+            baseline_cost, _ = heating_cost_pln(demand_min - 30, tau_base, watts, slots)
+            if baseline_cost is None:
+                baseline_cost = round(kwh_base * max(
+                    (s.get("price", s.get("price_pln_kwh", 0.0)) for s in slots),
+                    default=0.85), 2)
+            saved = round(baseline_cost - best["cost_pln"], 2)
+            if saved > 0:
+                best_start = anchor["dt"] - timedelta(minutes=best["start_rel"])
+                window_end = best_start + timedelta(minutes=best["tau_min"])
+                explanation = (sim["explanation"] +
+                               f" Обігрів просто перед попитом обійшовся б у "
+                               f"~{baseline_cost:.2f} PLN (τ≈{tau_base:.0f} хв) — "
+                               f"економія ~{saved:.2f} PLN.")
+                cron = f"{best_start.minute} {best_start.hour} * * *"
+                db.add(Rule(
+                    id=f"optimizer_boiler_{day.isoformat()}_{anchor['key']}",
+                    name=(f"Оптимальний нагрів бойлера {day.isoformat()} "
+                          f"({anchor['key']})"),
+                    type="mandatory", origin="optimizer",
+                    created_by=owner.id if owner else 1,
+                    trigger={"kind": "time", "cron": cron},
+                    actions=[
+                        {"device": "boiler_bath", "action": "set_target",
+                         "params": {"target_c": best["heat_end_c"]}},
+                        {"device": "boiler_bath", "action": "set_mode",
+                         "params": {"mode": "boost"}},
+                    ],
+                    validity={"date": day.isoformat()},
+                    explanation=explanation, priority=50))
+                plan = OptimizerPlan(ts=now, device_id="boiler_bath",
+                                      window_start=best_start, window_end=window_end,
+                                      expected_saving_pln=saved, status="planned",
+                                      explanation=explanation)
+                db.add(plan)
+                plans.append(plan)
+
+        # ланцюжок стану до наступного якоря: забір змішує з холодною, потім остигання
+        delivered = best["temp_at_demand"] if best is not None else anchor["target_c"]
+        liters = anchor["liters"]
+        temp_after_draw = ((delivered * max(vol - liters, 0)
+                            + AMBIENT_C * liters) / vol)
+        if i + 1 < len(upcoming):
+            hours = (upcoming[i + 1]["dt"] - anchor["dt"]).total_seconds() / 3600.0
+            temp_eff = cooled(temp_after_draw, AMBIENT_C, hours, COOL_K_PER_H)
+
     db.commit()
-    return plan
+    return plans
 
 
-def run_plan_job(now: datetime) -> OptimizerPlan | None:
+def plan_boiler(db: Session, now: datetime) -> OptimizerPlan | None:
+    """Сумісність: перший план доби (або None)."""
+    plans = plan_boiler_day(db, now)
+    return plans[0] if plans else None
+
+
+def run_plan_job(now: datetime) -> list[OptimizerPlan]:
     db: Session = SessionLocal()
     try:
-        return plan_boiler(db, now)
+        return plan_boiler_day(db, now)
     finally:
         db.close()

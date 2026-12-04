@@ -12,7 +12,8 @@ from ..db import get_db
 from ..economy.benchmark import benchmark
 from ..economy.core import check_slots_cover, slots_from_tariffs
 from ..models import EventLog, ProviderPlan, Tariff, User
-from ..optimizer.planner import DEMAND_TARGET_C, plan_boiler, simulate_slots
+from ..optimizer.planner import (DEMAND_TARGET_C, plan_boiler_day,
+                                 simulate_slots)
 from ..security.deps import require_perm
 
 router = APIRouter(prefix="/api/economy", tags=["economy"])
@@ -73,17 +74,21 @@ def switch_plan(body: SwitchIn, request: Request,
                     source="user"))
     db.commit()
 
-    # WS-подія + НЕГАЙНИЙ перерахунок вікна оптимізатора (демо без чекання 03:00)
+    # WS-подія + НЕГАЙНИЙ перерахунок вікон оптимізатора (демо без чекання 03:00)
     request.app.state.rt.hub.broadcast_sync("plan_switched",
                                             {"plan_id": plan.id, "name": plan.name,
                                              "prev": prev_name})
-    new_opt = plan_boiler(db, now)
+    new_plans = plan_boiler_day(db, now)
+
+    def _opt_out(p) -> dict:
+        return {"device_id": p.device_id, "window_start": p.window_start,
+                "window_end": p.window_end,
+                "expected_saving_pln": p.expected_saving_pln,
+                "explanation": p.explanation}
+
     return {"ok": True, "plan": _plan_out(plan),
-            "optimizer_plan": ({"window_start": new_opt.window_start,
-                                "window_end": new_opt.window_end,
-                                "expected_saving_pln": new_opt.expected_saving_pln,
-                                "explanation": new_opt.explanation}
-                               if new_opt else None)}
+            "optimizer_plans": [_opt_out(p) for p in new_plans],
+            "optimizer_plan": (_opt_out(new_plans[0]) if new_plans else None)}
 
 
 class SlotIn(BaseModel):

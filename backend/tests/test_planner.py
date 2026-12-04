@@ -8,7 +8,7 @@
 from datetime import date
 
 from app.economy.core import check_slots_cover, heating_cost_pln, price_at
-from app.optimizer.planner import (BOILER_MAX_C, DEMAND_ANCHORS, demand_anchor,
+from app.optimizer.planner import (BOILER_MAX_C, DEMAND_SCHEDULE, demand_anchor,
                                    simulate_slots)
 from app.optimizer.thermal import heat_with_cooling
 
@@ -130,10 +130,13 @@ def test_flat_plan_latest_slot_wins():
 
 
 def test_demand_anchors():
-    """Якір попиту: будень 07:20, вихідний 09:15 (узгоджено з occupants.py)."""
+    """Розклад попиту: будень душ 07:20 + посуд 19:45; вихідний душ 09:15."""
     assert demand_anchor(date(2026, 12, 4)) == 440            # п'ятниця
     assert demand_anchor(date(2026, 12, 5)) == 9 * 60 + 15   # субота
-    assert DEMAND_ANCHORS["weekday"] == (7, 20)
+    wd = DEMAND_SCHEDULE["weekday"]
+    assert wd[0]["at"] == (7, 20) and wd[0]["target_c"] == 55.0
+    assert wd[1]["at"] == (19, 45) and wd[1]["target_c"] == 45.0
+    assert len(DEMAND_SCHEDULE["weekend"]) == 2
 
 
 def test_slot_helpers_and_physics_mirror():
