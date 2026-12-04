@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, currentUserId, RoomDto, DeviceDto } from '../api/client'
+import { api, RoomDto } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import DeviceCard, { Manifest } from '../components/DeviceCard'
 
-// Dashboard фундаменту: живі девайси (WS), TimeMachine, QuickPrompt арбітра.
+// Dashboard: живі девайси (WS), TimeMachine, QuickPrompt арбітра.
+// Картки девайсів рендеряться з маніфестів (A3) — без хардкоду типів.
 export default function Dashboard() {
   const [rooms, setRooms] = useState<RoomDto[]>([])
   const [prompt, setPrompt] = useState<any | null>(null)
@@ -11,6 +13,11 @@ export default function Dashboard() {
 
   const load = () => api.get('/rooms').then((d: { rooms: RoomDto[] }) => setRooms(d.rooms))
   useQuery({ queryKey: ['rooms'], queryFn: load })
+  const { data: manifests } = useQuery({
+    queryKey: ['manifests'],
+    queryFn: () => api.get('/devices/manifests'),
+    staleTime: Infinity,  // маніфести статичні для запуску бекенду
+  })
 
   useHomeWs((m) => {
     if (m.type === 'device_state' || m.type === 'snapshot') load()
@@ -18,10 +25,6 @@ export default function Dashboard() {
     if (m.type === 'quick_prompt') setPrompt(m.data)
     if (m.type === 'savings') setSaved(`${m.data.explanation}`)
   })
-
-  const act = (dev: DeviceDto, action: string) =>
-    api.post(`/devices/${dev.id}/action`, { action, params: {} }).catch((e) =>
-      alert(e.data?.detail ?? e.message))
 
   const answer = async (value: string) => {
     if (!prompt) return
@@ -56,17 +59,7 @@ export default function Dashboard() {
             </div>
             <div className="devices" style={{ marginTop: 8 }}>
               {r.devices.map((d) => (
-                <div key={d.id} className="dev">
-                  <div className="name">{d.name}</div>
-                  <div className="val">{renderState(d)}</div>
-                  <div>
-                    {Object.keys(d.actions ?? {})
-                      .filter((a) => ['turn_on', 'turn_off', 'lock', 'brew'].includes(a))
-                      .map((a) => (
-                        <button key={a} onClick={() => act(d, a)}>{a}</button>
-                      ))}
-                  </div>
-                </div>
+                <DeviceCard key={d.id} device={d} manifest={(manifests as Record<string, Manifest>)?.[d.type]} />
               ))}
             </div>
           </div>
@@ -74,33 +67,6 @@ export default function Dashboard() {
       </div>
     </div>
   )
-}
-
-function renderState(d: DeviceDto): string {
-  const s: any = d.state ?? {}
-  if (d.type === 'boiler' || d.type === 'heater')
-    return <span className={s.power === 'on' ? 'on' : 'off'}>
-      {Math.round(s.temp_c ?? 0)}°C / {s.target_c}°C · {s.mode}
-    </span> as unknown as string
-  if (d.type === 'light' || d.type === 'smart_plug')
-    return <span className={s.power === 'on' ? 'on' : 'off'}>
-      {s.power === 'on' ? 'увімк.' : 'вимк.'}
-    </span> as unknown as string
-  if (d.type === 'coffee' || d.type === 'washer')
-    return <span className={s.brewing || s.running ? 'on' : 'off'}>
-      {s.brewing || s.running ? 'працює' : 'вимк.'}
-    </span> as unknown as string
-  if (d.type === 'motion_sensor' || d.type === 'presence_sensor')
-    return <span className={s.state === 'motion' || s.presence === 'home' ? 'on' : 'off'}>
-      {s.state ?? s.presence ?? '—'}
-    </span> as unknown as string
-  if (d.type === 'temp_sensor') return `${s.temp_c ?? '—'}°C`
-  if (d.type === 'smart_lock') return <span className={s.lock === 'locked' ? 'on' : 'off'}>
-    {s.lock === 'locked' ? '🔒 замкнено' : '🔓 відкрито'}
-  </span> as unknown as string
-  if (d.type === 'energy_meter') return `${(s.total_kwh ?? 0).toFixed(2)} кВт·год · ${s.current_w} Вт`
-  if (d.type === 'water_meter') return `${(s.total_liters ?? 0).toFixed(0)} л`
-  return JSON.stringify(s).slice(0, 40)
 }
 
 function TimeMachine() {
