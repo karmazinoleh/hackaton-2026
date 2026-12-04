@@ -53,3 +53,31 @@ select, input[type="text"] { background: #12161e; color: var(--text); border: 1p
 .banner { background: #10241a; border: 1px solid #1d4b33; color: var(--ok);
   border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
 .prompt { border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+
+/* ---------- Пісочниця планувальника (E1) ---------- */
+.pg { display: flex; flex-direction: column; gap: 12px; }
+.pg-controls { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px; margin-top: 10px; }
+.pg-controls label { display: flex; flex-direction: column; gap: 4px; font-size: 13px;
+  color: var(--dim); }
+.pg-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+.pg-controls input[type="time"], .pg-controls select { width: fit-content; }
+.pg-timeline { width: 100%; height: auto; margin-top: 8px; }
+.pg-curve { width: 100%; height: auto; margin-top: 8px; }
+.pg-best { background: #10241a; border: 1px solid #1d4b33; color: var(--ok);
+  border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.pg-error { background: #241010; border: 1px solid #4b1d1d; color: #f08c8c;
+  border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.pg-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+.pg-table th { text-align: left; color: var(--dim); font-weight: normal;
+  border-bottom: 1px solid var(--line); padding: 4px 8px; }
+.pg-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.pg-table tr.pg-best-row td { background: #10241a; color: var(--ok); }
+.pg-table tr.pg-sel-row td { background: #1a2333; }
+.pg-ok { color: var(--ok); }
+.pg-no { color: #f08c8c; }
+.pg-why { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pg-why ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.pg-trace div { display: flex; gap: 8px; font-size: 13px; padding: 2px 0; }
+.pg-trace dt { color: var(--dim); min-width: 90px; }
+.pg-trace dd { margin: 0; }
