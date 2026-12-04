@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, currentUserId, setUser } from './api/client'
 import Dashboard from './pages/Dashboard'
+import PrecheckTest from './pages/PrecheckTest'
 import Stub from './pages/Stub'
 
-type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access'
+type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'precheck'
 
 // Оболонка фундаменту: перемикач користувача (RBAC-демо) + таби.
 // Реальні сторінки — задачі Аліси (front-end), див. docs/FEATURES.md.
@@ -15,6 +16,12 @@ const OWNERS: Record<Tab, string> = {
   rules: 'Аліса',
   reports: 'Олег',
   access: 'Олег',
+  precheck: 'Аліса (A1b — тест пре-чеку)',
+}
+
+const LABELS: Record<Tab, string> = {
+  dashboard: 'dashboard', chat: 'chat', habits: 'habits', rules: 'rules',
+  reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
 }
 
 export default function App() {
@@ -41,14 +48,16 @@ export default function App() {
       </div>
 
       <div className="tabs">
-        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access'] as Tab[]).map((t) => (
+        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'precheck'] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {t}
+            {LABELS[t]}
           </button>
         ))}
       </div>
 
-      {tab === 'dashboard' ? <Dashboard /> : <Stub tab={tab} owner={OWNERS[tab]} />}
+      {tab === 'dashboard' ? <Dashboard />
+        : tab === 'precheck' ? <PrecheckTest />
+        : <Stub tab={tab} owner={OWNERS[tab]} />}
     </div>
   )
 }
