@@ -5,7 +5,7 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Permission, ProviderPlan,
+from .models import (Base, CalendarEvent, Device, Home, ProviderPlan,
                      Room, Rule, Tariff, User)
 
 
@@ -63,17 +63,11 @@ def seed_all(db) -> None:
         mark = User(id=3, name="mark", display_name="Марк (гість)", role="guest")
         db.add_all([oleg, alisa, mark])
         db.flush()
-        db.add(Permission(user_id=oleg.id, resource="*", actions=["*"]))
-        for res, acts in [
-            ("room:5", ["*"]),                                  # спальня Аліси
-            ("device:boiler_bath", ["control", "read"]),
-            ("device:coffee_kitchen", ["control", "read"]),
-            ("device:light_living", ["control", "read"]),
-            ("module:rules", ["read", "create_rule"]),
-        ]:
-            db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
-        db.add(Permission(user_id=mark.id, resource="room:5",
-                          actions=["read", "control"]))
+        # набори прав — спільні з API пресетами (E3): одне джерело правди
+        from .security.presets import apply_preset
+        apply_preset(db, oleg, "owner")
+        apply_preset(db, alisa, "member")
+        apply_preset(db, mark, "guest")
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
 
     # ---------- кімнати ----------

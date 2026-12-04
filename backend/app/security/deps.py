@@ -20,9 +20,17 @@ def get_current_user(request: Request, x_user_id: int | None = Header(default=No
 
 def require_perm(resource: str, action: str):
     def dep(request: Request, user: User = Depends(get_current_user),
-            db=Depends(get_db)) -> User:
+             db=Depends(get_db)) -> User:
         if not has_perm(db, user.id, resource, action):
             raise HTTPException(403, f"ACCESS_DENIED: {user.display_name} не має права "
                                       f"'{action}' на '{resource}'")
         return user
     return dep
+
+
+def require_owner(user: User = Depends(get_current_user)) -> User:
+    """Керування правами користувачів — лише Owner (E3: PATCH/preset)."""
+    if user.role != "owner":
+        raise HTTPException(403, f"ACCESS_DENIED: лише Owner керує правами "
+                                  f"({user.display_name} — {user.role})")
+    return user
