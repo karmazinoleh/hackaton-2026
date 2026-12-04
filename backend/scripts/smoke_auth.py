@@ -5,6 +5,9 @@ B) Демо-кейс «права діють негайно»: Аліса без
    module:finance -> 200 ТОЙ ЖЕ клієнт, без рестарту; пресет guest -> знову 403.
 C) Рубежі RBAC: не-Owner не може PATCH/preset; невідома роль і self-demote
    Owner -> 422 VALIDATION_FAILED людською мовою.
+D) Login-сесії (E3-P2): admin/nimda -> Bearer -> attach до демо-акаунтів
+   -> logout; протермінований/хибний токен -> 401 без тихого fallback;
+   demo-fallback X-User-Id лишається працювати.
 
 Успіх = усі ASSERТи пройдено і rt.llm.calls == 0.
 Запуск:  cd backend && .venv/bin/python scripts/smoke_auth.py
@@ -95,6 +98,44 @@ def main() -> None:
         assert r.status_code == 404, _status(r)
         print("C2 невідома роль / self-demote -> 422 VALIDATION_FAILED; "
               "немає user -> 404")
+
+        # ---- D: login-сесії (admin/nimda -> attach -> logout) ----
+        r = client.post("/api/auth/login",
+                        json={"username": "admin", "password": "хибний"})
+        assert r.status_code == 401, _status(r)
+        r = client.post("/api/auth/login",
+                        json={"username": "admin", "password": "nimda"})
+        assert r.status_code == 200, _status(r)
+        tok = r.json()["token"]
+        assert r.json()["user"]["role"] == "owner"
+        auth = {"Authorization": f"Bearer {tok}"}
+        print("D1 логін admin/nimda -> сесія підключена до Owner")
+
+        r = client.get("/api/auth/me", headers=auth)
+        assert r.status_code == 200 and r.json()["role"] == "owner", _status(r)
+        # RBAC працює і через Bearer: фінанси тільки після attach до Олега
+        r = client.get("/api/savings", headers=auth)
+        assert r.status_code == 200, _status(r)
+        r = client.post("/api/auth/attach", headers=auth, json={"user_id": 2})
+        assert r.status_code == 200 and r.json()["user"]["id"] == 2, _status(r)
+        r = client.get("/api/savings", headers=auth)
+        assert r.status_code == 403, _status(r)          # Аліса (guest з B3) без фінансів
+        r = client.post("/api/auth/attach", headers=auth, json={"user_id": 1})
+        assert r.status_code == 200, _status(r)
+        print("D2 attach до Аліси -> savings 403; назад до Олега -> 200")
+
+        r = client.post("/api/auth/logout", headers=auth)
+        assert r.status_code == 200, _status(r)
+        r = client.get("/api/auth/me", headers=auth)
+        assert r.status_code == 401, _status(r)          # сесія відкликана
+        r = client.get("/api/auth/me", headers={"Authorization": "Bearer fake-token"})
+        assert r.status_code == 401, _status(r)
+        print("D3 logout -> 401; хибний токен -> 401 (без тихого fallback)")
+
+        # X-User-Id fallback не постраждав
+        r = client.get("/api/auth/me", headers=OLEG)
+        assert r.status_code == 200 and r.json()["id"] == 1, _status(r)
+        print("D4 demo-fallback X-User-Id працює як раніше")
 
         # ---- інваріант: жодного LLM-виклику ----
         assert rt.llm.calls == 0, f"LLM викликів {rt.llm.calls} — мало бути 0"
