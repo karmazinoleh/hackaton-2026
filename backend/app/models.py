@@ -265,6 +265,39 @@ class CalendarProposal(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
 
 
+# ---------- Настрої (moods) ----------
+
+class Mood(Base):
+    """Настрій = узгоджений набір слотів (світло+музика+напій+фільм), що
+    вмикається одним кліком. Слоти резолвляться у конкретні девайси ПРИ
+    активації — тому настрій переживає заміну девайсів. Див. docs/MOODS_PLAN.md."""
+    __tablename__ = "moods"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    home_id: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(64))
+    icon: Mapped[str] = mapped_column(String(16), default="✨")
+    description: Mapped[str] = mapped_column(String(256), default="")
+    items: Mapped[list] = mapped_column(JSON, default=list)  # [{slot, room_hint, params}]
+    origin: Mapped[str] = mapped_column(String(16), default="user")  # default | user | ai
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    # снапшот станів ДО активації як список «відкатних» дій — для deactivate
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class MoodExecution(Base):
+    """Журнал активацій/відкатів настроїв (доказ детермінізму, як rule_executions)."""
+    __tablename__ = "mood_executions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    mood_id: Mapped[int] = mapped_column(ForeignKey("moods.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))    # executed | partial | restored
+    applied: Mapped[list] = mapped_column(JSON, default=list)   # [{device, action, params}]
+    skipped: Mapped[list] = mapped_column(JSON, default=list)   # + errors[] чому пропущено
+
+
 # ---------- стан симулятора ----------
 
 class SimState(Base):

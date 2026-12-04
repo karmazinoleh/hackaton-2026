@@ -50,3 +50,20 @@ class ChatTurn(BaseModel):
 class CalendarProposalOut(BaseModel):
     explanation: str
     rule: RuleDraft
+
+
+class MoodItem(BaseModel):
+    """Слот настрою: кімната — людська назва або порожній рядок (весь дім)."""
+    slot: str                                        # lights | music | drink | movie
+    room: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class MoodDraft(BaseModel):
+    """Чернетка настрою від LLM — проходить moods.service.validate_items
+    (а при активації — rules/validator.validate_actions) перед записом у БД."""
+    name: str
+    icon: str = "✨"
+    description: str = ""
+    items: list[MoodItem]
+    explanation: str = ""

@@ -6,7 +6,8 @@
 """
 from sqlalchemy.orm import Session
 
-from ..models import Device, Rule, User, CalendarEvent, SavingsLog, ResourceUsage
+from ..models import (Device, Rule, User, CalendarEvent, Mood, SavingsLog,
+                      ResourceUsage)
 from ..security.rbac import (can_run_action, has_perm, perm_summary)
 from ..devices import REGISTRY
 
@@ -127,6 +128,88 @@ def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
         CalendarEvent.starts_at >= now,
         CalendarEvent.starts_at <= now + dtm.timedelta(hours=int(args.get("hours", 48)))).all()
     return {"events": [{"title": e.title, "starts_at": str(e.starts_at)} for e in events]}
+
+
+# ---------- Настрої (moods) ----------
+
+def _require_moods(db: Session, user: User) -> str | None:
+    if not has_perm(db, user.id, "module:moods", "control"):
+        return f"ACCESS_DENIED: настрої дому недоступні для '{user.display_name}'"
+    return None
+
+
+def _find_mood(db: Session, ref) -> Mood | None:
+    """Настрій за id або назвою (точний збіг, потім підрядок)."""
+    try:
+        return db.get(Mood, int(ref))
+    except (TypeError, ValueError):
+        pass
+    ref_l = str(ref or "").strip().lower()
+    rows = db.query(Mood).all()
+    return (next((m for m in rows if m.name.lower() == ref_l), None)
+            or next((m for m in rows if ref_l in m.name.lower()), None))
+
+
+@tool("mood_on",
+      "Увімкнути настрій дому за назвою або id (світло+музика+напій+фільм одним "
+      "кліком). Активний настрій замінює попередній.",
+      '{"name":"Різдво"}')
+def t_mood_on(db: Session, user: User, rt, args: dict) -> dict:
+    from ..moods import service as moods_service
+    err = _require_moods(db, user)
+    if err:
+        return {"error": err}
+    row = _find_mood(db, args.get("name") or args.get("id"))
+    if not row:
+        names = [m.name for m in db.query(Mood).all()]
+        return {"error": f"настрій '{args.get('name')}' не знайдено",
+                "available": names}
+    return moods_service.activate(db, rt, user, row)
+
+
+@tool("mood_off",
+      "Вимкнути активний настрій і повернути девайси у стан «до настрою»",
+      "{}")
+def t_mood_off(db: Session, user: User, rt, args: dict) -> dict:
+    from ..moods import service as moods_service
+    err = _require_moods(db, user)
+    if err:
+        return {"error": err}
+    return moods_service.deactivate(db, rt, user)
+
+
+@tool("create_mood",
+      "Створити НОВИЙ настрій дому (зберігається назавжди, вмикається mood_on). "
+      "Слоти: lights {color: warm_gold|candle|white|red|green|blue|purple|pink|"
+      "orange|teal, brightness 1-100, room}, music {track, volume 0-100}, "
+      "drink {drink: espresso|cappuccino|latte|cacao|tea, minutes 1-30}, "
+      "movie {title}. Формат: "
+      '{"mood":{"name":"...","icon":"emoji","description":"...",'
+      '"items":[{"slot":"lights","room_hint":"Living Room","params":{...}}]}}',
+      '{"mood":{...}}')
+def t_create_mood(db: Session, user: User, rt, args: dict) -> dict:
+    from ..moods import service as moods_service
+    err = _require_moods(db, user)
+    if err:
+        return {"error": err}
+    m = args.get("mood") or {}
+    items = [{"slot": it.get("slot"), "room_hint": it.get("room_hint", ""),
+              "params": it.get("params") or {}} for it in m.get("items", [])]
+    ok, errors = moods_service.validate_items(db, items)
+    if not ok:
+        return {"error": "VALIDATION_FAILED", "errors": errors}
+    row = Mood(name=str(m.get("name", "Настрій"))[:64],
+               icon=str(m.get("icon", "✨"))[:16],
+               description=str(m.get("description", ""))[:256],
+               items=items, origin="ai", created_by=user.id, is_active=False,
+               created=rt.clock.now())
+    db.add(row)
+    db.commit()
+    rt.hub.broadcast_sync("mood_created", {"id": row.id, "name": row.name,
+                                            "by": user.display_name})
+    return {"ok": True, "mood_id": row.id,
+            "note": "Настрій збережено. Вмикається mood_on (або через API), "
+                    "виконання — детермінистичне, 0 токенів."}
 
 
 def _slug(name: str) -> str:

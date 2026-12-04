@@ -78,23 +78,42 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
     if not rule.get("actions"):
         errors.append("actions порожні")
     for i, a in enumerate(rule.get("actions") or []):
-        pre = f"actions[{i}]"
-        dev_id = a.get("device")
-        row = db.query(Device).get(dev_id) if dev_id else None
-        if not row:
-            errors.append(f"{pre}: девайс '{dev_id}' не існує в БД")
-            continue
-        m = REGISTRY[row.type].manifest
-        spec = (m.get("actions") or {}).get(a.get("action", ""))
-        if spec is None:
-            errors.append(f"{pre}: дія '{a.get('action')}' не існує для {row.type}")
-            continue
-        _check_params(spec.get("params"), a.get("params") or {}, errors, pre)
-        need = required_action_for(db, dev_id, a["action"], REGISTRY[row.type].capability())
-        if not has_perm(db, user.id, f"device:{dev_id}", need):
-            errors.append(f"RBAC: у '{user.display_name}' нема права '{need}' "
-                          f"на девайс '{dev_id}'")
+        errors.extend(_action_errors(db, a, user, f"actions[{i}]"))
     return len(errors) == 0, errors
+
+
+def _action_errors(db: Session, a: dict, user: User, prefix: str) -> list[str]:
+    """Перевірка ОДНОЇ дії: девайс існує · дія/параметри з маніфесту · RBAC автора.
+
+    Спільне ядро для validate_rule (правила) і validate_actions (настрої moods)."""
+    errs: list[str] = []
+    dev_id = a.get("device")
+    row = db.query(Device).get(dev_id) if dev_id else None
+    if not row:
+        errs.append(f"{prefix}: девайс '{dev_id}' не існує в БД")
+        return errs
+    cls = REGISTRY.get(row.type)
+    if cls is None:
+        errs.append(f"{prefix}: тип '{row.type}' не зареєстрований")
+        return errs
+    spec = (cls.manifest.get("actions") or {}).get(a.get("action", ""))
+    if spec is None:
+        errs.append(f"{prefix}: дія '{a.get('action')}' не існує для {row.type}")
+        return errs
+    _check_params(spec.get("params"), a.get("params") or {}, errs, prefix)
+    need = required_action_for(db, dev_id, a["action"], cls.capability())
+    if not has_perm(db, user.id, f"device:{dev_id}", need):
+        errs.append(f"RBAC: у '{user.display_name}' нема права '{need}' "
+                    f"на девайс '{dev_id}'")
+    return errs
+
+
+def validate_actions(db: Session, actions: list[dict], user: User) -> list[list[str]]:
+    """Валідація «голого» списку дій (без trigger/guard) — для настроїв (moods).
+
+    Повертає список помилок ПАРАЛЕЛЬНО actions: порожній список = дію дозволено
+    (девайс існує, дія/параметри з маніфесту, є RBAC-право автора)."""
+    return [_action_errors(db, a, user, f"actions[{i}]") for i, a in enumerate(actions)]
 
 
 def fill_action_defaults(db: Session, actions: list[dict]) -> list[dict]:

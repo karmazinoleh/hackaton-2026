@@ -23,16 +23,24 @@ def _system_prompt(db: Session, user: User, rt) -> str:
          for d in devices], ensure_ascii=False)
     rules = db.query(Rule).filter(Rule.is_active.is_(True)).all()
     tools = json.dumps(tool_specs_for(db, user), ensure_ascii=False)
+    from ..models import Mood
+    mood_desc = json.dumps(
+        [{"id": m.id, "name": m.name, "icon": m.icon, "is_active": m.is_active}
+         for m in db.query(Mood).all()], ensure_ascii=False)
     return (
         f"Ти — AI-асистент розумного дому «Дім», спілкуєшся з користувачем "
         f"{user.display_name}. Поточний час дому: {rt.clock.now()}.\n"
         f"ДОСТУПНІ ЙОМУ ДЕВАЙСИ (лише ці!): {dev_desc}\n"
         f"АКТИВНІ ПРАВИЛА: {json.dumps([r.name for r in rules], ensure_ascii=False)}\n"
+        f"НАСТРОЇ ДОМУ (вмикаються одним кліком mood_on, вимикаються mood_off): "
+        f"{mood_desc}\n"
         f"Права користувача обмежені: якщо щось не в списку — не виконуй і чесно "
         f"скажи, що бракує прав (без деталей чужих даних).\n"
-        f"Ти можеш керувати девайсами і створювати режими (набори правил) природною "
-        f"мовою. Правило створюй через create_rule; тригер time.cron у форматі "
-        f"'хв год * * *'. Після цього правило виконується детерміністично без ШІ.\n"
+        f"Ти можеш керувати девайсами, створювати режими (набори правил) і настрої "
+        f"природною мовою. Правило створюй через create_rule; тригер time.cron у "
+        f"форматі 'хв год * * *'. Настрій — разова композиція (світло+музика+напій+"
+        f"фільм) одним кліком: існуючий вмикай mood_on, новий створюй create_mood. "
+        f"Після цього правило/настрій виконується детерміністично без ШІ.\n"
         f"ІНСТРУМЕНТИ: {tools}\n"
         'Відповідай ЛИШЕ JSON: {"reply":"текст для користувача українською",'
         '"tool_calls":[{"name":"...","args":{...}}]}. '

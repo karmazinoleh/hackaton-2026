@@ -316,6 +316,27 @@ websocket-роуті не інжектиться) — тепер `ws.app.state.r
 
 ---
 
+### A6. Moods — настрої дому (P0; бекенд — зроблено)
+
+Одна кнопка = узгоджений стан дому: колір світла + музика + напій з кавоварки + фільм на ТВ. Повний план і контракти — **docs/MOODS_PLAN.md**.
+
+**Зроблено (бекенд):**
+- `devices/media.py`: `speaker` (`play_music{track,volume}`), `tv` (`play_movie{title}`); `light.set_color` (палітра 10 named-кольорів), `coffee.brew.drink` (espresso/cappuccino/latte/cacao/tea). Сид: колонка+ТВ+ялинкові гірлянди у вітальні.
+- `moods`/`mood_executions` таблиці; `app/moods/`: `presets.py` (5 дефолтних: Різдво/Романтика/Кінонічь/Свято/Лінива неділя), `service.py` (резолвер слотів → `validator.validate_actions` → снапшот → виконання; відкат `deactivate` без LLM), `ai.py` (генерація чернетки + детермінований fallback за ключовими словами).
+- API `/api/moods` (CRUD+activate/deactivate/generate/executions, RBAC `module:moods`), чат-тули `mood_on`/`mood_off`/`create_mood`, system-prompt знає про настрої. WS `mood_changed`.
+- Інваріанти: дії — тільки через спільне ядро валідатора правил; LLM — тільки `ai/llm.py` з fallback; час — `rt.clock.now()`; один активний настрій на дім (активація нового спочатку відкачує старий).
+
+**Лишиться (фронт):** галерея карток настроїв (active-бейдж, WS), форма створення з дропдаунами з маніфестів, «Створити з ШІ» (generate → чернетка → підтвердження POST /api/moods).
+
+**AC (перевірено смоуком):**
+- [x] «Різдво» (Олег): 9 дій — світло+гірлянда warm_gold 60%, колядки vol 40, какао brewing, «Один вдома» на ТВ
+- [x] deactivate повертає стан «до» (журнал mood_executions: executed/partial/restored)
+- [x] Аліса — partial: її девайси ок, гірлянда/ТВ skipped з RBAC-поясненням; Марк — 403; /savings Аліси — все ще 403
+- [x] generate: LLM онлайн → чернетка від моделі; офлайн → fallback «Різдво» за ключовими словами
+- [x] чат-тули: mood_on/off/create_mood (create_mood відсікає невалідні кольори/напої валідатором)
+
+---
+
 ## 👥 Спільні
 
 ### C1. DEMO_SCRIPT.md (P0)

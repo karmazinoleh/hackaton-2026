@@ -5,8 +5,8 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Permission, ProviderPlan,
-                     Room, Rule, Tariff, User)
+from .models import (Base, CalendarEvent, Device, Home, Mood, Permission,
+                     ProviderPlan, Room, Rule, Tariff, User)
 
 
 # ---------- Економіка (E1): демо-плани постачання ----------
@@ -50,6 +50,22 @@ def seed_economy(db) -> None:
     db.commit()
 
 
+def seed_moods(db) -> None:
+    """Ідемпотентно: 5 дефолтних настроїв (origin="default"). Викликається з
+    lifespan на кожному старті — щоб настрої були і на існуючій БД."""
+    from datetime import datetime as _dt
+    from .moods.presets import DEFAULT_MOODS
+    if db.query(Mood).filter(Mood.origin == "default").first() is not None:
+        return
+    now = _dt.now()
+    for m in DEFAULT_MOODS:
+        db.add(Mood(name=m["name"], icon=m["icon"], description=m["description"],
+                    items=[{"slot": it["slot"], "room_hint": it.get("room_hint", ""),
+                            "params": it.get("params", {})} for it in m["items"]],
+                    origin="default", created_by=None, is_active=False, created=now))
+    db.commit()
+
+
 def seed_all(db) -> None:
     home = db.query(Home).first()
     if not home:
@@ -69,8 +85,10 @@ def seed_all(db) -> None:
             ("device:boiler_bath", ["control", "read"]),
             ("device:coffee_kitchen", ["control", "read"]),
             ("device:light_living", ["control", "read"]),
+            ("device:speaker_living", ["control", "read"]),
             ("module:rules", ["read", "create_rule"]),
-        ]:
+            ("module:moods", ["read", "control"]),   # настрої: ТВ/гірлянди — не її,
+        ]:                                        # ті слоти чесно пропускаються
             db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
         db.add(Permission(user_id=mark.id, resource="room:5",
                           actions=["read", "control"]))
@@ -117,6 +135,10 @@ def seed_all(db) -> None:
     add_device("temp_bath", "bath", "temp_sensor", "Температура (ванна)")
     add_device("window_bath", "bath", "window_sensor", "Вікно (ванна)")
     add_device("light_living", "living", "light", "Світло (вітальня)")
+    add_device("garland_living", "living", "light", "Ялинкові гірлянди",
+               {"decorative": True, "watts": 8})
+    add_device("speaker_living", "living", "speaker", "Колонка (вітальня)")
+    add_device("tv_living", "living", "tv", "Телевізор (вітальня)")
     add_device("plug_tv", "living", "smart_plug", "Розетка (ТВ)", {"load_w": 90})
     add_device("heater_living", "living", "heater", "Обігрівач (вітальня)")
     add_device("motion_living", "living", "motion_sensor", "Датчик руху (вітальня)")
