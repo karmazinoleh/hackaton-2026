@@ -15,10 +15,29 @@ from .schemas import ChatTurn
 from .tools import allowed_devices, find_tool, tool_specs_for
 
 
+def _actions_compact(d: dict) -> dict:
+    """Дії девайса зі СТРОГИМ переліком допустимих параметрів (enum/min-max).
+
+    Потрапляє в system-prompt, щоб модель не вигадувала значень на кшталт
+    mode='comfort' — валідатор таке відсіче, але краще не витрачати ітерацію.
+    """
+    out = {}
+    for name, spec in (d["actions"] or {}).items():
+        params = {}
+        for k, p in (spec.get("params") or {}).items():
+            if p.get("type") == "enum":
+                params[k] = p.get("values", [])
+            else:
+                params[k] = {"min": p.get("min"), "max": p.get("max")}
+        out[name] = params or "без параметрів"
+    return out
+
+
 def _system_prompt(db: Session, user: User, rt) -> str:
     devices = allowed_devices(db, user)
     dev_desc = json.dumps(
-        [{"id": d["id"], "name": d["name"], "actions": list(d["actions"].keys()),
+        [{"id": d["id"], "name": d["name"],
+          "actions": _actions_compact(d),
           "state": {k: d["state"].get(k) for k in list(d["state"])[:6]}}
          for d in devices], ensure_ascii=False)
     rules = db.query(Rule).filter(Rule.is_active.is_(True)).all()
@@ -33,6 +52,8 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         f"{user.display_name}. Поточна дата/час дому: {rt.clock.now()} "
         f"(«завтра»/«у п'ятницю» рахуй від цієї дати).\n"
         f"ДОСТУПНІ ЙОМУ ДЕВАЙСИ (лише ці!): {dev_desc}\n"
+        f"Параметри дій: використовуй ЛИШЕ допустимі значення зі списків вище "
+        f"(напр. mode: eco|boost|off — «comfort» не існує).\n"
         f"АКТИВНІ ПРАВИЛА: {rules_desc}\n"
         f"Права користувача обмежені: якщо щось не в списку — не виконуй і чесно "
         f"скажи, що бракує прав (без деталей чужих даних).\n"
@@ -98,10 +119,17 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
                     res = {"error": str(e)}
                 results.append({"tool": tc.name, "result": res})
                 tool_log.append({"tool": tc.name, "args": tc.args, "result": res})
-            prompt = (prompt + "\nАсистент виконав інструменти: "
-                      + json.dumps(results, ensure_ascii=False, default=str)[:2500]
-                      + "\nСформулюй фінальну відповідь для користувача JSON "
-                        '{"reply":"...","tool_calls":[]}')
+            results_json = json.dumps(results, ensure_ascii=False, default=str)[:2500]
+            if step == 2:
+                # бюджет LLM-викликів вичерпано: інструменти виконали, підсумок
+                # формулюємо детерміновано (філософія: ядро не залежить від ШІ)
+                reply = ("Інструменти виконано, але вичерпано ліміт ітерацій ШІ — "
+                         "подивіться результати або спробуйте переформулювати запит.")
+                break
+            prompt = (prompt + "\nАсистент виконав інструменти: " + results_json
+                      + "\nЯкщо в результатах є помилки (VALIDATION_FAILED) — "
+                        "ВИПРАВ їх і виклик інструмент ще раз. Інакше сформулюй "
+                        'фінальну відповідь JSON {"reply":"...","tool_calls":[]}')
             continue
         reply = turn.reply or "Готово."
         break
