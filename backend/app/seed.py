@@ -51,18 +51,29 @@ def seed_economy(db) -> None:
 
 
 def seed_moods(db) -> None:
-    """Ідемпотентно: 5 дефолтних настроїв (origin="default"). Викликається з
-    lifespan на кожному старті — щоб настрої були і на існуючій БД."""
+    """Ідемпотентно: 5 дефолтних настроїв (origin="default") + права Аліси на
+    ТВ/колонку вітальні (слоти movie/music у настроях). Викликається з
+    lifespan на кожному старті — працює і на існуючій БД, не тільки свіжій."""
     from datetime import datetime as _dt
     from .moods.presets import DEFAULT_MOODS
-    if db.query(Mood).filter(Mood.origin == "default").first() is not None:
-        return
-    now = _dt.now()
-    for m in DEFAULT_MOODS:
-        db.add(Mood(name=m["name"], icon=m["icon"], description=m["description"],
-                    items=[{"slot": it["slot"], "room_hint": it.get("room_hint", ""),
-                            "params": it.get("params", {})} for it in m["items"]],
-                    origin="default", created_by=None, is_active=False, created=now))
+    if db.query(Mood).filter(Mood.origin == "default").first() is None:
+        now = _dt.now()
+        for m in DEFAULT_MOODS:
+            db.add(Mood(name=m["name"], icon=m["icon"], description=m["description"],
+                        items=[{"slot": it["slot"], "room_hint": it.get("room_hint", ""),
+                                "params": it.get("params", {})} for it in m["items"]],
+                        origin="default", created_by=None, is_active=False, created=now))
+    # Аліса: щоб настрої (фільм/музика у вітальні) реально вмикались і для неї.
+    # Гірлянда свідомо НЕ дається — лишається демо «чесного пропуску» слоту.
+    alisa = db.query(User).filter(User.name == "alisa").first()
+    if alisa:
+        for dev_id in ("device:tv_living", "device:speaker_living"):
+            exists = (db.query(Permission)
+                      .filter(Permission.user_id == alisa.id,
+                              Permission.resource == dev_id).first())
+            if not exists:
+                db.add(Permission(user_id=alisa.id, resource=dev_id,
+                                  actions=["control", "read"]))
     db.commit()
 
 
@@ -86,9 +97,10 @@ def seed_all(db) -> None:
             ("device:coffee_kitchen", ["control", "read"]),
             ("device:light_living", ["control", "read"]),
             ("device:speaker_living", ["control", "read"]),
+            ("device:tv_living", ["control", "read"]),   # настрої: фільм вмикається
             ("module:rules", ["read", "create_rule"]),
-            ("module:moods", ["read", "control"]),   # настрої: ТВ/гірлянди — не її,
-        ]:                                        # ті слоти чесно пропускаються
+            ("module:moods", ["read", "control"]),   # гірлянди — не її, той слот
+        ]:                                        # чесно пропускається (демо RBAC)
             db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
         db.add(Permission(user_id=mark.id, resource="room:5",
                           actions=["read", "control"]))
