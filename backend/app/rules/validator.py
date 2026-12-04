@@ -64,6 +64,15 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
             errors.append("context_guard допустимий лише для dynamic-правил")
         for i, e in enumerate(guard.get("expect", [])):
             _validate_device_ref(db, e, errors, f"context_guard.expect[{i}].device")
+        # ключі пре-чеку (T-N хвилин до спрацювання)
+        v = guard.get("pre_check_min", 5)
+        if not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 60):
+            errors.append("context_guard.pre_check_min: ціле число 1..60 (хвилини)")
+        onna = guard.get("on_no_answer", "execute")
+        if onna not in ("execute", "skip", "arbitrate"):
+            errors.append("context_guard.on_no_answer: execute | skip | arbitrate")
+        if guard.get("source") not in (None, "manual", "learned", "learning"):
+            errors.append("context_guard.source: manual | learned | learning")
 
     # дії + RBAC автора
     if not rule.get("actions"):

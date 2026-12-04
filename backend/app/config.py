@@ -24,7 +24,7 @@ class Settings:
     db_path: str = os.getenv("SMARTHOME_DB", "smarthome.db")
     opencode_base_url: str = os.getenv("OPENCODE_BASE_URL", "")
     opencode_api_token: str = os.getenv("OPENCODE_API_TOKEN", "")
-    llm_model_id: str = os.getenv("OPENCODE_LLM_MODEL_ID", "glm-5.3")
+    llm_model_id: str = os.getenv("OPENCODE_LLM_MODEL_ID", "gpt-6-luna")
     llm_provider_id: str = os.getenv("OPENCODE_LLM_PROVIDER_ID", "opencode-go")
     sim_default_speed: float = float(os.getenv("SIM_DEFAULT_SPEED", "60"))
     port: int = int(os.getenv("PORT", "8000"))

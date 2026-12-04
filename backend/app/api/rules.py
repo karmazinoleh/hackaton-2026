@@ -3,11 +3,18 @@ from pydantic import BaseModel
 
 from ..db import get_db
 from ..models import Rule, RuleExecution, User
+from ..rules.learning import learn_guard
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user
 from ..security.rbac import has_perm
 
 router = APIRouter(prefix="/api/rules", tags=["rules"])
+
+
+def _require_rules_perm(db, user: User) -> None:
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        raise HTTPException(403, "ACCESS_DENIED: право керування правилами "
+                                 f"відсутнє у '{user.display_name}'")
 
 
 @router.get("")
@@ -34,9 +41,7 @@ class RuleIn(BaseModel):
 @router.post("")
 def create_rule(body: RuleIn, request: Request,
                 user: User = Depends(get_current_user), db=Depends(get_db)):
-    if not has_perm(db, user.id, "module:rules", "create_rule"):
-        raise HTTPException(403, "ACCESS_DENIED: право створення правил "
-                                 f"відсутнє у '{user.display_name}'")
+    _require_rules_perm(db, user)
     draft = body.model_dump()
     ok, errors = validate_rule(db, draft, user)
     if not ok:
@@ -48,6 +53,10 @@ def create_rule(body: RuleIn, request: Request,
                 trigger=body.trigger, conditions=body.conditions,
                 actions=body.actions, context_guard=body.context_guard,
                 mode=body.mode, explanation=body.explanation)
+    # dynamic без явного context_guard -> навчаємось на історії дому
+    # (event_log за 3 доби) або заходимо в learning-режим (снапшоти)
+    if rule.type == "dynamic" and not (rule.context_guard or {}).get("expect"):
+        rule.context_guard = learn_guard(db, rule, request.app.state.rt.clock.now())
     db.add(rule)
     db.commit()
     request.app.state.rt.hub.broadcast_sync("rule_created",
@@ -62,18 +71,53 @@ def validate(body: RuleIn, user: User = Depends(get_current_user), db=Depends(ge
 
 
 @router.patch("/{rule_id}")
-def toggle(rule_id: str, body: dict, db=Depends(get_db)):
+def patch_rule(rule_id: str, body: dict, request: Request,
+               user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Зміна типу (mandatory <-> dynamic) та is_active.
+
+    Dynamic-правило обов'язкове завжди, доки користувач не зробить його
+    dynamic — і навпаки: mandatory -> dynamic підіймає context_guard
+    (автонавчання з історії, якщо guard не задано явно).
+    """
+    _require_rules_perm(db, user)
     rule = db.query(Rule).get(rule_id)
     if not rule:
         raise HTTPException(404, "rule not found")
+    now = request.app.state.rt.clock.now()
+    if "type" in body:
+        if body["type"] not in ("mandatory", "dynamic"):
+            raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                       "errors": ["type: mandatory | dynamic"]})
+        rule.type = body["type"]
+        if rule.type == "dynamic" and not (rule.context_guard or {}).get("expect"):
+            # без вивченого контексту — навчаємось з історії дому
+            rule.context_guard = learn_guard(db, rule, now)
     if "is_active" in body:
         rule.is_active = bool(body["is_active"])
     db.commit()
-    return {"ok": True, "is_active": rule.is_active}
+    return {"ok": True, "id": rule.id, "type": rule.type,
+            "is_active": rule.is_active, "context_guard": rule.context_guard}
+
+
+@router.post("/{rule_id}/learn-guard")
+def learn_rule_guard(rule_id: str, request: Request,
+                     user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Примусове перенавчання context_guard dynamic-правила з історії дому."""
+    _require_rules_perm(db, user)
+    rule = db.query(Rule).get(rule_id)
+    if not rule:
+        raise HTTPException(404, "rule not found")
+    if rule.type != "dynamic":
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                   "errors": ["guard навчається лише для dynamic-правил"]})
+    rule.context_guard = learn_guard(db, rule, request.app.state.rt.clock.now())
+    db.commit()
+    return {"ok": True, "id": rule.id, "context_guard": rule.context_guard}
 
 
 @router.delete("/{rule_id}")
-def delete(rule_id: str, db=Depends(get_db)):
+def delete(rule_id: str, user: User = Depends(get_current_user), db=Depends(get_db)):
+    _require_rules_perm(db, user)
     rule = db.query(Rule).get(rule_id)
     if rule:
         db.delete(rule)

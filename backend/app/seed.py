@@ -169,6 +169,21 @@ def seed_all(db) -> None:
                                        "op": "eq", "value": "away"}]},
             on_mismatch="arbitrate", priority=10,
             explanation="Dynamic: якщо вдома хтось залишився — вирішує AI-арбітр."))
+    if not db.query(Rule).filter(Rule.id == "rule_light_evening").first():
+        db.add(Rule(
+            id="rule_light_evening", name="Вечірнє світло у вітальні (19:00)",
+            type="dynamic", origin="user", created_by=1,
+            trigger={"kind": "time", "cron": "0 19 * * *"},
+            conditions=[],
+            actions=[{"device": "light_living", "action": "turn_on", "params": {}}],
+            context_guard={
+                "expect": [{"device": "presence_hall", "field": "presence",
+                            "op": "eq", "value": "home"}],
+                "source": "manual", "samples": 0,
+                "pre_check_min": 5, "on_no_answer": "execute"},
+            on_mismatch="arbitrate", priority=10,
+            explanation="Dynamic: за 5 хв до 19:00 звіряє присутність; якщо вдома "
+                        "ніхто — питає, чи виконувати сьогодні (пре-чек)."))
 
     # ---------- демо-події календаря (завжди «сьогодні/завтра», щоб демо було живе) ----------
     now = datetime.now()

@@ -47,8 +47,10 @@ def health():
 
 
 @app.websocket("/ws")
-async def ws_endpoint(ws: WebSocket, request: Request):
-    rt: Runtime = request.app.state.rt
+async def ws_endpoint(ws: WebSocket):
+    # NB: Request не інжектиться у websocket-роут (scope без 'request') —
+    # Runtime беремо через scope['app'].state (стандартний шлях Starlette).
+    rt: Runtime = ws.app.state.rt
     await rt.hub.connect(ws)
     try:
         await ws.send_json({"type": "snapshot", "data": rt.engine.snapshot()})

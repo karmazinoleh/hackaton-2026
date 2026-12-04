@@ -35,7 +35,7 @@ def prompts(user: User = Depends(get_current_user), db=Depends(get_db)):
     rows = (db.query(QuickPrompt).filter(QuickPrompt.status == "pending")
             .order_by(QuickPrompt.id.desc()).limit(20).all())
     return [{"id": p.id, "question": p.question, "options": p.options,
-             "arbitration_id": p.arbitration_id} for p in rows]
+             "arbitration_id": p.arbitration_id, "fire_at": p.fire_at} for p in rows]
 
 
 class AnswerIn(BaseModel):

@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { api, currentUserId, setUser } from './api/client'
 import Dashboard from './pages/Dashboard'
 import PlannerPlayground from './pages/PlannerPlayground'
+import PrecheckTest from './pages/PrecheckTest'
 import Stub from './pages/Stub'
 
-type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground'
+type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
 
 // Оболонка фундаменту: перемикач користувача (RBAC-демо) + таби.
 // Реальні сторінки — задачі Аліси (front-end), див. docs/FEATURES.md.
@@ -17,6 +18,13 @@ const OWNERS: Record<Tab, string> = {
   reports: 'Олег',
   access: 'Олег',
   playground: 'Олег (E1 пісочниця)',
+  precheck: 'Аліса (A1b — тест пре-чеку)',
+}
+
+const LABELS: Record<Tab, string> = {
+  dashboard: 'dashboard', chat: 'chat', habits: 'habits', rules: 'rules',
+  reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
+  playground: '⚙️ sandbox',
 }
 
 export default function App() {
@@ -43,15 +51,16 @@ export default function App() {
       </div>
 
       <div className="tabs">
-        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground'] as Tab[]).map((t) => (
+        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {t === 'playground' ? '⚙️ sandbox' : t}
+            {LABELS[t]}
           </button>
         ))}
       </div>
 
       {tab === 'dashboard' ? <Dashboard /> :
         tab === 'playground' ? <PlannerPlayground /> :
+        tab === 'precheck' ? <PrecheckTest /> :
         <Stub tab={tab} owner={OWNERS[tab]} />}
     </div>
   )
