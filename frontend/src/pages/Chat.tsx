@@ -228,6 +228,9 @@ function ProposalModal({ proposal, onClose, onDone }: {
             return (
               <div key={i} className="op">
                 <div className="op-title">{describeOp(op)}</div>
+                {base.explanation && (
+                  <div className="dim op-note">{base.explanation}</div>
+                )}
                 {editing && (
                   <div className="op-edit">
                     <label>
