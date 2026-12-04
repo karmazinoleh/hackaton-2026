@@ -74,6 +74,18 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         if guard.get("source") not in (None, "manual", "learned", "learning"):
             errors.append("context_guard.source: manual | learned | learning")
 
+    # validity: одноразове правило на конкретну дату (календар, чат, режими).
+    # Див. SPEC §6 — {"date": "YYYY-MM-DD"}; рушій тихо ігнорує інші дати.
+    v = rule.get("validity")
+    if v:
+        if not isinstance(v, dict) or not v.get("date"):
+            errors.append("validity має бути {'date':'YYYY-MM-DD'} або відсутнім")
+        else:
+            try:
+                datetime.strptime(str(v["date"]), "%Y-%m-%d")
+            except ValueError:
+                errors.append("validity.date: невалідна дата, формат YYYY-MM-DD")
+
     # дії + RBAC автора
     if not rule.get("actions"):
         errors.append("actions порожні")
@@ -130,7 +142,8 @@ def fill_action_defaults(db: Session, actions: list[dict]) -> list[dict]:
         if row and row.type in REGISTRY:
             spec = (REGISTRY[row.type].manifest.get("actions") or {}).get(a.get("action", ""))
             params = dict(a.get("params") or {})
-            for k, p in (spec.get("params") or {}).items():
+            # неіснуюча дія -> params лишається як є, далі її відхилить validate_rule
+            for k, p in ((spec or {}).get("params") or {}).items():
                 if k not in params and isinstance(p, dict) and "default" in p:
                     params[k] = p["default"]
             a["params"] = params

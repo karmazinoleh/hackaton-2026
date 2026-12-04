@@ -10,11 +10,11 @@ from .models import (Base, CalendarEvent, Device, Home, Mood, Permission,
 
 
 # ---------- Економіка (E1): демо-плани постачання ----------
-# Поточний план = дзеркало seed-тарифів (ніч 0.45 / день 0.85), щоб «факт по
-# поточному плану» ± збігався з weekly_report. Див. FEATURES E1.
+# Поточний план = дзеркало seed-тарифів (G12d 3-зонний — дефолт за фічєю E2:
+# Mode Builder планує нагрів у найдешевших смугах), щоб «факт по поточному
+# плану» ± збігався з weekly_report. Див. FEATURES E1/E2.
 PROVIDER_PLANS = [
     {"name": "G12w день/ніч", "provider": "Tauron", "monthly_fee_pln": 12.0,
-     "is_current": True,
      "slots": [
          {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.45},  # ніч 22:00–06:00
          {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.45},
@@ -23,11 +23,12 @@ PROVIDER_PLANS = [
     {"name": "G11 однотарифний", "provider": "Tauron", "monthly_fee_pln": 10.0,
      "slots": [{"starts_min": 0, "ends_min": 1440, "price_pln_kwh": 0.78}]},
     {"name": "G12d 3-зонний", "provider": "PGE", "monthly_fee_pln": 15.0,
+     "is_current": True,
      "slots": [
          {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.35},  # ніч
          {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.35},
          {"starts_min": 360, "ends_min": 600, "price_pln_kwh": 0.70},    # плече (ранок)
-         {"starts_min": 600, "ends_min": 1080, "price_pln_kwh": 0.95},   # пік
+         {"starts_min": 600, "ends_min": 1080, "price_pln_kwh": 0.95},  # пік
          {"starts_min": 1080, "ends_min": 1320, "price_pln_kwh": 0.70},  # плече (вечір)
      ]},
 ]
@@ -90,20 +91,13 @@ def seed_all(db) -> None:
         mark = User(id=3, name="mark", display_name="Марк (гість)", role="guest")
         db.add_all([oleg, alisa, mark])
         db.flush()
-        db.add(Permission(user_id=oleg.id, resource="*", actions=["*"]))
-        for res, acts in [
-            ("room:5", ["*"]),                                  # спальня Аліси
-            ("device:boiler_bath", ["control", "read"]),
-            ("device:coffee_kitchen", ["control", "read"]),
-            ("device:light_living", ["control", "read"]),
-            ("device:speaker_living", ["control", "read"]),
-            ("device:tv_living", ["control", "read"]),   # настрої: фільм вмикається
-            ("module:rules", ["read", "create_rule"]),
-            ("module:moods", ["read", "control"]),   # гірлянди — не її, той слот
-        ]:                                        # чесно пропускається (демо RBAC)
-            db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
-        db.add(Permission(user_id=mark.id, resource="room:5",
-                          actions=["read", "control"]))
+        # набори прав — спільні з API пресетами (E3): одне джерело правди.
+        # Права настроїв для Аліси (tv/speaker/module:moods) — усередині
+        # пресета "member" (див. security/presets.py).
+        from .security.presets import apply_preset
+        apply_preset(db, oleg, "owner")
+        apply_preset(db, alisa, "member")
+        apply_preset(db, mark, "guest")
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
 
     # ---------- кімнати ----------
@@ -163,9 +157,11 @@ def seed_all(db) -> None:
     # ---------- тарифи ----------
     if not db.query(Tariff).first():
         db.add_all([
-            Tariff(kind="kwh", starts_min=0, ends_min=360, price=0.45),     # ніч
-            Tariff(kind="kwh", starts_min=360, ends_min=1320, price=0.85),  # день
-            Tariff(kind="kwh", starts_min=1320, ends_min=1440, price=0.45),
+            Tariff(kind="kwh", starts_min=0, ends_min=360, price=0.35),      # ніч (G12d)
+            Tariff(kind="kwh", starts_min=360, ends_min=600, price=0.70),    # плече (ранок)
+            Tariff(kind="kwh", starts_min=600, ends_min=1080, price=0.95),   # пік
+            Tariff(kind="kwh", starts_min=1080, ends_min=1320, price=0.70),  # плече (вечір)
+            Tariff(kind="kwh", starts_min=1320, ends_min=1440, price=0.35),  # ніч
             Tariff(kind="liters", starts_min=0, ends_min=1440, price=0.012),
         ])
 

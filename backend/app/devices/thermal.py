@@ -48,27 +48,45 @@ class Boiler(ThermalDevice):
             "target_c": {"type": "number", "min": 30, "max": 85, "label": "Цільова t°C"},
             "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
             "power_w": {"type": "number", "readonly": True, "label": "Потужність зараз"},
+            # E2: два незалежні дефолти (НЕ гріють бойлер при зміні):
+            "standby_target_c": {"type": "number", "min": 30, "max": 85,
+                                  "readonly": True, "label": "Підтримувана t°C"},
+            "usage_target_c": {"type": "number", "min": 30, "max": 85,
+                                "readonly": True, "label": "t°C для використання"},
         },
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
             "set_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
+            # E2 Mode Builder: дефолти — джерело для нових правил ШІ і «повернутись
+            # у норму»; зміна дефолту НЕ запускає нагрів (target_c не чіпається)
+            "set_standby_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
+            "set_usage_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
             "turn_on": {"params": {}},
             "turn_off": {"params": {}},
         },
-        "telemetry": ["temp_c", "power_w"],
+        "telemetry": ["temp_c", "power_w", "target_c", "standby_target_c",
+                      "usage_target_c"],
         "defaults": {"config": {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000,
                                  "standby_w": 15}},
     }
 
     def initial_state(self) -> dict:
         return {"power": "on", "mode": "eco", "target_c": 55, "temp_c": 32.0,
-                "power_w": 0, "volume_l": self.config.get("volume_l", 80)}
+                "power_w": 0, "volume_l": self.config.get("volume_l", 80),
+                "standby_target_c": 55, "usage_target_c": 65}
 
     def apply_action(self, action: str, params: dict, now: datetime) -> None:
         if action == "set_mode":
             self._set(mode=params["mode"], power="on" if params["mode"] != "off" else "off")
         elif action == "set_target":
             self._set(target_c=float(params["target_c"]))
+        elif action == "set_standby_target":
+            # дефолт підтримання — НЕ гріє зараз: лише памʼятається для
+            # стану спокою та правил «повернутись у норму»
+            self._set(standby_target_c=float(params["target_c"]))
+        elif action == "set_usage_target":
+            # дефолт для нових правил ШІ (душ/посуд) — теж без негайного нагріву
+            self._set(usage_target_c=float(params["target_c"]))
         elif action == "turn_on":
             self._set(power="on")
         elif action == "turn_off":
