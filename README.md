@@ -1,90 +1,238 @@
-# Ambient Smart Home — хакатон 2026
+# Ambient Smart Home — Hackathon 2026
 
-Інтелектуальна система розумного дому: чат + «невидимий» ШІ, який працює у фоні.
-**Детерміноване ядро** (правила у БД, 0 токенів на рутину) + **LLM лише на краях**
-(арбітр контексту, звича, чат, календар). LLM-шлюз — локальний **OpenCode API**.
+An intelligent home system with an **ambient, "invisible" AI**: the user can chat
+with the house, but the real value is that the AI works proactively in the
+background (behavior analysis, dynamic rules, habit discovery, resource saving)
+while **routine rule execution stays deterministic** — rules live in the database
+and run with **zero LLM tokens**.
 
-- Архітектура/схема БД/контракти → [`docs/SPEC.md`](docs/SPEC.md)
-- Специфікації фіч (Олег/Аліса) → [`docs/FEATURES.md`](docs/FEATURES.md)
-- Журнал задач → [`TASKS.md`](TASKS.md)
+**Architecture in one line:** deterministic core (`VirtualClock → Simulator →
+RulesEngine → Devices → Meters`) + LLM only at 4 edges (context arbiter, daily
+digest & habit miner, chat / Mode Builder, calendar proposals). The LLM gateway
+is the **local OpenCode API**.
 
-## Швидкий старт (новий розробник)
+| Team docs | Purpose |
+|---|---|
+| [`TASKS.md`](TASKS.md) | Task log: done foundation (Phase 0) + feature backlog split between Oleh & Alisa *(Ukrainian)* |
+| [`docs/SPEC.md`](docs/SPEC.md) | Architecture, full DB schema (ERD, 19 tables), JSON contracts for rules & device manifests, API map, AI-harness internals *(Ukrainian)* |
+| [`docs/FEATURES.md`](docs/FEATURES.md) | Per-feature specs with acceptance criteria for every backlog task *(Ukrainian)* |
 
-### 0. Вимоги
+---
 
-- Python 3.12+, Node 20+
-- **OpenCode CLI**, встановлений і залогінений (джерело LLM для застосунку):
-  ```sh
-  opencode service status          # має показати http://127.0.0.1:...
-  opencode api post /api/experimental/generate/text \
-    --data '{"prompt":"Say PONG","model":{"id":"glm-5.3","providerID":"opencode-go"}}'
-  # очікуємо {"data":{"text":"..."}}
-  ```
-  Якщо `403 Free usage limit` — виберіть платну/доступну модель зі `opencode api get /api/model` і пропишіть її у `backend/.env`.
+## 0. Prerequisites
 
-### 1. Бекенд
+| Requirement | Check |
+|---|---|
+| Python 3.12+ | `python3 --version` |
+| Node.js 20+ | `node --version` |
+| **OpenCode CLI** installed and signed in (it is the LLM gateway for the app) | `opencode service status` |
+
+Verify the LLM gateway works end-to-end (the same call the backend makes):
 
 ```sh
+# 1) Local OpenCode service is running:
+opencode service status            # -> http://127.0.0.1:<port>
+
+# 2) Pick a model you have access to (free models may hit rate limits):
+opencode api get /api/model | head -c 800
+
+# 3) PONG test:
+opencode api post /api/experimental/generate/text \
+  --data '{"prompt":"Reply with exactly this word: PONG","model":{"id":"glm-5.3","providerID":"opencode-go"}}'
+# expected -> {"data":{"text":"PONG"}}
+```
+
+> If you get `403 Free usage limit reached` — choose a paid/available model from
+> `/api/model` and set it in `backend/.env` (see below). The backend transports
+> LLM calls through the `opencode` CLI by default, so **no API tokens or keys
+> need to be copied anywhere**.
+
+---
+
+## 1. Installation
+
+```sh
+git clone <repo-url> && cd hackaton-2026
+
+# --- backend ---
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env            # за потреби змініть модель
-.venv/bin/uvicorn app.main:app --reload --port 8000
+cp .env.example .env        # optionally change OPENCODE_LLM_MODEL_ID / PROVIDER
+
+# --- frontend ---
+cd ../frontend
+npm install
 ```
 
-Перший старт автоматично створює `smarthome.db` із демо-домом (3 користувачі,
-5 кімнат, 21 девайс, тарифи, правила). Swagger: http://localhost:8000/docs
+`backend/.env` (all optional, see `.env.example`):
 
-**Reset демо:** `rm backend/smarthome.db` → рестарт.
+```ini
+OPENCODE_LLM_MODEL_ID=glm-5.3        # model id from `opencode api get /api/model`
+OPENCODE_LLM_PROVIDER_ID=opencode-go # provider id
+SMARTHOME_DB=smarthome.db            # SQLite file (delete to reset the demo home)
+SIM_DEFAULT_SPEED=60                 # virtual seconds per real second (60 = 1 min/sec)
+```
 
-Смоук-перевірка:
+---
+
+## 2. Running the full system
+
 ```sh
-curl localhost:8000/api/sim/time          # віртуальний час + лічильник LLM
-curl localhost:8000/api/rooms             # дім зі станами девайсів
-curl -X POST localhost:8000/api/sim/skip -H "Content-Type: application/json" -d '{"minutes":60}'
+# terminal 1 — backend (auto-seeds the demo home on first boot):
+cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
+
+# terminal 2 — frontend:
+cd frontend && npm run dev           # http://localhost:5173 (proxies /api and /ws to :8000)
 ```
 
-### 2. Фронтенд
+**First boot automatically seeds a demo home:** 3 users with different access
+rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 22 devices,
+day/night electricity tariffs, 3 rules (boiler safety, window→heater, weekday
+economy), and a mock calendar event.
+
+Sanity check:
+
+```sh
+curl localhost:8000/api/health        # {"ok":true}
+curl localhost:8000/api/sim/time     # virtual clock + LLM call/token counters
+curl localhost:8000/api/rooms         # rooms with live device states
+```
+
+**Useful runtime commands**
+
+| What | How |
+|---|---|
+| OpenAPI docs | http://localhost:8000/docs |
+| Reset demo data | stop backend → `rm backend/smarthome.db` → start again |
+| Change user (RBAC demo) | header `X-User-Id: 1/2/3`, or the selector in the web UI header |
+| Speed up / rewind virtual time | `POST /api/sim/speed {"speed":300}` · `POST /api/sim/skip {"minutes":360}` |
+| Generate 3 days of behavioral history | `POST /api/sim/generate_history {"days":3}` (fast-forward + runs the AI jobs of the last day) |
+| Trigger the AI arbiter demo | `POST /api/sim/scenario/stay_home {}` — the occupant stays home, the next weekday-10:00 dynamic rule hits a context mismatch, and the arbiter sends a one-click question to the UI |
+
+The virtual clock is persisted in `sim_state` and restored on restart, so
+restarting the backend never rewinds simulated time.
+
+---
+
+## 3. Benchmarks
+
+A black-box smoke suite that proves the core architecture guarantees in ~1
+minute. Run it against a **fresh database** (the suite advances the clock to
+the next weekday 10:02 and boosts the boiler):
+
+```sh
+# in another shell, with the backend stopped:
+rm backend/smarthome.db
+
+# start the backend fresh:
+cd backend && .venv/bin/uvicorn app.main:app --port 8000 &
+
+# fast run (no LLM tokens spent):
+.venv/bin/python scripts/benchmark.py
+
+# full run including the live LLM harness check (1 OpenCode API call):
+.venv/bin/python scripts/benchmark.py --llm
+```
+
+What each check proves:
+
+| Check | Guarantee |
+|---|---|
+| B1 health + clock | Service is up; virtual time and LLM stats are exposed |
+| B2 snapshot | Seeded home is intact (5 rooms, 20+ devices with manifests) |
+| B3 RBAC | Member blocked from finance (403); guest blocked from shared devices; member controls own room |
+| B4 device round-trip | API action → engine → persisted state |
+| B5 rule validator | Valid rule accepted; **hallucinated device/action rejected with human-readable errors** |
+| B6 deterministic core | The dynamic rule fires exactly at 10:00 while the **LLM call counter stays at 0** |
+| B7 boiler physics | Thermal model matches theory (clock paused for exact timing: 2000 W over 80 L ≈ +0.36 °C/min) |
+| B8 (with `--llm`) | Full AI harness chain: chat → OpenCode API → tool call → device physically turns on, LLM counter increments |
+
+Expected output (fast run):
+
+```
+[PASS] B1 health endpoint
+[PASS] B1 virtual clock + LLM stats exposed — now=2026-12-05 10:02:00 speed=60.0 llm_transport=cli
+[PASS] B2 home snapshot (rooms/devices) — 5 rooms / 22 devices
+[PASS] B3 RBAC: member blocked from finance (403)
+[PASS] B3 RBAC: guest blocked from living-room plug (403)
+[PASS] B3 RBAC: member controls own room (200)
+[PASS] B4 device action round-trip (on -> off)
+[PASS] B5 validator accepts valid rule, rejects hallucinated device
+[PASS] B6 dynamic rule fired at 10:00 with ZERO LLM calls — fired=True llm_calls_delta=0
+[PASS] B7 boiler physics (boost 2000 W ≈ +0.36 °C/min) — dT=+6.85 °C over exactly 20 virtual minutes (expected ≈ 7.2)
+
+=== 10/10 checks passed ===
+```
+
+The exit code equals the number of failed checks, so the suite can be used as a
+regression gate after any core change (see `AGENTS.md`).
+
+---
+
+## 4. Frontend
+
+The repository ships a working **shell** (`frontend/`, Vite + React 18 +
+TypeScript + TanStack Query) so feature work can start in parallel:
+
+- **Header**: demo-user switcher (Oleg / Alisa / Mark) — one click flips the
+  whole UI and API context between permission profiles; live virtual clock;
+  LLM call counter badge.
+- **Dashboard** (live over WebSocket): room grid with device states,
+  one-click actions, the arbiter's one-click prompts, the savings banner
+  (" Boiler turned on at 03:20 in the optimal window — saved 2.40 PLN").
+- **Time Machine**: speed presets (1x / 60x / 300x), +1h / +6h skips,
+  **"Generate 3 days of history"** — the demo accelerator.
+- **Tabs Chat / Habits / Rules / Reports / Access** are wired to the backend
+  API but rendered as stubs pointing to the owning task in `TASKS.md`
+  (pages themselves are backlog items — see `docs/FEATURES.md` A1/A5, E1/E3).
 
 ```sh
 cd frontend
-npm install
-npm run dev                     # http://localhost:5173 (проксі на :8000)
+npm run dev      # dev server with /api + /ws proxy to the backend
+npm run build    # type-check + production build (used as CI gate)
 ```
 
-У шапці — перемикач користувача (Олег=Owner / Аліса / Марк-гість) для демонстрації RBAC.
-Time Machine на Dashboard: швидкість часу, промотування, «Згенерувати 3 дні історії».
+WebSocket events pushed to the UI: `snapshot`, `tick`, `device_state`,
+`rule_fired`, `arbitration`, `quick_prompt`, `savings`, `habits_ready`,
+`calendar_proposals`, `history_ready`.
 
-### 3. Розробка з OpenCode (AI-харнес команди)
+---
 
-У корені репозиторію запустіть `opencode`. Проєктні конвенції читаються автоматично
-з `AGENTS.md`. Доступні скіли:
-- **create-device** — додати новий тип девайса (плагін-патерн, один файл);
-- **add-llm-feature** — додати новий AI-модуль через `app/ai/llm.py` (Structured Outputs).
-
-### 4. Структура
+## 5. Project layout
 
 ```
-backend/          FastAPI: ядро дому
-  app/clock.py      віртуальний час (speed/skip/persist)
-  app/devices/      плагіни девайсів + маніфести
-  app/simulator/   фізика, жильці, тарифи, лічильники
-  app/rules/        дворівневий рушій + валідатор + арбітр-контекст
-  app/ai/           ШІ-харнес: llm.py (OpenCode API), чат, майнер, дайджест
-  app/optimizer/    термо-модель + планувальник вікон
-  app/security/     RBAC (3 рубежи)
-  app/api/          роутери
-frontend/         React+TS оболонка (сторінки = задачі Аліси)
-docs/             SPEC.md, FEATURES.md
-TASKS.md          журнал задач (Олег/Аліса)
+hackaton-2026/
+├── backend/                  FastAPI deterministic core + AI harness
+│   ├── app/
+│   │   ├── clock.py            virtual clock (fixed 1-min step, speed/skip, persisted)
+│   │   ├── devices/            device plugins: BaseDevice + Registry + manifests (13 types)
+│   │   ├── simulator/          physics, occupants' schedules, tariffs, meters
+│   │   ├── rules/              two-tier engine (mandatory/dynamic) + validator + ContextGuard
+│   │   ├── ai/                 llm.py (OpenCode API gateway), chat tool-calling, digest, miner
+│   │   ├── optimizer/          boiler thermal model + tariff-window planner
+│   │   ├── security/           RBAC (3 enforcement layers)
+│   │   ├── api/                routers: auth/devices/rules/chat/insights/sim
+│   │   └── seed.py             demo home seeding
+│   ├── scripts/benchmark.py  smoke benchmark suite (this document, §3)
+│   └── demo/mock_calendar.ics  calendar mock (.ics — Google/Apple compatible)
+├── frontend/                 React shell (pages are backlog tasks)
+├── docs/SPEC.md              architecture, DB schema, JSON contracts
+├── docs/FEATURES.md          per-feature specs + acceptance criteria
+├── TASKS.md                  task log (Oleh / Alisa split)
+└── AGENTS.md                 conventions for AI-assisted development (OpenCode)
 ```
 
-### 5. Як демострувати арбітра за 30 секунд
+---
 
-```sh
-# мешканець сьогодні вдома (скасовує «відхід на роботу»):
-curl -X POST localhost:8000/api/sim/scenario/stay_home -d '{}' -H "Content-Type: application/json"
-# промотувати до 10:00 наступного буднього дня:
-curl -X POST localhost:8000/api/sim/skip -H "Content-Type: application/json" -d '{"minutes":...}'
-# динамічне правило зіткнеться з контекстом -> арбітр -> питання «в один клік» у UI
-```
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `403 Free usage limit reached` on LLM calls | Pick a paid/available model: `opencode api get /api/model`, then set `OPENCODE_LLM_MODEL_ID` / `OPENCODE_LLM_PROVIDER_ID` in `backend/.env` and restart the backend |
+| `LLM недоступний` in chat replies | The backend enters a 5-minute cooldown after a failed LLM call; everything else (rules, simulator, optimizer) keeps working — this degradation is by design |
+| `401 Unauthorized` when calling the OpenCode HTTP API directly | Use the default CLI transport (do not set `OPENCODE_API_TOKEN`); the `opencode` CLI handles discovery + auth |
+| `Connection refused` on :8000 | Backend is not running, or PORT differs — check `uvicorn` output |
+| Frontend shows no live updates | Run the frontend via `npm run dev` (Vite proxies `/ws`); don't open the built files directly |
+| Virtual time "jumped forward" after restart | Expected: the clock is persisted in `sim_state`. For a truly fresh demo remove `backend/smarthome.db` |
+| SQLite `database is locked` | A second backend process is running: `pkill -f "uvicorn app.main"` and start one instance |
