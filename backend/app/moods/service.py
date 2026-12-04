@@ -86,10 +86,18 @@ def _rooms_matching(db: Session, room_hint: str) -> list[Room]:
 def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
     """Слоти -> конкретні дії [{device, action, params}] + список нотаток.
 
+    Семантика світла: слот lights задає СВІТЛОДІЙ ВСЬОГО ДОМУ — кімнати
+    з room_hint отримують запитаний вигляд, а світло ПОЗА межами слоту
+    (зараз увімкнене) вимикається. Тому «Різдво» (Living Room) не лишає
+    спаленою спальню, яку хтось вмикав раніше. Слот без room_hint = весь
+    дім (вимикати нічого). Настрій без слоту lights світло взагалі не чіпає.
+
     Нотатки (не помилки): чому слот пропущено — немає девайса потрібного
     типу / кімната не знайдена. Далі кожна дія іде у validate_actions."""
     actions: list[dict] = []
     notes: list[str] = []
+    lights_scope: set[int] = set()        # кімнати, охоплені слотами lights
+    lights_whole = False                  # хоч один слот lights на весь дім -> вимикати нічого
     for item in items or []:
         slot = item.get("slot")
         acts = _slot_actions(item)
@@ -100,9 +108,15 @@ def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
         if item.get("room_hint"):
             if rooms:
                 rows = rows.filter(Device.room_id.in_([r.id for r in rooms]))
+                if slot == "lights":
+                    lights_scope |= {r.id for r in rooms}
             else:
                 notes.append(f"слот {slot}: кімната '{item['room_hint']}' не знайдена "
                              f"— застосовуємо до всіх кімнат")
+                if slot == "lights":
+                    lights_whole = True   # неспівпадіння = весь дім
+        elif slot == "lights":
+            lights_whole = True           # слот без кімнати = весь дім
         rows = rows.all()
         if not rows:
             disp = REGISTRY[SLOTS[slot]].display
@@ -111,6 +125,19 @@ def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
         for action, params in acts:
             for row in rows:
                 actions.append({"device": row.id, "action": action, "params": params})
+
+    # світло поза межами настрою (лише якщо ВСІ слоти lights охоплюють конкретні кімнати)
+    if not lights_whole and lights_scope:
+        turned_off: list[str] = []
+        for row in db.query(Device).filter(Device.type == "light").all():
+            if row.room_id in lights_scope:
+                continue
+            if (row.state or {}).get("power") != "on":
+                continue  # і так вимкнене — не пишемо дубль-дію в журнал
+            actions.append({"device": row.id, "action": "turn_off", "params": {}})
+            turned_off.append(row.name)
+        if turned_off:
+            notes.append("світло поза межами настрою вимкнено: " + ", ".join(turned_off))
     return actions, notes
 
 
