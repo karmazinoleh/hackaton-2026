@@ -88,6 +88,28 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
     return len(errors) == 0, errors
 
 
+def fill_action_defaults(db: Session, actions: list[dict]) -> list[dict]:
+    """Дозаповнює відсутні обов'язкові параметри дій дефолтами з маніфестів.
+
+    Викликається на ВСІХ входах чернеток правил (майнер звич, календар, чат,
+    прийняття пропозицій) ДО validate_rule — щоб LLM-чернетки без вичерпних
+    params не відхилялись валідатором за формальністю.
+    """
+    out = []
+    for a in actions or []:
+        a = dict(a)
+        row = db.query(Device).get(a.get("device"))
+        if row and row.type in REGISTRY:
+            spec = (REGISTRY[row.type].manifest.get("actions") or {}).get(a.get("action", ""))
+            params = dict(a.get("params") or {})
+            for k, p in (spec.get("params") or {}).items():
+                if k not in params and isinstance(p, dict) and "default" in p:
+                    params[k] = p["default"]
+            a["params"] = params
+        out.append(a)
+    return out
+
+
 def _validate_device_ref(db: Session, node: dict, errors: list, path: str) -> bool:
     dev_id = node.get("device")
     row = db.query(Device).get(dev_id) if dev_id else None

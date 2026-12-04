@@ -107,7 +107,7 @@ curl localhost:8000/api/rooms         # rooms with live device states
 | Reset demo data | stop backend → `rm backend/smarthome.db` → start again |
 | Change user (RBAC demo) | header `X-User-Id: 1/2/3`, or the selector in the web UI header |
 | Speed up / rewind virtual time | `POST /api/sim/speed {"speed":300}` · `POST /api/sim/skip {"minutes":360}` |
-| Generate 3 days of behavioral history | `POST /api/sim/generate_history {"days":3}` (fast-forward + runs the AI jobs of the last day) |
+| Generate a week of behavioral history | `POST /api/sim/generate_history {"days":7}` (fast-forward + runs the AI jobs of the last day; 7 days guarantee ≥3 weekday mornings for habit mining — 3 days are not enough if you start on a Friday evening) |
 | Trigger the AI arbiter demo | `POST /api/sim/scenario/stay_home {}` — the occupant stays home, the next weekday-10:00 dynamic rule hits a context mismatch, and the arbiter sends a one-click question to the UI |
 
 The virtual clock is persisted in `sim_state` and restored on restart, so

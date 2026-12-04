@@ -67,8 +67,9 @@ def t_control(db: Session, user: User, rt, args: dict) -> dict:
       '"context_guard":{"expect":[{"device":"...","field":"...","op":"eq","value":"..."}]}|null}}',
       '{"rule":{...}}')
 def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
-    from ..rules.validator import validate_rule
+    from ..rules.validator import fill_action_defaults, validate_rule
     draft = args.get("rule") or {}
+    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
     ok, errors = validate_rule(db, draft, user)
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors}

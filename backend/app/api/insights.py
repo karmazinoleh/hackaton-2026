@@ -34,10 +34,12 @@ def accept(pid: int, body: AcceptIn, request: Request,
     p = db.get(HabitProposal, pid)
     if not p or p.status != "pending":
         raise HTTPException(404, "proposal not pending")
+    from ..rules.validator import fill_action_defaults
     draft = dict(p.suggested_rule)
     draft["type"] = body.as_type
     if body.as_type == "mandatory":
         draft["context_guard"] = None
+    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
     ok, errors = validate_rule(db, draft, user)
     if not ok:
         raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
@@ -78,16 +80,20 @@ def summaries(days: int = 7, request: Request = None, db=Depends(get_db)):
 
 @router.post("/habits/run-daily")
 async def run_daily(request: Request, db=Depends(get_db)):
-    """Демо-кнопка: прогнати вечірній job (дайджест + звича + оптимізатор)."""
+    """Демо-кнопка: прогнати весь AI-день (дайджест + звича + оптимізатор + календар)."""
     import asyncio
     from ..ai.daily import make_daily_summary
     from ..ai.miner import run_daily_mining
+    from ..calendar import scan as calendar_scan
+    from ..calendar.ics_reader import sync_ics
     from ..optimizer.planner import run_plan_job
     rt = request.app.state.rt
     now = rt.clock.now()
     await asyncio.to_thread(run_plan_job, now)
     await asyncio.to_thread(make_daily_summary, db, rt.llm, now)
     await asyncio.to_thread(run_daily_mining, db, rt.llm, now)
+    sync_ics(db, now)
+    await asyncio.to_thread(calendar_scan, db, rt.llm, now)
     rt.jobs.run_daily_now(now)
     return {"ok": True}
 
@@ -134,7 +140,9 @@ def accept_calendar(pid: int, request: Request,
     p = db.get(CalendarProposal, pid)
     if not p or p.status != "pending":
         raise HTTPException(404, "proposal not pending")
+    from ..rules.validator import fill_action_defaults
     draft = dict(p.proposed_rule)
+    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
     ok, errors = validate_rule(db, draft, user)
     if not ok:
         raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})

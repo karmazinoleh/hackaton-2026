@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from ..models import EventLog, HabitProposal
+from ..rules.validator import fill_action_defaults
 from .digest import build_digest
 from .schemas import HabitSuggestion
 
@@ -81,6 +82,7 @@ def run_daily_mining(db: Session, llm, now: datetime) -> list[int]:
                            f"о {cand['approx_time']} ({cand['support_days']} днів).")
             rule_draft = _deterministic_draft(cand)
             confidence = min(0.9, cand["support_days"] / 7)
+        rule_draft["actions"] = fill_action_defaults(db, rule_draft.get("actions", []))
         db.add(HabitProposal(
             created=now, pattern=cand, explanation=explanation, confidence=confidence,
             source_days=cand["support_days"], suggested_rule=rule_draft, status="pending"))

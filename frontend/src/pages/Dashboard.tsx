@@ -109,7 +109,7 @@ function TimeMachine() {
 
   const speed = async (v: number) => { await api.post('/sim/speed', { speed: v }); refetch() }
   const skip = async (m: number) => { setBusy(true); await api.post('/sim/skip', { minutes: m }); setBusy(false) }
-  const history = async () => { setBusy(true); await api.post('/sim/generate_history', { days: 3 }); setBusy(false) }
+  const history = async () => { setBusy(true); await api.post('/sim/generate_history', { days: 7 }); setBusy(false) }
 
   return (
     <div className="card row" style={{ marginBottom: 12 }}>
@@ -119,7 +119,7 @@ function TimeMachine() {
       <button className="btn ghost" onClick={() => speed(300)}>300x</button>
       <button className="btn ghost" disabled={busy} onClick={() => skip(60)}>+1 год</button>
       <button className="btn ghost" disabled={busy} onClick={() => skip(360)}>+6 год</button>
-      <button className="btn" disabled={busy} onClick={history}>Згенерувати 3 дні історії</button>
+      <button className="btn" disabled={busy} onClick={history}>Згенерувати тиждень історії</button>
     </div>
   )
 }

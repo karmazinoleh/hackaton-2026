@@ -35,6 +35,7 @@ def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> Cal
     explanation = (f"Сьогодні о {event.starts_at.strftime('%H:%M')} «{event.title}» — "
                    "ввечері вас, схоже, не буде вдома. Вимкнути некритичну електроніку "
                    "й перенести нагрів бойлера на ніч (23:00, дешевий тариф)?")
+    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
     if llm and llm.available:
         try:
             out: CalendarProposalOut = llm.generate_json(
