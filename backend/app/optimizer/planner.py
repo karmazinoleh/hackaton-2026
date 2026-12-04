@@ -257,15 +257,18 @@ def _anchor_dt(day, anchor: dict) -> datetime:
     return datetime.combine(day, datetime.min.time()).replace(hour=hh, minute=mm)
 
 
-def _cleanup_day(db: Session, demand_day) -> None:
+def _cleanup_day(db: Session, demand_day, prefix: str = "optimizer_boiler_",
+                 device_id: str = "boiler_bath") -> None:
+    """Прибрати СВОЇ (за prefix) старі плани/правила оптимізатора на дату."""
     iso = demand_day.isoformat()
     for r in db.query(Rule).filter(Rule.origin == "optimizer",
                                    Rule.validity.isnot(None)).all():
-        if (r.validity or {}).get("date") == iso:
+        if (r.validity or {}).get("date") == iso and r.id.startswith(prefix):
             db.delete(r)
     day0 = datetime.combine(demand_day, datetime.min.time())
     db.query(OptimizerPlan).filter(
         OptimizerPlan.status == "planned",
+        OptimizerPlan.device_id == device_id,
         OptimizerPlan.window_start >= day0,
         OptimizerPlan.window_start < day0 + timedelta(days=1)
     ).update({"status": "skipped"})
@@ -366,9 +369,24 @@ def plan_boiler(db: Session, now: datetime) -> OptimizerPlan | None:
     return plans[0] if plans else None
 
 
+def run_all_planners(db: Session, now: datetime) -> list[OptimizerPlan]:
+    """03:00-оркестрація: усі плановані навантаження (бойлер + батарея + пральна).
+    Кожен планувальник незалежний: збій/відсутність одного не ламає інших."""
+    import importlib
+    plans = plan_boiler_day(db, now)
+    for mod_name, fn_name in (("battery_planner", "plan_battery_day"),
+                              ("washer_planner", "plan_washer_day")):
+        try:
+            mod = importlib.import_module(f".{mod_name}", package=__package__)
+            plans += getattr(mod, fn_name)(db, now)
+        except Exception:  # noqa: BLE001 — планувальники незалежні
+            continue
+    return plans
+
+
 def run_plan_job(now: datetime) -> list[OptimizerPlan]:
     db: Session = SessionLocal()
     try:
-        return plan_boiler_day(db, now)
+        return run_all_planners(db, now)
     finally:
         db.close()

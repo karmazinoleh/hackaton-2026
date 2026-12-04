@@ -12,7 +12,7 @@ from ..db import get_db
 from ..economy.benchmark import benchmark
 from ..economy.core import check_slots_cover, slots_from_tariffs
 from ..models import EventLog, ProviderPlan, Tariff, User
-from ..optimizer.planner import (DEMAND_TARGET_C, plan_boiler_day,
+from ..optimizer.planner import (DEMAND_TARGET_C, run_all_planners,
                                  simulate_slots)
 from ..security.deps import require_perm
 
@@ -78,7 +78,7 @@ def switch_plan(body: SwitchIn, request: Request,
     request.app.state.rt.hub.broadcast_sync("plan_switched",
                                             {"plan_id": plan.id, "name": plan.name,
                                              "prev": prev_name})
-    new_plans = plan_boiler_day(db, now)
+    new_plans = run_all_planners(db, now)   # бойлер + батарея + пральна
 
     def _opt_out(p) -> dict:
         return {"device_id": p.device_id, "window_start": p.window_start,

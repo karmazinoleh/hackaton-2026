@@ -153,9 +153,11 @@ class HomeEngine:
             price = t.price if t else 0.85
             total = 0.0
             for dev_id, kwh in self._kwh_acc.items():
+                # нетто: розряд батареї (kwh < 0) зменшує імпорт дому (E5);
+                # по-девайсні рядки пишемо лише для споживання
+                total += kwh
                 if kwh <= 0:
                     continue
-                total += kwh
                 db.add(ResourceUsage(ts=now, device_id=dev_id, kind="kwh", amount=round(kwh, 5),
                                      cost_pln=round(kwh * price, 4), price=price))
             self._kwh_acc = {}

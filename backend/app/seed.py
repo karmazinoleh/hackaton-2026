@@ -106,6 +106,7 @@ def seed_all(db) -> None:
     add_device("smart_lock_door", "hall", "smart_lock", "Вхідні двері")
     add_device("energy_meter_main", "hall", "energy_meter", "Лічильник електроенергії")
     add_device("water_meter_main", "hall", "water_meter", "Лічильник води")
+    add_device("battery_home", "hall", "battery", "Домашня батарея (5 кВт·год)")
     add_device("light_kitchen", "kitchen", "light", "Світло (кухня)")
     add_device("coffee_kitchen", "kitchen", "coffee", "Кавоварка")
     add_device("plug_kettle", "kitchen", "smart_plug", "Розетка (чайник)",
