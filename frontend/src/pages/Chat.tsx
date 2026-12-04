@@ -292,6 +292,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
             const { time, dow } = parseCron(base.trigger?.cron ?? '')
             const heatAct = (base.actions ?? []).find(
               (a: any) => a.action === 'set_mode' && ['boost', 'eco'].includes(a.params?.mode))
+            const targetAct = (base.actions ?? []).find((a: any) => a.action === 'set_target')
             return (
               <div key={i} className="op">
                 {op.outcome ? (
@@ -311,6 +312,14 @@ function ProposalModal({ proposal, onClose, onDone }: {
                       <div className="dim op-note">{base.explanation}</div>
                     )}
                   </>
+                )}
+
+                {targetAct && !editing && (
+                  <div className="row" style={{ marginTop: 4 }}>
+                    <span className="chip on">
+                      🔥 нагрів до {targetAct.params?.target_c}°C
+                    </span>
+                  </div>
                 )}
 
                 {heatAct && !editing && (

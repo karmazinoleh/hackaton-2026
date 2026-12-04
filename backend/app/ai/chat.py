@@ -38,7 +38,10 @@ def _system_prompt(db: Session, user: User, rt) -> str:
     dev_desc = json.dumps(
         [{"id": d["id"], "name": d["name"],
           "actions": _actions_compact(d),
-          "state": {k: d["state"].get(k) for k in list(d["state"])[:6]}}
+          "state": {k: d["state"].get(k) for k in list(d["state"])[:6]},
+          "boiler_defaults": {k: d["state"].get(k)
+                             for k in ("standby_target_c", "usage_target_c")
+                             if k in (d["state"] or {})}}
          for d in devices], ensure_ascii=False)
     rules = db.query(Rule).filter(Rule.is_active.is_(True)).all()
     rules_desc = json.dumps(
@@ -55,6 +58,11 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         f"ДОСТУПНІ ЙОМУ ДЕВАЙСИ (лише ці!): {dev_desc}\n"
         f"Параметри дій: використовуй ЛИШЕ допустимі значення зі списків вище "
         f"(напр. mode: eco|boost|off — «comfort» не існує).\n"
+        f"Дефолти бойлера: standby_target_c = підтримувана t°C (стан спокою), "
+        f"usage_target_c = t°C ДЛЯ ВИКОРИСТАННЯ. У нових правилах нагріву "
+        f"(душ/посуд) став set_target(usage_target_c), якщо користувач не назвав "
+        f"іншу температуру; після використання додай окреме правило повернення: "
+        f"set_target(standby_target_c) + set_mode(eco).\n"
         f"АКТИВНІ ПРАВИЛА: {rules_desc}\n"
         f"Правила безпеки автоматично страхують дім (напр., бойлер жорстко "
         f"обмежений 85°C) — це НЕ привід відмовляти у розкладах: пропонуй "

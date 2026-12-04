@@ -209,6 +209,31 @@ def test_outcome_metadata_preserved_in_normalized_ops():
     assert ok and norm[0]["outcome"] is None
 
 
+def test_boiler_default_temperatures_actions():
+    """E2: дефолти бойлера — підтримувана/використання; зміна НЕ гріє одразу."""
+    from datetime import datetime as dtm
+    from app.devices import REGISTRY
+    cls = REGISTRY["boiler"]
+    dev = cls("boiler_test", "тест", 1,
+              {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000}, None)
+    dev.state = dev.initial_state()
+    assert dev.state["standby_target_c"] == 55 and dev.state["usage_target_c"] == 65
+    dev.apply_action("set_usage_target", {"target_c": 68}, dtm(2026, 12, 7))
+    dev.apply_action("set_standby_target", {"target_c": 50}, dtm(2026, 12, 7))
+    assert dev.state["usage_target_c"] == 68 and dev.state["standby_target_c"] == 50
+    assert dev.state["target_c"] == 55, "зміна дефолтів не має запускати нагрів"
+    # валідатор приймає нові дії (вони в маніфесті) для правил «повернутись у норму»
+    db = _db(); oleg = db.get(User, 1)
+    ok, errors = validate_rule(db, {
+        "name": "норма", "type": "mandatory",
+        "trigger": {"kind": "time", "cron": "0 22 * * *"},
+        "actions": [{"device": "boiler_bath", "action": "set_standby_target",
+                     "params": {"target_c": 55}},
+                    {"device": "boiler_bath", "action": "set_mode",
+                     "params": {"mode": "eco"}}]}, oleg)
+    assert ok, errors
+
+
 def main() -> None:
     tests = [(n, f) for n, f in globals().items()
              if n.startswith("test_") and callable(f)]
