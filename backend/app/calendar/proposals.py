@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..ai.schemas import CalendarProposalOut
 from ..models import CalendarEvent, CalendarProposal
+from ..rules.validator import fill_action_defaults
 
 
 def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> CalendarProposal:
