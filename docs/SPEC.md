@@ -118,7 +118,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 
 ```
 POST /api/experimental/generate/text
-  {"prompt": "...", "model": {"id": "deepseek-v4.1-flash", "providerID": "opencode-go"}}
+  {"prompt": "...", "model": {"id": "gpt-6-luna", "providerID": "opencode-go"}}
 → {"data": {"text": "..."}}
 ```
 
