@@ -182,7 +182,7 @@ class HomeEngine:
             out = []
             for r in rooms:
                 out.append({
-                    "id": r.id, "name": r.name,
+                    "id": r.id, "name": r.name, "plan_rect": r.plan_rect,
                     "devices": [self._device_public(d) for d in self.devices.values()
                                 if d.room_id == r.id],
                 })
@@ -192,7 +192,8 @@ class HomeEngine:
 
     def _device_public(self, dev) -> dict:
         return {"id": dev.device_id, "name": dev.name, "type": dev.type,
-                "state": dict(dev.state)}
+                "state": dict(dev.state),
+                "plan_pos": dev.config.get("plan_pos")}
 
     def users(self) -> list:
         db: Session = SessionLocal()

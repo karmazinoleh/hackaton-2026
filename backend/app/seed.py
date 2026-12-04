@@ -101,18 +101,50 @@ def seed_all(db) -> None:
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
 
     # ---------- кімнати ----------
-    rooms = {"hall": "Hallway", "kitchen": "Kitchen", "bath": "Bathroom",
-             "living": "Living Room", "bed": "Bedroom"}
+    # plan_rect — геометрія на сітці плану 16×12 (клітинки); 0,0 = лівий верх.
+    rooms = {
+        "hall": ("Hallway", {"x": 0, "y": 0, "w": 16, "h": 3}),
+        "kitchen": ("Kitchen", {"x": 0, "y": 3, "w": 4, "h": 4}),
+        "bath": ("Bathroom", {"x": 4, "y": 3, "w": 4, "h": 4}),
+        "living": ("Living Room", {"x": 8, "y": 3, "w": 8, "h": 9}),
+        "bed": ("Bedroom", {"x": 0, "y": 7, "w": 8, "h": 5}),
+    }
     ids = {}
-    for key, name in rooms.items():
+    for key, (name, plan_rect) in rooms.items():
         row = db.query(Room).filter(Room.name == name).first()
         if not row:
-            row = Room(name=name)
+            row = Room(name=name, plan_rect=plan_rect)
             db.add(row)
             db.flush()
+        elif row.plan_rect is None:   # ідемпотентне лікування старої БД
+            row.plan_rect = plan_rect
         ids[key] = row.id
 
     # ---------- девайси ----------
+    # plan_pos — позиція девайса У КЛІТИНКАХ СВОЄЇ КІМНАТИ (від її лівого верха).
+    PLAN_POS = {
+        # хол
+        "smart_lock_door": {"x": 1, "y": 1}, "presence_hall": {"x": 3, "y": 1},
+        "motion_hall": {"x": 5, "y": 1}, "energy_meter_main": {"x": 7, "y": 1},
+        "water_meter_main": {"x": 9, "y": 1}, "battery_home": {"x": 11, "y": 1},
+        # кухня
+        "light_kitchen": {"x": 1, "y": 1}, "coffee_kitchen": {"x": 2, "y": 1},
+        "plug_kettle": {"x": 2, "y": 2},
+        # ванна
+        "boiler_bath": {"x": 1, "y": 1}, "washer_bath": {"x": 2, "y": 1},
+        "light_bathroom": {"x": 1, "y": 2}, "temp_bath": {"x": 2, "y": 2},
+        "window_bath": {"x": 3, "y": 2},
+        # вітальня
+        "light_living": {"x": 2, "y": 2}, "garland_living": {"x": 3, "y": 1},
+        "speaker_living": {"x": 5, "y": 1}, "tv_living": {"x": 5, "y": 3},
+        "plug_tv": {"x": 6, "y": 3}, "heater_living": {"x": 1, "y": 4},
+        "motion_living": {"x": 4, "y": 4}, "temp_living": {"x": 2, "y": 5},
+        "window_living": {"x": 6, "y": 5},
+        # спальня
+        "light_bedroom": {"x": 2, "y": 2}, "temp_bedroom": {"x": 3, "y": 2},
+        "window_bedroom": {"x": 5, "y": 2},
+    }
+
     def add_device(dev_id: str, room_key: str, dtype: str, name: str,
                    config: dict | None = None):
         if db.query(Device).get(dev_id):
@@ -120,7 +152,8 @@ def seed_all(db) -> None:
         from .devices import REGISTRY
         cfg = config or {}
         defaults = (REGISTRY[dtype].manifest.get("defaults", {}) or {}).get("config", {})
-        cfg = {**defaults, **cfg}
+        # розміщення на плані квартири — частина config (мігрує разом з девайсом)
+        cfg = {**defaults, "plan_pos": PLAN_POS[dev_id], **cfg}
         inst = REGISTRY[dtype](dev_id, name, ids[room_key], cfg, None)
         db.add(Device(id=dev_id, room_id=ids[room_key], type=dtype, name=name,
                       config=cfg, state=inst.initial_state()))
