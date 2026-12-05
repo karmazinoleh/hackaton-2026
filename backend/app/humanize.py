@@ -17,7 +17,8 @@ from .models import Device
 ACTION_LABELS: dict[str, str] = {
     "turn_on": "Turn on", "turn_off": "Turn off",
     "set_mode": "Mode", "set_target": "Target °C",
-    "set_standby_target": "Standby °C", "set_usage_target": "Usage °C",
+    # R8 словник бойлера: без термінів target/standby/usage
+    "set_standby_target": "Keep warm °C", "set_usage_target": "Ready to use °C",
     "set_color": "Color", "set_brightness": "Brightness",
     "brew": "Brew", "start_wash": "Start wash",
     "lock": "Lock", "unlock": "Unlock",
