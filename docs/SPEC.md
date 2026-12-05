@@ -36,8 +36,18 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 - `BaseDevice` (ABC): `initial_state()`, `apply_action(action, params, now)`, `tick(now, minutes, ambient)`, клас-атрибути `type/display/sensitive/manifest`.
 - `@register("boiler")` → `REGISTRY`; `manifests()` віддає JSON для UI/валідатора/LLM.
 - **Маніфест — єдине джерело правди для трьох споживачів**: `rules/validator.py` (дія/параметри існують), фронтенд (кнопки карток), `ai/tools.py` (що дозволено LLM).
-- Реалізовані типи: `boiler`, `heater`, `light`, `smart_plug`, `coffee`, `washer`, `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor`, `temp_sensor`, `energy_meter`, `water_meter`.
+- Реалізовані типи: `boiler`, `heater`, `light`, `smart_plug`, `coffee`, `washer`, `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor` («розумне вікно»: датчик + привід open/close), `temp_sensor`, `energy_meter`, `water_meter`, `smart_fridge` (QR-інвентар+AI-кухар, див. FEATURES A6) та ін. — 27 типів.
 - Новий тип = один файл у `devices/` (скіл **create-device**).
+- **Інваріант покриття (A7)**: кожен тип має `actions` (керування) і/або
+  `settings` (калібрування/фічі) — «сліпих» девайсів нема (тест
+  `tests/test_devices.py::test_every_type_is_manageable`).
+- Маніфест може містити секцію **`settings`** — налаштовувані ключі config
+  (той самий формат полів, що actions): валідуються `validate_config_updates`,
+  змінюються `PATCH /api/devices/{id}/config` (RBAC `control`, live-застосування
+  екземпляру рушія, EventLog `kind=config`), скидаються `POST .../reset-config`.
+  Девелоперські фічі: авто-закриття вікон/гаража, авто-замикання дверей,
+  калібрування сенсорів/лічильників, reset лічильників, ручний trigger
+  датчика руху і mark_home/away присутності.
 
 ### Маніфест (Boiler)
 
@@ -126,7 +136,7 @@ POST /api/experimental/generate/text
 - Дискавері URL для діагностики: `opencode service status`.
 - **Structured outputs поверх текстового API**: `generate_json(prompt, PydanticModel)` → витяг JSON (`_extract_json`, знімає ```-fence) → `model_validate` → 1 авто-retry з текстом помилки. Схеми — `app/ai/schemas.py` (`ArbitrationDecision`, `HabitSuggestion`, `ChatTurn`, `DailySummaryText`, `CalendarProposalOut`, `RuleDraft`).
 - Лічильник `calls/tokens_est/errors`; cooldown 5 хв після першої помилки (`available=False`) — усі модулі мають детермінований fallback (арбітр → ask_user; майнер → шаблонна чернетка; чат → «AI офлайн»).
-- Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик). Під час `fast` промотування — скип LLM-задач.
+- Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик), 07/12/18:00 AI-кухар холодильника (LLM, fallback-рецепти), кожні 10 хв — sweep термінів продуктів (детермінований). Під час `fast` промотування — скип LLM-задач.
 
 ## 8. RBAC (`app/security/`)
 
@@ -193,8 +203,11 @@ erDiagram
 | GET /auth/users, /auth/me | — | список користувачів, свої права |
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
-| GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
+| GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан (+config+settings) |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
+| PATCH /devices/{id}/config, POST /devices/{id}/reset-config | device:id control | кастомізація фіч девайса (A7) |
+| GET /fridge/{id}/catalog, /inventory, /meals | device:id read | холодильник: каталог QR, інвентар з термінами, страви слоту |
+| POST /fridge/{id}/scan, /remove, /meals/generate | device:id control | ingestion для фізичного QR-сканера / AI-кухар (A6) |
 | GET/POST/PATCH/DELETE /rules, POST /rules/validate, POST /rules/{id}/learn-guard, GET /rules/{id}/executions | module:rules create_rule | правила (PATCH/DELETE/learn-guard теж під RBAC) |
 | GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools) |
 | GET /chat/prompts, POST /chat/prompts/{id}/answer | — | арбітр «в один клік» |
