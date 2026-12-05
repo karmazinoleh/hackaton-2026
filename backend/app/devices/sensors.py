@@ -12,11 +12,12 @@ class MotionSensor(BaseDevice):
     може натиснути «рух» вручну (action trigger) і налаштувати, скільки
     тримати стан «motion» до авто-очищення (hold_min)."""
     type = "motion_sensor"
-    display = "Датчик руху"
+    display = "Motion Sensor"
 
     manifest = {
-        "state": {"state": {"type": "enum", "values": ["motion", "clear"], "readonly": True},
-                  "last_motion": {"type": "string", "readonly": True}},
+        "state": {"state": {"type": "enum", "values": ["motion", "clear"], "readonly": True,
+                            "label": "State"},
+                  "last_motion": {"type": "string", "readonly": True, "label": "Last motion"}},
         "actions": {"trigger": {"params": {}}},
         "telemetry": ["state"],
         "settings": {"hold_min": {"type": "number", "min": 1, "max": 30,
@@ -60,10 +61,11 @@ class PresenceSensor(BaseDevice):
     мешканець/девелопер може вручну позначити себе вдома/не вдома —
     наприклад, для тесту dynamic-правил без сценаріїв."""
     type = "presence_sensor"
-    display = "Датчик присутності"
+    display = "Presence Sensor"
 
     manifest = {
-        "state": {"presence": {"type": "enum", "values": ["home", "away"], "readonly": True}},
+        "state": {"presence": {"type": "enum", "values": ["home", "away"], "readonly": True,
+                               "label": "Presence"}},
         "actions": {"mark_home": {"params": {}}, "mark_away": {"params": {}}},
         "telemetry": ["presence"],
     }
@@ -93,7 +95,7 @@ class WindowSensor(BaseDevice):
     display = "Розумне вікно"
 
     manifest = {
-        "state": {"open": {"type": "bool", "label": "Відчинено"},
+        "state": {"open": {"type": "bool", "label": "Open"},
                   "last_change": {"type": "string", "readonly": True}},
         "actions": {"open": {"params": {}}, "close": {"params": {}}},
         "telemetry": ["open"],
@@ -136,10 +138,10 @@ class TempSensor(BaseDevice):
     """Датчик температури. Калібрування offset_c (налаштовується девелопером
     для демо/тестів) поверх ambient."""
     type = "temp_sensor"
-    display = "Датчик температури"
+    display = "Temperature Sensor"
 
     manifest = {
-        "state": {"temp_c": {"type": "number", "readonly": True}},
+        "state": {"temp_c": {"type": "number", "readonly": True, "label": "Temperature"}},
         "actions": {},
         "telemetry": ["temp_c"],
         "settings": {"offset_c": {"type": "number", "min": -5, "max": 5,
@@ -159,11 +161,11 @@ class TempSensor(BaseDevice):
 @register
 class EnergyMeter(BaseDevice):
     type = "energy_meter"
-    display = "Лічильник електроенергії"
+    display = "Energy Meter"
 
     manifest = {
-        "state": {"total_kwh": {"type": "number", "readonly": True},
-                  "current_w": {"type": "number", "readonly": True}},
+        "state": {"total_kwh": {"type": "number", "readonly": True, "label": "Total energy"},
+                  "current_w": {"type": "number", "readonly": True, "label": "Current power"}},
         "actions": {"reset": {"params": {}}},
         "telemetry": ["total_kwh", "current_w"],
         "settings": {"factor_pct": {"type": "number", "min": -10, "max": 10,
@@ -189,10 +191,10 @@ class EnergyMeter(BaseDevice):
 @register
 class WaterMeter(BaseDevice):
     type = "water_meter"
-    display = "Лічильник води"
+    display = "Water Meter"
 
     manifest = {
-        "state": {"total_liters": {"type": "number", "readonly": True}},
+        "state": {"total_liters": {"type": "number", "readonly": True, "label": "Total water"}},
         "actions": {"reset": {"params": {}}},
         "telemetry": ["total_liters"],
         "settings": {"factor_pct": {"type": "number", "min": -10, "max": 10,

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, currentUserId } from '../api/client'
+import { api } from '../api/client'
 import SettingsForm from '../components/SettingsForm'
 import { useHomeWs } from '../api/ws'
 
@@ -203,7 +203,7 @@ export default function FridgeTest() {
   const checkRbac = () =>
     act(async () => {
       await api.get(`/fridge/${FRIDGE_ID}/inventory`)
-    }, `права є (користувач id=${currentUserId()})`)
+    }, 'права є — інвентар холодильника доступний')
 
   /* ---------- рендер ---------- */
   const invSoon = items.filter((i) => i.expires_soon && i.status === 'active')

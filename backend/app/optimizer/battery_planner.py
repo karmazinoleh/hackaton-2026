@@ -38,12 +38,12 @@ def simulate_battery(forecast_kwh: float, eta_round: float, charge_w: float,
     kwh_charge = min(forecast_kwh / eta_round, capacity_kwh)
     tau = kwh_charge * 60.0 * 1000.0 / charge_w
     inputs_trace = {
-        "forecast_kwh": f"прогноз вечірнього споживання: {forecast_kwh:.1f} кВт·год",
-        "eta_round": f"round-trip η={eta_round:.2f} (сталі втрати, не залежать від часу)",
-        "charge_w": f"потужність заряду {charge_w:.0f} Вт (конфіг девайса)",
-        "capacity_kwh": f"ємність {capacity_kwh:.1f} кВт·год (конфіг девайса)",
-        "slots": f"тарифні смуги плану: {len(slots)} шт.",
-        "peak": f"якір: вечірній пік {_hhmm(peak_min)}, розряд {evening_hours} год",
+        "forecast_kwh": f"Evening usage forecast: {forecast_kwh:.1f} kWh",
+        "eta_round": f"Round-trip η={eta_round:.2f} (fixed losses, time-independent)",
+        "charge_w": f"Charging power: {charge_w:.0f} W (device config)",
+        "capacity_kwh": f"Capacity: {capacity_kwh:.1f} kWh (device config)",
+        "slots": f"Tariff bands: {len(slots)}",
+        "peak": f"Evening peak at {_hhmm(peak_min)}, discharge duration {evening_hours} h",
     }
 
     candidates = []
@@ -57,7 +57,7 @@ def simulate_battery(forecast_kwh: float, eta_round: float, charge_w: float,
             "kwh": round(kwh_charge, 2), "cost_pln": cost,
             "tau_min": round(tau, 1),
             "feasible": cost is not None,
-            "reject_reason": (None if cost is not None else "виходить за смуги плану"),
+            "reject_reason": (None if cost is not None else "Outside the tariff bands"),
             "price_breakdown": [{"price": p, "kwh": round(v, 2)}
                                  for p, v in sorted(bd.items())],
         })
@@ -68,16 +68,16 @@ def simulate_battery(forecast_kwh: float, eta_round: float, charge_w: float,
     if best_rel is None:
         return {"candidates": candidates, "best": None, "kwh": round(kwh_charge, 2),
                 "tau_min": round(tau, 1), "baseline": None, "saved_pln": None,
-                "why": ["Смуги плану не покривають вікно заряду."],
+                "why": ["Tariff bands do not cover the charging window."],
                 "inputs_trace": inputs_trace,
-                "explanation": "Заряд неможливий: непокриті смуги."}
+                "explanation": "Charging is not possible: tariff bands are incomplete."}
 
     best = next(c for c in candidates if c["start_rel"] == best_rel)
     for c in candidates:
         if c["feasible"] and c is not best:
-            c["reject_reason"] = ("рівна вартість — пізніший слот виграє"
+            c["reject_reason"] = ("Same cost — later slot selected"
                                   if c["cost_pln"] == best["cost_pln"]
-                                  else "дорожчий слот")
+                                  else "More expensive slot")
 
     # база: без батареї вечір купується напросто
     avg_w = forecast_kwh / evening_hours * 1000.0
@@ -85,25 +85,25 @@ def simulate_battery(forecast_kwh: float, eta_round: float, charge_w: float,
     saved_pln = (round(baseline_cost - best_cost, 2)
                  if baseline_cost is not None else None)
 
-    parts = " + ".join(f"{b['kwh']:.2f} кВт·год по {b['price']:.2f}"
+    parts = " + ".join(f"{b['kwh']:.2f} kWh at {b['price']:.2f}"
                        for b in best["price_breakdown"])
     why = []
     if saved_pln is not None:
-        why.append(f"Гроші: база (вечір напросто) ~{baseline_cost:.2f} PLN проти "
-                   f"заряду {best_cost:.2f} PLN — економія ~{saved_pln:.2f} PLN.")
-    why.append(f"Заряд {kwh_charge:.2f} кВт·год о {best['hhmm']} ({parts}); "
-               f"втрати round-trip η={eta_round:.2f} вже враховані в об'ємі заряду.")
-    why.append(f"Розряд з {_hhmm(peak_min)} покриє ~{forecast_kwh:.1f} кВт·год "
-                f"вечірнього піку — нетто лічильник зменшиться.")
+        why.append(f"Cost: baseline (evening usage from grid) ~{baseline_cost:.2f} PLN vs "
+                   f"charging at {best_cost:.2f} PLN — saving ~{saved_pln:.2f} PLN.")
+    why.append(f"Charge {kwh_charge:.2f} kWh at {best['hhmm']} ({parts}); "
+               f"round-trip losses η={eta_round:.2f} are included in the charge amount.")
+    why.append(f"Discharge from {_hhmm(peak_min)} offsets ~{forecast_kwh:.1f} kWh "
+                f"of evening peak demand and reduces net grid usage.")
 
     best_out = dict(best)
     best_out["why"] = why
-    explanation = (f"Заряд о {best['hhmm']} ({best_cost:.2f} PLN), розряд "
-                   f"з {_hhmm(peak_min)} покриє вечірній пік.")
+    explanation = (f"Charge at {best['hhmm']} ({best_cost:.2f} PLN); discharge "
+                   f"from {_hhmm(peak_min)} covers the evening peak.")
     return {"candidates": candidates, "best": best_out, "why": why,
             "inputs_trace": inputs_trace, "kwh": round(kwh_charge, 2),
             "tau_min": round(tau, 1),
-            "baseline": ({"label": f"вечірній пік напросто ({evening_hours} год)",
+            "baseline": ({"label": f"Evening peak from grid ({evening_hours} h)",
                           "cost_pln": baseline_cost}
                          if baseline_cost is not None else None),
             "saved_pln": saved_pln, "explanation": explanation}
@@ -155,9 +155,9 @@ def plan_battery_day(db: Session, now: datetime) -> list[OptimizerPlan]:
     charge_end = charge_start + timedelta(minutes=best["tau_min"])
     discharge_start = peak_dt
     discharge_end = peak_dt.replace(hour=EVENING_END[0], minute=EVENING_END[1])
-    explanation = (f"{sim['explanation']} Втрати round-trip η={eta:.2f} "
-                   f"вже враховані в об'ємі заряду. Проти покупки вечора "
-                   f"напросто (~{baseline_cost:.2f} PLN) — економія ~{saved:.2f} PLN.")
+    explanation = (f"{sim['explanation']} Round-trip losses η={eta:.2f} are included "
+                   f"in the charge amount. Compared with buying evening usage from "
+                   f"the grid (~{baseline_cost:.2f} PLN), this saves ~{saved:.2f} PLN.")
 
     def _rule(suffix: str, at: datetime, params: dict, name: str) -> None:
         db.add(Rule(
@@ -170,10 +170,10 @@ def plan_battery_day(db: Session, now: datetime) -> list[OptimizerPlan]:
             validity={"date": day.isoformat()},
             explanation=explanation, priority=50))
 
-    _rule("charge_on", charge_start, {"mode": "charge"}, "Заряд батареї")
-    _rule("charge_off", charge_end, {"mode": "idle"}, "Кінець заряду батареї")
-    _rule("discharge_on", discharge_start, {"mode": "discharge"}, "Розряд батареї у пік")
-    _rule("discharge_off", discharge_end, {"mode": "idle"}, "Кінець розряду батареї")
+    _rule("charge_on", charge_start, {"mode": "charge"}, "Battery charge")
+    _rule("charge_off", charge_end, {"mode": "idle"}, "Battery charging complete")
+    _rule("discharge_on", discharge_start, {"mode": "discharge"}, "Battery peak discharge")
+    _rule("discharge_off", discharge_end, {"mode": "idle"}, "Battery discharge complete")
 
     plan = OptimizerPlan(ts=now, device_id=BATTERY_ID,
                          window_start=charge_start, window_end=discharge_end,

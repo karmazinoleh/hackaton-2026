@@ -16,14 +16,15 @@ from .registry import register
 @register
 class Battery(BaseDevice):
     type = "battery"
-    display = "Домашня батарея"
+    display = "Home Battery"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "mode": {"type": "enum", "values": ["charge", "discharge", "idle"]},
-            "kwh_stored": {"type": "number", "min": 0, "max": 5, "readonly": True},
-            "power_w": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["charge", "discharge", "idle"], "label": "Mode"},
+            "kwh_stored": {"type": "number", "min": 0, "max": 5, "readonly": True,
+                            "label": "Energy stored"},
+            "power_w": {"type": "number", "readonly": True, "label": "Current power"},
         },
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum",

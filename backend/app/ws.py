@@ -11,14 +11,10 @@ class WSHub:
         self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
-    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
-        """Головний event loop сервера — викликати з lifespan (main.py).
-        Потрібен для публікації з threadpool-потоків (sync-хендлери, jobs)."""
-        self._loop = loop
-
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self._clients.add(ws)
+        self._loop = asyncio.get_running_loop()  # для broadcast_sync з тредпулу
 
     def disconnect(self, ws: WebSocket) -> None:
         self._clients.discard(ws)
@@ -37,15 +33,18 @@ class WSHub:
             self.disconnect(ws)
 
     def broadcast_sync(self, type_: str, data: dict[str, Any]) -> None:
-        """Публікація з будь-якого контексту: з event loop -> create_task,
-        з threadpool-потоку (sync-хендлери, jobs) -> run_coroutine_threadsafe
-        у головний loop. Раніше події з потоків ТИХО губились."""
+        """Публікація з ЛЮБОГО контексту: event-loop потік або тредпул синхронних
+        роутів (FastAPI). Досі get_running_loop() у тредпулу кидав RuntimeError
+        і події ТИХО губились (напр. device_state з /devices/{id}/action,
+        mood_changed з /moods/{id}/activate) — тепер луп захоплюється в
+        connect() і планується потокобезпечно."""
         try:
             loop = asyncio.get_running_loop()
-            self._loop = loop   # кеш: хтось із async-контексту оновить посилання
-            loop.create_task(self.broadcast(type_, data))
         except RuntimeError:
-            if self._loop is not None and self._loop.is_running():
-                asyncio.run_coroutine_threadsafe(self.broadcast(type_, data),
-                                                 self._loop)
-            # сервер ще не стартував -> тихо ігноруємо (як було)
+            loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(lambda: loop.create_task(self.broadcast(type_, data)))
+        except RuntimeError:
+            pass  # луп уже закривається (shutdown) — клієнтів більше нема

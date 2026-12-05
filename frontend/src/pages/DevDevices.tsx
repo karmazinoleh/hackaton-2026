@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api } from '../api/client'
+import { api, DeviceDto, MeDto } from '../api/client'
 import SettingsForm from '../components/SettingsForm'
-import { ActionCtl, formatValue } from '../components/DeviceCard'
+import { DeviceActions, deviceStateText, deviceIsOn } from '../components/DeviceCard'
 import { useHomeWs } from '../api/ws'
 
 /* =====================================================================
@@ -25,13 +25,6 @@ type Manifest = {
   state: Record<string, any>
   actions: Record<string, { params?: Record<string, any>; requires?: string }>
   settings?: Record<string, any>
-}
-
-function errText(e: any): string {
-  const d = e?.data?.detail
-  if (typeof d === 'string') return d
-  if (d?.errors) return `${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`
-  return e?.message ?? 'невідома помилка'
 }
 
 export default function DevDevices() {
@@ -67,6 +60,8 @@ export default function DevDevices() {
   const roomName = (rooms as any)?.rooms?.find((r: any) =>
     r.devices.some((d: any) => d.id === devId))?.name ?? ''
 
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me-dev'], queryFn: () => api.get('/auth/me') })
+
   const logFeed = (text: string) =>
     setFeed((f) => [{ ts: new Date().toLocaleTimeString(), text }, ...f].slice(0, 40))
 
@@ -80,15 +75,10 @@ export default function DevDevices() {
       logFeed(`⚙ config оновлено`)
   })
 
-  const act = (action: string, params: Record<string, unknown> = {}) =>
-    api.post(`/devices/${devId}/action`, { action, params })
-      .then(() => { setErr(null); setNote(`✓ ${action} виконано`); qc.invalidateQueries({ queryKey: ['dev-full'] }) })
-      .catch((e) => setErr(errText(e)))
-
   return (
     <div>
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>🛠 Девелоперська панель: керування і кастомізація КОЖНОГО девайса (A7)</b>
+        <b>🛠 Девелоперська панель: керування і кастомізація КОЖНОГО девайса (A9)</b>
         <div className="dim" style={{ marginTop: 4 }}>
           Усе з маніфестів — жодного хардкоду типів. Дії з manifest.actions
           (керування, для замків/гаража — гранулярний unlock), налаштування з
@@ -127,6 +117,9 @@ export default function DevDevices() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="card">
             <b>{current?.name ?? devId}</b>{' '}
+            <span className={`badge${deviceIsOn(current as any) ? ' okb' : ''}`}>
+              {deviceIsOn(current as any) ? 'ON' : 'OFF'}
+            </span>{' '}
             <span className="badge">{manifest?.display ?? current?.type}</span>{' '}
             <span className="badge dim">{roomName}</span>
             {err && <div className="dev-err">⚠ {err}</div>}
@@ -135,11 +128,14 @@ export default function DevDevices() {
             <div className="dim" style={{ marginTop: 10 }}>стан (live WS):</div>
             <div className="dev-state">
               {Object.entries(manifest?.state ?? {}).map(([key, sch]) => {
-                const { text, cls } = formatValue(key, sch, current?.state?.[key])
+                const raw = (current?.state ?? {})[key]
+                const v = typeof raw === 'boolean' ? (raw ? 'так' : 'ні')
+                  : typeof raw === 'number' ? String(Math.round(raw * 10) / 10)
+                  : (raw == null || raw === '' ? '—' : String(raw))
                 return (
                   <div key={key} className="vline">
-                    {sch.label && <span className="vlabel">{sch.label}</span>}
-                    <span className={cls ?? ''}>{text}</span>
+                    {(sch as any).label && <span className="vlabel">{(sch as any).label}</span>}
+                    <span>{v}</span>
                   </div>
                 )
               })}
@@ -147,11 +143,9 @@ export default function DevDevices() {
 
             <div className="dim" style={{ marginTop: 10 }}>керування (actions):</div>
             <div className="dev-actions">
-              {manifest && Object.keys(manifest.actions ?? {}).length > 0
-                ? Object.entries(manifest.actions).map(([name, spec]) => (
-                    <ActionCtl key={name} name={name} spec={spec}
-                               state={current?.state ?? {}} act={act} />
-                  ))
+              {current && Object.keys((current as any).actions ?? {}).length > 0
+                ? <DeviceActions dev={current as DeviceDto}
+                                 roomId={current.room_id as number} me={me} />
                 : <span className="dim">дій нема — девайс лише телеметрія/налаштування</span>}
             </div>
           </div>

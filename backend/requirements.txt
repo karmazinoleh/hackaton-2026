@@ -1,4 +1,11 @@
+# УВАГА: цей файл НЕ встановлюється на свіжій машині одним `pip install -r` —
+# сучасний pip-резолвер бачить конфлікт метаданих (mcp 1.30 хоче pydantic>=2.11,
+# sse-starlette 3.7 — starlette 1.x) і відмовляється. Відтворюване встановлення
+# (CI, нові машини): requirements.lock + `pip install --no-deps` (див. файл).
 fastapi==0.115.6
+# Пін трансзалежності: сторонні пакети (напр. sse-starlette) тягнуть starlette 1.x,
+# який ламає APIRouter(on_startup) у fastapi 0.115 — демо не стартує (інцидент 2026-12-05).
+starlette==0.41.3
 uvicorn[standard]==0.34.0
 SQLAlchemy==2.0.36
 pydantic==2.10.4
@@ -6,3 +13,6 @@ pydantic-settings==2.7.0
 httpx==0.28.1
 croniter==6.0.0
 icalendar==6.1.0
+mcp==1.30.0
+sse-starlette==3.7.1
+httpx-sse==0.4.3

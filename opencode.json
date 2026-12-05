@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "home": {
+        "type": "remote",
+        "url": "http://localhost:8000/mcp",
+        "oauth": false,
+        "headers": {
+          "X-User-Id": "1"
+        }
+      }
+    }
+  }
+}

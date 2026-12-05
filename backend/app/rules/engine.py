@@ -16,8 +16,8 @@ from .conditions import eval_all, eval_condition
 from .context import context_matches
 from .learning import maybe_promote, record_snapshot
 
-PROMPT_LABELS = {"execute": "Виконати все одно", "skip": "Пропустити сьогодні",
-                 "delay": "Перенести на 20 хв"}
+PROMPT_LABELS = {"execute": "Execute anyway", "skip": "Skip today",
+                 "delay": "Delay by 20 min"}
 
 
 def cron_matches(cron: str, now: datetime) -> bool:
@@ -136,9 +136,9 @@ class RulesEngine:
         ask_uid = rule.created_by or 1
         exp_s = ", ".join(f"{k}={v}" for k, v in expected.items())
         obs_s = ", ".join(f"{k}={v}" for k, v in observed.items())
-        question = (f"Правило «{rule.name}» спрацює о {fire_at.strftime('%H:%M')}. "
-                    f"Типовий контекст ({exp_s}) не збігається з поточним ({obs_s}). "
-                    f"Виконати все одно?")
+        question = (f"Rule “{rule.name}” is scheduled for {fire_at.strftime('%H:%M')}. "
+                    f"The usual context ({exp_s}) differs from the current context "
+                    f"({obs_s}). Execute anyway?")
         opts = ["execute", "skip", "delay"]
         q = QuickPrompt(arbitration_id=req.id, user_id=ask_uid, question=question,
                         options=[{"label": PROMPT_LABELS[o], "value": o} for o in opts],
@@ -224,13 +224,17 @@ class RulesEngine:
         if plan:
             plan.status = "done"
             db.add(SavingsLog(ts=now, device_id=plan.device_id,
-                              what="Оптимізоване вікно нагріву",
+                              what="Optimized heating window",
                               saved_pln=plan.expected_saving_pln,
                               explanation=plan.explanation))
             db.commit()
+            # R1: у подію вшито свіжий кумулятивний агрегат — фронт оновлює
+            # картку «Saved this week» миттєво, без refetch.
+            from ..metrics.collect import week_savings
             self.hub.broadcast_sync("savings", {
                 "device_id": plan.device_id, "saved_pln": plan.expected_saving_pln,
-                "explanation": plan.explanation, "at": str(now)})
+                "explanation": plan.explanation, "at": str(now),
+                **week_savings(db, now)})
 
     # ---------- арбітр ----------
     async def _arbitrate(self, db: Session, rule: Rule, guard: dict, observed: dict,
@@ -244,19 +248,21 @@ class RulesEngine:
                                                      "expected": expected, "observed": observed})
         if fast or not self.llm or not self.llm.available:
             decision = "skip" if fast else "ask_user"
-            reason = ("fast-forward промотування: без LLM" if fast
-                      else "LLM недоступний: передаю рішення людині")
+            reason = ("Fast-forward mode: LLM skipped" if fast
+                      else "LLM unavailable: asking the user")
             options = None
             decided_by = "fallback"
         else:
             try:
+                before = self.llm.tokens_est
                 res = await asyncio.to_thread(
                     self.llm.arbiter_decide, rule.name, expected, observed, now)
+                req.tokens = self.llm.tokens_est - before   # R15: ціна рішення
                 decision, reason = res.decision, res.reason
                 options = [o.value for o in res.options] if res.options else None
                 decided_by = "ai"
             except Exception:
-                decision, reason, options = "ask_user", "LLM помилка: питаю людину", None
+                decision, reason, options = "ask_user", "LLM error: asking the user", None
                 decided_by = "fallback"
         req.decision, req.reason, req.decided_by, req.status = decision, reason, decided_by, "resolved"
         db.commit()
@@ -279,8 +285,8 @@ class RulesEngine:
             opts = options or ["execute", "skip", "delay"]
             owner = db.query(User).filter(User.role == "owner").first()
             q = QuickPrompt(arbitration_id=req.id, user_id=owner.id if owner else 1,
-                            question=(f"Правило «{rule.name}»: контекст суперечить типовій "
-                                      f"поведінці. {reason} Виконати?"),
+                            question=(f"Rule “{rule.name}”: the context differs from its "
+                                      f"usual pattern. {reason} Execute?"),
                             options=[{"label": PROMPT_LABELS.get(o, o), "value": o} for o in opts])
             db.add(q)
             db.commit()

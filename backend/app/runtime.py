@@ -3,6 +3,7 @@
 app.state.rt доступний у роутерах і WS. Створюється в lifespan (main.py).
 Віртуальний час/швидкість персистуються в sim_state (без «откату» часу при рестарті).
 """
+import asyncio
 import logging
 from datetime import datetime
 
@@ -50,6 +51,7 @@ class Runtime:
         self.rules = RulesEngine(self.engine, self.hub, self.llm)
         self.clock.subscribe(self._on_minute)
         self.jobs = None  # призначається main.py (Jobs(self))
+        self.loop: asyncio.AbstractEventLoop | None = None  # chat/MCP sim-тули
 
     async def _on_minute(self, now: datetime, fast: bool) -> None:
         self.engine.tick(now)                    # фізика + персист + WS
@@ -69,5 +71,6 @@ class Runtime:
             db.close()
 
     def start(self) -> None:
+        self.loop = asyncio.get_running_loop()
         self.clock.start()
         log.info("runtime started; clock=%s speed=%s", self.clock.now(), self.clock.speed)

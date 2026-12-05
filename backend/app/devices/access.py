@@ -11,13 +11,13 @@ class SmartLock(BaseDevice):
     auto_relock_min > 0: через N хвилин після unlock двері самі замикаються
     (безпека; фізика тиха — EventLog лише для дискретних дій)."""
     type = "smart_lock"
-    display = "Вхідні двері"
+    display = "Front Door"
     sensitive = True
 
     manifest = {
         "state": {
-            "lock": {"type": "enum", "values": ["locked", "unlocked"], "label": "Замок"},
-            "door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"},
+            "lock": {"type": "enum", "values": ["locked", "unlocked"], "label": "Lock"},
+            "door": {"type": "enum", "values": ["closed", "open"], "label": "Door"},
         },
         "actions": {
             "lock": {"params": {}, "requires": "control"},

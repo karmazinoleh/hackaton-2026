@@ -36,10 +36,10 @@ def simulate_washer(wash_minutes: float, wash_watts: float, deadline_min: int,
     вміщує програму до дедлайну; база = звичка мешканців (HABIT_START).
     """
     inputs_trace = {
-        "wash": f"програма {wash_minutes:.0f} хв × {wash_watts:.0f} Вт",
-        "deadline": f"якорь: «готове до {_hhmm(deadline_min)}»",
-        "habit": f"база: звичка мешканців {_hhmm(habit_min)} (occupants.py)",
-        "slots": f"тарифні смуги плану: {len(slots)} шт.",
+        "wash": f"Cycle: {wash_minutes:.0f} min × {wash_watts:.0f} W",
+        "deadline": f"Deadline: ready by {_hhmm(deadline_min)}",
+        "habit": f"Baseline: usual resident start at {_hhmm(habit_min)} (occupants.py)",
+        "slots": f"Tariff bands: {len(slots)}",
     }
 
     candidates = []
@@ -53,7 +53,7 @@ def simulate_washer(wash_minutes: float, wash_watts: float, deadline_min: int,
             "kwh": round(wash_watts * wash_minutes / 60.0 / 1000.0, 2),
             "cost_pln": cost, "tau_min": wash_minutes,
             "feasible": cost is not None,
-            "reject_reason": (None if cost is not None else "виходить за смуги плану"),
+            "reject_reason": (None if cost is not None else "Outside the tariff bands"),
             "price_breakdown": [{"price": p, "kwh": round(v, 2)}
                                  for p, v in sorted(bd.items())],
         })
@@ -65,41 +65,41 @@ def simulate_washer(wash_minutes: float, wash_watts: float, deadline_min: int,
         return {"candidates": candidates, "best": None,
                 "kwh": round(wash_watts * wash_minutes / 60.0 / 1000.0, 2),
                 "tau_min": wash_minutes, "baseline": None, "saved_pln": None,
-                "why": ["Смуги плану не покривають вікно прання."],
+                "why": ["Tariff bands do not cover the washing window."],
                 "inputs_trace": inputs_trace,
-                "explanation": "Прання неможливе: непокриті смуги."}
+                "explanation": "Washing is not possible: tariff bands are incomplete."}
 
     best = next(c for c in candidates if c["start_rel"] == best_rel)
     for c in candidates:
         if c["feasible"] and c is not best:
-            c["reject_reason"] = ("рівна вартість — пізніший слот виграє"
+            c["reject_reason"] = ("Same cost — later slot selected"
                                   if c["cost_pln"] == best["cost_pln"]
-                                  else "дорожчий слот")
+                                  else "More expensive slot")
 
     baseline_cost, _ = heating_cost_pln(habit_min, wash_minutes, wash_watts, slots)
     saved_pln = (round(baseline_cost - best_cost, 2)
                  if baseline_cost is not None else None)
 
-    parts = " + ".join(f"{b['kwh']:.2f} кВт·год по {b['price']:.2f}"
+    parts = " + ".join(f"{b['kwh']:.2f} kWh at {b['price']:.2f}"
                        for b in best["price_breakdown"])
     why = []
     if saved_pln is not None:
-        why.append(f"Гроші: база (звичне {_hhmm(habit_min)}) ~{baseline_cost:.2f} PLN "
-                   f"проти {_hhmm(best['start_min'])} {best_cost:.2f} PLN — "
-                   f"економія ~{saved_pln:.2f} PLN.")
-    why.append(f"Прання о {best['hhmm']} ({parts}), готове до "
-               f"{_hhmm((best['start_min'] + wash_minutes) % 1440)} — раніше дедлайну "
-               f"{_hhmm(deadline_min)}.")
+        why.append(f"Cost: baseline (usual start {_hhmm(habit_min)}) ~{baseline_cost:.2f} PLN "
+                   f"vs {_hhmm(best['start_min'])} at {best_cost:.2f} PLN — "
+                   f"saving ~{saved_pln:.2f} PLN.")
+    why.append(f"Wash at {best['hhmm']} ({parts}), ready by "
+               f"{_hhmm((best['start_min'] + wash_minutes) % 1440)}, before the "
+               f"{_hhmm(deadline_min)} deadline.")
 
     best_out = dict(best)
     best_out["why"] = why
-    explanation = (f"Прання о {best['hhmm']} ({best_cost:.2f} PLN) замість звичого "
+    explanation = (f"Wash at {best['hhmm']} ({best_cost:.2f} PLN) instead of the usual "
                    f"{_hhmm(habit_min)} (~{baseline_cost:.2f} PLN).")
     return {"candidates": candidates, "best": best_out, "why": why,
             "inputs_trace": inputs_trace,
             "kwh": round(wash_watts * wash_minutes / 60.0 / 1000.0, 2),
             "tau_min": wash_minutes,
-            "baseline": ({"label": f"звичне прання {_hhmm(habit_min)}",
+            "baseline": ({"label": f"Usual wash at {_hhmm(habit_min)}",
                           "cost_pln": baseline_cost}
                          if baseline_cost is not None else None),
             "saved_pln": saved_pln, "explanation": explanation}
@@ -135,14 +135,14 @@ def plan_washer_day(db: Session, now: datetime) -> list[OptimizerPlan]:
     owner = db.query(User).filter(User.role == "owner").first()
     start = deadline_dt - timedelta(minutes=best["start_rel"])
     end = start + timedelta(minutes=WASH_MINUTES)
-    explanation = (f"Прання о {start.strftime('%H:%M')} ({best['cost_pln']:.2f} PLN) "
-                   f"замість звичайного {HABIT_START[0]:02d}:{HABIT_START[1]:02d} "
-                   f"(~{baseline_cost:.2f} PLN) — економія ~{saved:.2f} PLN; "
-                   f"готове до {end.strftime('%H:%M')}.")
+    explanation = (f"Wash at {start.strftime('%H:%M')} ({best['cost_pln']:.2f} PLN) "
+                   f"instead of the usual {HABIT_START[0]:02d}:{HABIT_START[1]:02d} "
+                   f"(~{baseline_cost:.2f} PLN) — saving ~{saved:.2f} PLN; "
+                   f"ready by {end.strftime('%H:%M')}.")
 
     db.add(Rule(
         id=f"optimizer_washer_{day.isoformat()}",
-        name=f"Оптимальне прання {day.isoformat()}",
+        name=f"Optimized wash {day.isoformat()}",
         type="mandatory", origin="optimizer",
         created_by=owner.id if owner else 1,
         trigger={"kind": "time", "cron": f"{start.minute} {start.hour} * * *"},

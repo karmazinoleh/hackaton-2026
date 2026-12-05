@@ -47,27 +47,28 @@ def test_benchmark_ranking_on_night_heavy_profile():
     # кВт·год тотал без задвоєння: (3.0+0.2+0.3) × 2 доби = 7.0
     assert res["kwh_total"] == 7.0, "по-девайсні рядки не мусять потрапляти в тотал"
 
-    # поточний план = дзеркало тарифів лічильника -> саніті-перевірка нульова
-    # (cost_pln у факті умовно 0.5 — тому перевіряємо лише структуру та порядок)
-    assert res["current_plan"]["name"] == "G12w день/ніч"
+    # поточний план за замовчуванням — G12d 3-зонний (дефолт з E2: планувальник
+    # Mode Builder шукає найдешевші смуги); cost_pln у факті умовно 0.5 —
+    # тому перевіряємо лише структуру та порядок
+    assert res["current_plan"]["name"] == "G12d Three-Zone"
 
     ranking = res["ranking"]
     costs = [e["cost_pln"] for e in ranking]
     assert costs == sorted(costs), "рейтинг відсортований за зростанням вартості"
 
     by_name = {e["name"]: e for e in ranking}
-    cur = by_name["G12w день/ніч"]
+    cur = by_name["G12d Three-Zone"]
     assert cur["delta_vs_current_pln"] == 0.0
 
-    # нічно-важкий профіль: 3-зонний (ніч 0.35, плечі 0.70) ДЕШЕВИШИЙ за G12w,
-    # однотарифний 0.78 — ДОРОЖЧИЙ (енергія; абонплата не перекриває)
-    assert by_name["G12d 3-зонний"]["cost_pln"] < cur["cost_pln"]
-    assert by_name["G11 однотарифний"]["cost_pln"] > cur["cost_pln"]
-    assert by_name["G11 однотарифний"]["delta_vs_current_pln"] > 0
-    assert by_name["G11 однотарифний"]["projected_monthly_pln"] > 0
+    # нічно-важкий профіль: G12d (ніч 0.35, плечі 0.70) — НАЙДЕШЕВИШИЙ,
+    # G12w день/ніч дорожчий (день 0.85), однотарифний 0.78 — ще дорожчий
+    assert by_name["G12w Day/Night"]["cost_pln"] > cur["cost_pln"]
+    assert by_name["G11 Single-Rate"]["cost_pln"] > cur["cost_pln"]
+    assert by_name["G11 Single-Rate"]["delta_vs_current_pln"] > 0
+    assert by_name["G11 Single-Rate"]["projected_monthly_pln"] > 0
 
-    # абонплата пропорційна добам: 12 PLN × 2/30
-    assert abs(cur["fee_pln"] - 12.0 * 2 / 30) < 0.01
+    # абонплата пропорційна добам: 15 PLN × 2/30
+    assert abs(cur["fee_pln"] - 15.0 * 2 / 30) < 0.01
 
 
 def test_benchmark_empty_history():
