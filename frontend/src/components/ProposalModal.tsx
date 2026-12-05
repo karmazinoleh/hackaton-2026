@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { api } from '../api/client'
-import { actionLabel, actionsHuman, deviceEntries, paramLabel, valueLabel } from '../api/labels'
+import { actionLabel, actionsHuman, deviceEntries, deviceType, paramLabel, valueLabel } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishPrompt, englishText } from '../i18n'
 
@@ -224,6 +224,17 @@ export default function ProposalModal({ proposal, devices, onClose, onDone }: {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  /* #46: перемикач «Consider draws» — тільки для водяного бойлера.
+     Забори (змішування об'ємів, літри) — суто водяна фізика; електричний
+     обігрівач теж термо-девайс (heat-preview малює криву), але водозаборів
+     не має → чіп для нього не показуємо. */
+  const hasBoilerHeat = ops.some((op) => {
+    const base = op.op === 'update' ? (op.merged ?? {}) : (op.rule ?? {})
+    const heatAct = (base.actions ?? []).find(
+      (a: any) => a.action === 'set_mode' && ['boost', 'eco'].includes(a.params?.mode))
+    return !!heatAct && deviceType(devices, heatAct.device) === 'boiler'
+  })
+
   const seqRef = useRef<Record<number, number>>({})
 
   const opTarget = (base: any): number | null => {
@@ -411,16 +422,18 @@ export default function ProposalModal({ proposal, devices, onClose, onDone }: {
           {proposal.explanation && <div className="dim">
             {englishError(proposal.explanation, 'AI-generated proposal.')}
           </div>}
-          <div className="row" style={{ marginTop: 6 }}>
-            <button className={`chip${considerDraws ? ' on' : ''}`}
-                    title="#46: future water draws (demo + scheduled) affect the heat forecast"
-                    onClick={flipDraws}>
-              ⚖️ Consider draws: {considerDraws ? 'ON' : 'OFF'}
-            </button>
-            <span className="dim" style={{ fontSize: 11 }}>
-              heat forecast accounts for future water draws (demo + scheduled)
-            </span>
-          </div>
+          {hasBoilerHeat && (
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className={`chip${considerDraws ? ' on' : ''}`}
+                      title="#46: future water draws (demo + scheduled) affect the heat forecast"
+                      onClick={flipDraws}>
+                ⚖️ Consider draws: {considerDraws ? 'ON' : 'OFF'}
+              </button>
+              <span className="dim" style={{ fontSize: 11 }}>
+                heat forecast accounts for future water draws (demo + scheduled)
+              </span>
+            </div>
+          )}
         </div>
 
         {/* R7: чернетка події (meta.event) — CalendarEvent(source='user') на accept */}
