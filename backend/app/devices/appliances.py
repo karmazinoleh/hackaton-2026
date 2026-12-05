@@ -29,7 +29,7 @@ class Light(BaseDevice):
         },
         "telemetry": ["power", "brightness", "color", "power_w"],
         "settings": {"watts": {"type": "number", "min": 1, "max": 100,
-                                "label": "Потужність лампи, Вт"}},
+                                "label": "Lamp power, W"}},
         "defaults": {"config": {"watts": 12}},
     }
 
@@ -71,7 +71,7 @@ class SmartPlug(BaseDevice):
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["power", "power_w"],
         "settings": {"load_w": {"type": "number", "min": 1, "max": 3000,
-                                 "label": "Навантаження розетки, Вт"}},
+                                 "label": "Outlet load, W"}},
         "defaults": {"config": {"load_w": 40}},
     }
 
@@ -112,9 +112,9 @@ class CoffeeMachine(BaseDevice):
         "telemetry": ["brewing", "drink", "power_w"],
         "settings": {
             "watts": {"type": "number", "min": 300, "max": 2000,
-                      "label": "Потужність, Вт"},
+                      "label": "Power, W"},
             "default_minutes": {"type": "number", "min": 1, "max": 30,
-                                "label": "Стандартне заварювання, хв"},
+                                "label": "Standard brewing time, min"},
         },
         "defaults": {"config": {"watts": 900, "default_minutes": 8}},
     }
@@ -159,7 +159,7 @@ class WashingMachine(BaseDevice):
                     "turn_off": {"params": {}}},
         "telemetry": ["running", "power_w"],
         "settings": {"watts": {"type": "number", "min": 100, "max": 2000,
-                                "label": "Потужність прання, Вт"}},
+                                "label": "Wash power, W"}},
         "defaults": {"config": {"watts": 500}},
     }
 
@@ -192,19 +192,19 @@ class Kettle(BaseDevice):
     """Чайник: нагрів води до 100°C з АВТО-вимкненням при кипінні.
     2000 Вт / 1.7 л: +17°C/хв -> від 20°C до кипіння ≈ 5 хв (як у житті)."""
     type = "kettle"
-    display = "Чайник"
+    display = "Kettle"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Вода"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Water"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["temp_c", "power_w"],
         "settings": {
-            "volume_l": {"type": "number", "min": 0.2, "max": 2.0, "label": "Об'єм, л"},
-            "watts": {"type": "number", "min": 500, "max": 3000, "label": "Потужність, Вт"},
+            "volume_l": {"type": "number", "min": 0.2, "max": 2.0, "label": "Volume, L"},
+            "watts": {"type": "number", "min": 500, "max": 3000, "label": "Power, W"},
         },
         "defaults": {"config": {"volume_l": 1.7, "watts": 2000}},
     }
@@ -239,15 +239,15 @@ class TV(BaseDevice):
     """Телевізор: у вимкненому стані їсть standby-Вт («вампір») — видно у
     лічильнику та звіті забутих приладів."""
     type = "tv"
-    display = "Телевізор"
+    display = "TV"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
             "channel": {"type": "enum", "values": ["news", "sport", "movie", "music"],
-                        "label": "Канал"},
-            "volume": {"type": "number", "min": 0, "max": 100, "label": "Гучність"},
-            "power_w": {"type": "number", "readonly": True, "label": "Споживає"},
+                        "label": "Channel"},
+            "volume": {"type": "number", "min": 0, "max": 100, "label": "Volume"},
+            "power_w": {"type": "number", "readonly": True, "label": "Power draw"},
         },
         "actions": {
             "turn_on": {"params": {}}, "turn_off": {"params": {}},
@@ -258,9 +258,9 @@ class TV(BaseDevice):
         "telemetry": ["power", "power_w"],
         "settings": {
             "watts_on": {"type": "number", "min": 20, "max": 500,
-                         "label": "Споживання у роботі, Вт"},
+                         "label": "Consumption while running, W"},
             "standby_w": {"type": "number", "min": 0, "max": 20,
-                          "label": "Standby («вампір»), Вт"},
+                          "label": "Standby (vampire), W"},
         },
         "defaults": {"config": {"watts_on": 110, "standby_w": 5}},
     }
@@ -292,15 +292,15 @@ class RobotVacuum(BaseDevice):
     """Робот-пилосос: прибирання (хвилини), повернення на базу при розряді,
     заряджання на док-станції."""
     type = "robot_vacuum"
-    display = "Робот-пилосос"
+    display = "Robot Vacuum"
 
     manifest = {
         "state": {
             "state": {"type": "enum", "values": ["docked", "cleaning", "returning"],
-                      "readonly": True, "label": "Статус"},
+                      "readonly": True, "label": "Status"},
             "battery_pct": {"type": "number", "min": 0, "max": 100, "readonly": True,
-                            "label": "Батарея"},
-            "minutes_left": {"type": "number", "readonly": True, "label": "Лишилось"},
+                            "label": "Battery"},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Time left"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -311,11 +311,11 @@ class RobotVacuum(BaseDevice):
         "telemetry": ["state", "battery_pct", "power_w"],
         "settings": {
             "watts_clean": {"type": "number", "min": 20, "max": 200,
-                            "label": "Потужність прибирання, Вт"},
+                            "label": "Cleaning power, W"},
             "drain_pct_per_min": {"type": "number", "min": 0.2, "max": 5,
-                                  "label": "Розряд батареї, %/хв"},
+                                  "label": "Battery drain, %/min"},
             "charge_pct_per_min": {"type": "number", "min": 0.5, "max": 10,
-                                   "label": "Заряд на базі, %/хв"},
+                                   "label": "Charge at base, %/min"},
         },
         "defaults": {"config": {"watts_clean": 55, "drain_pct_per_min": 1.0,
                                   "charge_pct_per_min": 2.0}},
@@ -362,15 +362,15 @@ class RobotVacuum(BaseDevice):
 class Humidifier(BaseDevice):
     """Зволожувач: тратить воду з бака; порожній бак -> чесне авто-вимкнення."""
     type = "humidifier"
-    display = "Зволожувач"
+    display = "Humidifier"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
             "target_humidity": {"type": "number", "min": 30, "max": 70,
-                                "label": "Ціль"},
+                                "label": "Target"},
             "water_pct": {"type": "number", "min": 0, "max": 100, "readonly": True,
-                          "label": "Вода"},
+                          "label": "Water"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -381,9 +381,9 @@ class Humidifier(BaseDevice):
         },
         "telemetry": ["water_pct", "power_w"],
         "settings": {
-            "watts": {"type": "number", "min": 10, "max": 200, "label": "Потужність, Вт"},
+            "watts": {"type": "number", "min": 10, "max": 200, "label": "Power, W"},
             "drain_pct_per_h": {"type": "number", "min": 1, "max": 30,
-                                "label": "Витрата води, %/год"},
+                                "label": "Water usage, %/h"},
         },
         "defaults": {"config": {"watts": 30, "drain_pct_per_h": 6.0}},
     }
@@ -420,13 +420,13 @@ class Humidifier(BaseDevice):
 class Dishwasher(BaseDevice):
     """Посудомийка: як пральна — програми, зворотний відлік, авто-вимкнення."""
     type = "dishwasher"
-    display = "Посудомийка"
+    display = "Dishwasher"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "running": {"type": "bool", "readonly": True, "label": "Працює"},
-            "minutes_left": {"type": "number", "readonly": True, "label": "Лишилось"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "running": {"type": "bool", "readonly": True, "label": "Running"},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Time left"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {"start_wash": {"params": {"program_minutes": {"type": "enum",
@@ -435,7 +435,7 @@ class Dishwasher(BaseDevice):
                     "turn_off": {"params": {}}},
         "telemetry": ["running", "power_w"],
         "settings": {"watts": {"type": "number", "min": 100, "max": 2000,
-                                "label": "Потужність миття, Вт"}},
+                                "label": "Dishwashing power, W"}},
         "defaults": {"config": {"watts": 800}},
     }
 

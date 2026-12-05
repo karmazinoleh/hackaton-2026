@@ -80,7 +80,7 @@ def test_fridge_eco_mode_shifts_target():
 def test_scan_adds_and_deduplicates():
     db = _db()
     item = scan_item(db, "fridge_kitchen", "smarthome:food:milk", 2, NOW)
-    assert item["name"] == "Молоко" and item["qty"] == 2
+    assert item["name"] == "Milk" and item["qty"] == 2
     assert item["days_left"] == 7.0, "термін = shelf_life від моменту скану"
     # повторний скан = дозакладка того ж активного запису
     item2 = scan_item(db, "fridge_kitchen", "smarthome:food:milk", 1, NOW)
@@ -104,7 +104,7 @@ def test_expiry_sweep_marks_expired():
     assert len(expired) == 1 and expired[0]["status"] == "expired"
     # active інвентар більше не містить лосося
     names = [i["name"] for i in inventory(db, "fridge_kitchen", NOW)]
-    assert "Лосось (стейк)" not in names
+    assert "Salmon steak" not in names
 
 
 def test_expires_soon_flag():
@@ -132,7 +132,7 @@ def test_draft_meals_match_inventory():
         {"category": "grain", "expires_soon": False},
     ]
     meals = draft_meals(items, "breakfast", "none", 3)
-    assert any("Сирники" in m["title"] for m in meals)
+    assert any("Cheese pancakes" in m["title"] for m in meals)
     # пріоритет: сирники гасять dairy, що скоро псуватиметься
     assert meals[0]["uses_expiring_soon"] is True
 
@@ -141,12 +141,12 @@ def test_draft_meals_diet_filters():
     items = [{"category": c, "expires_soon": False}
              for c in ("meat", "fish", "veg", "grain")]
     veg = draft_meals(items, "dinner", "vegetarian", 5)
-    assert all("Куриця" not in m["title"] for m in veg), "мясо відсіяно"
+    assert all("Chicken" not in m["title"] for m in veg)
     vegan = draft_meals(items, "dinner", "vegan", 5)
-    assert all("Паста з тунцем" not in m["title"] for m in vegan)
+    assert all("Tuna pasta" not in m["title"] for m in vegan)
     # без дієти — м'ясні страви доступні
     omnivore = draft_meals(items, "dinner", "none", 5)
-    assert any("Куриця" in m["title"] for m in omnivore)
+    assert any("Chicken" in m["title"] for m in omnivore)
 
 
 def test_draft_meals_empty_fridge():

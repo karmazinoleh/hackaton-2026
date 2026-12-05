@@ -11,6 +11,7 @@ import { useRooms } from '../api/live'
 import { useHomeWs } from '../api/ws'
 import { DeviceActions, deviceIsOn } from '../components/DeviceCard'
 import { MoveDeviceSelect } from '../components/DeviceCatalog'
+import FridgePanel from '../components/FridgePanel'
 import { RuleEditorDialog } from '../components/RuleEditorDialog'
 import { actionHuman, deviceEntries, deviceName, valueLabel } from '../api/labels'
 import { Pix, pixForType } from '../pix'
@@ -238,6 +239,11 @@ export default function DevicePage() {
         </div>
       </div>
 
+      {/* ---------- A8: холодильник — інвентар/терміни/AI-кухар ---------- */}
+      {device.type === 'smart_fridge' && (
+        <FridgePanel deviceId={deviceId} me={me} roomId={devRoomId(rooms, deviceId)} />
+      )}
+
       {/* ---------- денний графік (playground-стиль) ---------- */}
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="sec-title" style={{ margin: '0 0 8px' }}>══════ <b>PLANNED WORK</b> ══════</div>
@@ -373,6 +379,12 @@ function deviceStateShort(d: DeviceDto): string {
     case 'coffee': return s.brewing ? 'Brewing' : 'Ready'
     case 'washer': return s.running ? 'Washing' : 'Idle'
     case 'battery': return `${Math.round(s.charge_pct ?? 0)}% · ${s.mode ?? 'idle'}`
+    case 'smart_fridge': {
+      const mode = s.mode ? ` · ${valueLabel(s.mode)}` : ''
+      const door = s.door === 'open' ? ' · door OPEN' : ''
+      if (s.power !== 'on') return `${r(s.temp_c ?? 0)}°C · off`
+      return `${r(s.temp_c ?? 0)}°C → ${r(s.target_c ?? 0)}°C${mode}${door}`
+    }
     case 'temp_sensor': return `${r(s.temp_c ?? 0)}°C`
     case 'smart_lock': return s.lock === 'locked' ? 'Locked' : 'UNLOCKED'
     default: {

@@ -67,8 +67,10 @@ def seed_economy(db) -> None:
 def seed_food(db) -> None:
     """Ідемпотентно: каталог продуктів для QR-сканера холодильника.
     Викликається з lifespan навіть на існуючій БД (сирець — app/fridge.py)."""
-    from .fridge import seed_food as _seed_food
+    from .fridge import localize_food_names, seed_food as _seed_food
     _seed_food(db)
+    # легасі-бази (до локалізації A7): імена продуктів приводитись до каталогу
+    localize_food_names(db)
 
 
 def seed_moods(db) -> None:
@@ -87,8 +89,16 @@ def seed_moods(db) -> None:
                                 "params": it.get("params", {})} for it in m["items"]],
                         origin="default", created_by=None, is_active=False, created=now))
     else:
-        # Keep legacy demo databases in sync with the English built-in presets.
+        # Legacy pre-localization databases only: sync default moods whose
+        # name/description is still Ukrainian to the English presets.
+        # User-edited defaults (English text) are NEVER overwritten — owner
+        # edits must survive restarts (PUT /moods/{id} allows editing them).
+        def _has_cyrillic(mood: Mood) -> bool:
+            return any("\u0400" <= ch <= "\u04FF"
+                        for ch in (mood.name or "") + (mood.description or ""))
         for mood in existing_defaults:
+            if not _has_cyrillic(mood):
+                continue
             preset = defaults.get(mood.icon)
             if preset:
                 mood.name = preset["name"]
@@ -273,20 +283,20 @@ def seed_all(db) -> None:
     add_device("window_bedroom", "bed", "window_sensor", "Bedroom Window")
 
     # ---------- A3: нові типи (демо розширюваності плагін-архітектури) ----------
-    add_device("thermostat_bed", "bed", "thermostat", "Термостат (спальня)")
-    add_device("ac_living", "living", "ac", "Кондиціонер (вітальня)")
-    add_device("floor_bath", "bath", "floor_heating", "Тепла підлога (ванна)")
-    add_device("kettle_kitchen", "kitchen", "kettle", "Чайник")
-    add_device("vacuum_living", "living", "robot_vacuum", "Робот-пилосос")
-    add_device("humidifier_bed", "bed", "humidifier", "Зволожувач (спальня)")
-    add_device("dishwasher_kitchen", "kitchen", "dishwasher", "Посудомийка")
-    add_device("curtain_living", "living", "curtain", "Штори (вітальня)")
-    add_device("garage_hall", "hall", "garage_door", "Гаражні двері")
-    add_device("humidity_bed", "bed", "humidity_sensor", "Вологість (спальня)")
-    add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (спальня)")
+    add_device("thermostat_bed", "bed", "thermostat", "Thermostat (Bedroom)")
+    add_device("ac_living", "living", "ac", "Air Conditioner (Living Room)")
+    add_device("floor_bath", "bath", "floor_heating", "Underfloor Heating (Bathroom)")
+    add_device("kettle_kitchen", "kitchen", "kettle", "Kettle")
+    add_device("vacuum_living", "living", "robot_vacuum", "Robot Vacuum")
+    add_device("humidifier_bed", "bed", "humidifier", "Humidifier (Bedroom)")
+    add_device("dishwasher_kitchen", "kitchen", "dishwasher", "Dishwasher")
+    add_device("curtain_living", "living", "curtain", "Curtains (Living Room)")
+    add_device("garage_hall", "hall", "garage_door", "Garage Door")
+    add_device("humidity_bed", "bed", "humidity_sensor", "Humidity (Bedroom)")
+    add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (Bedroom)")
 
     # ---------- A6: розумний холодильник ----------
-    add_device("fridge_kitchen", "kitchen", "smart_fridge", "Розумний холодильник")
+    add_device("fridge_kitchen", "kitchen", "smart_fridge", "Smart Fridge")
 
     # стартовий інвентар: частина вже «полежала» — для демо термінів/AI-кухаря
     if db.query(FridgeInventory).count() == 0:
@@ -502,6 +512,19 @@ def localize_legacy_demo_data(db) -> None:
         "light_bedroom": ("Світло (спальня)", "Bedroom Light"),
         "temp_bedroom": ("Температура (спальня)", "Bedroom Temperature"),
         "window_bedroom": ("Вікно (спальня)", "Bedroom Window"),
+        "fridge_kitchen": ("Розумний холодильник", "Smart Fridge"),
+        # A3-типи (легасі-бази, створені до локалізації): імена -> англійські
+        "thermostat_bed": ("Термостат (спальня)", "Thermostat (Bedroom)"),
+        "ac_living": ("Кондиціонер (вітальня)", "Air Conditioner (Living Room)"),
+        "floor_bath": ("Тепла підлога (ванна)", "Underfloor Heating (Bathroom)"),
+        "kettle_kitchen": ("Чайник", "Kettle"),
+        "vacuum_living": ("Робот-пилосос", "Robot Vacuum"),
+        "humidifier_bed": ("Зволожувач (спальня)", "Humidifier (Bedroom)"),
+        "dishwasher_kitchen": ("Посудомийка", "Dishwasher"),
+        "curtain_living": ("Штори (вітальня)", "Curtains (Living Room)"),
+        "garage_hall": ("Гаражні двері", "Garage Door"),
+        "humidity_bed": ("Вологість (спальня)", "Humidity (Bedroom)"),
+        "co2_bed": ("CO₂ (спальня)", "CO₂ (Bedroom)"),
     }
     rule_names = {
         "rule_boiler_safety": ("Жорстка межа бойлера (безпека)", "Boiler Safety Limit"),

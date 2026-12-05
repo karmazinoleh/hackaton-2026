@@ -21,7 +21,7 @@ class MotionSensor(BaseDevice):
         "actions": {"trigger": {"params": {}}},
         "telemetry": ["state"],
         "settings": {"hold_min": {"type": "number", "min": 1, "max": 30,
-                                  "label": "Тримати «рух», хв"}},
+                                  "label": "Hold 'motion', min"}},
         "defaults": {"config": {"hold_min": 5}},
     }
 
@@ -92,7 +92,7 @@ class WindowSensor(BaseDevice):
     керованим з API/чату/правил, + авто-закриття через auto_close_min
     (0 = вимкнено). Симулятор як і раніше може ставити стан через set_open."""
     type = "window_sensor"
-    display = "Розумне вікно"
+    display = "Smart Window"
 
     manifest = {
         "state": {"open": {"type": "bool", "label": "Open"},
@@ -100,7 +100,7 @@ class WindowSensor(BaseDevice):
         "actions": {"open": {"params": {}}, "close": {"params": {}}},
         "telemetry": ["open"],
         "settings": {"auto_close_min": {"type": "number", "min": 0, "max": 240,
-                                        "label": "Авто-закриття через, хв (0=вимк)"}},
+                                        "label": "Auto-close after, min (0=off)"}},
         "defaults": {"config": {"auto_close_min": 0}},
     }
 
@@ -145,7 +145,7 @@ class TempSensor(BaseDevice):
         "actions": {},
         "telemetry": ["temp_c"],
         "settings": {"offset_c": {"type": "number", "min": -5, "max": 5,
-                                  "label": "Калібрування, °C"}},
+                                  "label": "Calibration, °C"}},
         "defaults": {"config": {"offset_c": 0.0}},
     }
 
@@ -169,7 +169,7 @@ class EnergyMeter(BaseDevice):
         "actions": {"reset": {"params": {}}},
         "telemetry": ["total_kwh", "current_w"],
         "settings": {"factor_pct": {"type": "number", "min": -10, "max": 10,
-                                     "label": "Калібрування показань, %"}},
+                                     "label": "Meter calibration, %"}},
         "defaults": {"config": {"factor_pct": 0.0}},
     }
 
@@ -198,7 +198,7 @@ class WaterMeter(BaseDevice):
         "actions": {"reset": {"params": {}}},
         "telemetry": ["total_liters"],
         "settings": {"factor_pct": {"type": "number", "min": -10, "max": 10,
-                                    "label": "Калібрування показань, %"}},
+                                    "label": "Meter calibration, %"}},
         "defaults": {"config": {"factor_pct": 0.0}},
     }
 
@@ -221,14 +221,14 @@ class HumiditySensor(BaseDevice):
     """Датчик вологості: пливе до «оточуючої» вологості конфігу + легка добова
     хвиля (ніч вологіша). Детермінований — жодного random."""
     type = "humidity_sensor"
-    display = "Датчик вологості"
+    display = "Humidity Sensor"
 
     manifest = {
-        "state": {"humidity_pct": {"type": "number", "readonly": True, "label": "Вологість"}},
+        "state": {"humidity_pct": {"type": "number", "readonly": True, "label": "Humidity"}},
         "actions": {},
         "telemetry": ["humidity_pct"],
         "settings": {"ambient_humidity": {"type": "number", "min": 20, "max": 80,
-                                           "label": "Базова вологість, %"}},
+                                           "label": "Base humidity, %"}},
     }
 
     def initial_state(self) -> dict:
@@ -250,7 +250,7 @@ class AirQualitySensor(BaseDevice):
     ~900 ppm о 21:00, ранковий мінімум ~500 ppm о 09:00. Базова лінія і
     амплітуда налаштовуються (демо/калібрування)."""
     type = "air_quality_sensor"
-    display = "Якість повітря (CO₂)"
+    display = "Air Quality (CO₂)"
 
     manifest = {
         "state": {"co2_ppm": {"type": "number", "readonly": True, "label": "CO₂"}},
@@ -258,9 +258,9 @@ class AirQualitySensor(BaseDevice):
         "telemetry": ["co2_ppm"],
         "settings": {
             "baseline_ppm": {"type": "number", "min": 300, "max": 800,
-                             "label": "Базова лінія, ppm"},
+                             "label": "Baseline, ppm"},
             "amplitude_ppm": {"type": "number", "min": 0, "max": 800,
-                              "label": "Амплітуда піку, ppm"},
+                              "label": "Peak amplitude, ppm"},
         },
         "defaults": {"config": {"baseline_ppm": 500.0, "amplitude_ppm": 400.0}},
     }

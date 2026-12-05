@@ -14,19 +14,19 @@ from .registry import register
 @register
 class SmartFridge(BaseDevice):
     type = "smart_fridge"
-    display = "Розумний холодильник"
+    display = "Smart Fridge"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
             "mode": {"type": "enum", "values": ["normal", "eco", "vacation"],
-                     "label": "Режим"},
-            "target_c": {"type": "number", "min": 1, "max": 10, "label": "Цільова t°C"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
-            "door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"},
+                     "label": "Mode"},
+            "target_c": {"type": "number", "min": 1, "max": 10, "label": "Target °C"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
+            "door": {"type": "enum", "values": ["closed", "open"], "label": "Door"},
             "door_minutes": {"type": "number", "readonly": True,
-                             "label": "Двері відчинені, хв"},
-            "power_w": {"type": "number", "readonly": True, "label": "Потужність зараз"},
+                             "label": "Door open, min"},
+            "power_w": {"type": "number", "readonly": True, "label": "Current power"},
         },
         "actions": {
             "turn_on": {"params": {}},
@@ -42,29 +42,29 @@ class SmartFridge(BaseDevice):
         # фізика + фічі AI-кухаря (дієта, авто-пропозиції) в одному місці
         "settings": {
             "watts_cool": {"type": "number", "min": 50, "max": 400,
-                           "label": "Потужність компресора, Вт"},
+                           "label": "Compressor power, W"},
             "eco_offset_c": {"type": "number", "min": 0, "max": 4,
-                             "label": "Eco: зсув цільової t°C"},
+                             "label": "Eco: target °C shift"},
             "vacation_target_c": {"type": "number", "min": 8, "max": 16,
-                                  "label": "Vacation: цільова t°C"},
+                                  "label": "Vacation: target °C"},
             "door_alarm_min": {"type": "number", "min": 1, "max": 30,
-                              "label": "Тривога дверей, хв"},
+                              "label": "Door alarm, min"},
             "diet": {"type": "enum", "values": ["none", "vegetarian", "vegan"],
-                     "label": "Харчування"},
-            "auto_suggest": {"type": "bool", "label": "Авто-пропозиції страв"},
+                     "label": "Diet"},
+            "auto_suggest": {"type": "bool", "label": "Auto meal suggestions"},
             "proposals_per_slot": {"type": "number", "min": 1, "max": 5,
-                                   "label": "Страв на один слот доби"},
+                                   "label": "Meals per day slot"},
             # dev-level тюнінг фізики: усі ключі defaults.config відкриті
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
             "k_cool_per_h": {"type": "number", "min": 0.5, "max": 10,
-                             "label": "Швидкість охолодження, 1/год"},
+                             "label": "Cooling rate, 1/h"},
             "k_gain_closed_per_h": {"type": "number", "min": 0.1, "max": 2,
-                                    "label": "Теплообмін (зачинені), 1/год"},
+                                    "label": "Heat exchange (closed), 1/h"},
             "k_gain_open_per_h": {"type": "number", "min": 1, "max": 20,
-                                  "label": "Теплообмін (відчинені), 1/год"},
+                                  "label": "Heat exchange (open), 1/h"},
             "door_extra_w": {"type": "number", "min": 0, "max": 300,
-                             "label": "Надрив компресора при дверях, Вт"},
+                             "label": "Compressor surge with door open, W"},
         },
         "defaults": {"config": {
             "watts_cool": 150.0, "eco_offset_c": 2.0, "vacation_target_c": 14.0,

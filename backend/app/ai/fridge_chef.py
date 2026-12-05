@@ -21,8 +21,8 @@ log = logging.getLogger("fridge_chef")
 # ---------- слоти доби (детерміновано за віртуальним часом) ----------
 SLOTS = {"breakfast": 7, "lunch": 12, "dinner": 18}   # години авто-пропозицій
 
-SLOT_LABELS = {"breakfast": "Сніданок", "lunch": "Обід",
-               "dinner": "Вечеря", "snack": "Перекус"}
+SLOT_LABELS = {"breakfast": "Breakfast", "lunch": "Lunch",
+               "dinner": "Dinner", "snack": "Snack"}
 
 VEGAN_FORBIDDEN = {"meat", "fish", "dairy", "eggs"}
 VEGETARIAN_FORBIDDEN = {"meat", "fish"}
@@ -43,60 +43,60 @@ def slot_for(now: datetime) -> str:
 # need: категорії, кожна з яких має бути в інвентарі хоча б одним активним
 # продуктом. Дієта відсіює рецепти за забороненими категоріями.
 RECIPES: list[dict] = [
-    {"title": "Сирники зі сметаною", "time": ["breakfast"], "vegan": False,
+    {"title": "Cheese pancakes with sour cream", "time": ["breakfast"], "vegan": False,
      "need": ["eggs", "dairy"],
-     "ingredients": ["Яйця", "Сир/творог", "Сметана", "Трохи борошна"]},
-    {"title": "Омлет з помідорами", "time": ["breakfast"], "vegan": False,
+     "ingredients": ["Eggs", "Cottage cheese", "Sour cream", "A bit of flour"]},
+    {"title": "Omelet with tomatoes", "time": ["breakfast"], "vegan": False,
      "need": ["eggs", "veg"],
-     "ingredients": ["Яйця", "Помідори", "Зелень"]},
-    {"title": "Вівсянка з яблуком", "time": ["breakfast"], "vegan": True,
+     "ingredients": ["Eggs", "Tomatoes", "Fresh herbs"]},
+    {"title": "Oatmeal with apple", "time": ["breakfast"], "vegan": True,
      "need": ["grain", "fruit"],
-     "ingredients": ["Вівсянка", "Яблуко", "Трохи кориці"]},
-    {"title": "Тости з твердим сиром", "time": ["breakfast", "snack"],
+     "ingredients": ["Oatmeal", "Apple", "A pinch of cinnamon"]},
+    {"title": "Toasts with hard cheese", "time": ["breakfast", "snack"],
      "vegan": False, "need": ["bakery", "dairy"],
-     "ingredients": ["Хліб", "Сир", "Вершкове масло"]},
-    {"title": "Картопляне пюре з курицею", "time": ["lunch", "dinner"],
+     "ingredients": ["Bread", "Cheese", "Butter"]},
+    {"title": "Mashed potatoes with chicken", "time": ["lunch", "dinner"],
      "vegan": False, "need": ["veg", "meat"],
-     "ingredients": ["Картопля", "Куриця", "Морква"]},
-    {"title": "Паста з тунцем", "time": ["lunch", "dinner"], "vegan": False,
+     "ingredients": ["Potatoes", "Chicken", "Carrots"]},
+    {"title": "Tuna pasta", "time": ["lunch", "dinner"], "vegan": False,
      "need": ["grain", "fish"],
-     "ingredients": ["Паста", "Тунець", "Цибуля"]},
-    {"title": "Салат з лососем", "time": ["lunch", "dinner"], "vegan": False,
+     "ingredients": ["Pasta", "Tuna", "Onions"]},
+    {"title": "Salmon salad", "time": ["lunch", "dinner"], "vegan": False,
      "need": ["fish", "veg"],
-     "ingredients": ["Лосось", "Листовий салат", "Огірки"]},
-    {"title": "Овочевий суп", "time": ["lunch"], "vegan": True,
+     "ingredients": ["Salmon", "Leaf lettuce", "Cucumbers"]},
+    {"title": "Vegetable soup", "time": ["lunch"], "vegan": True,
      "need": ["veg"],
-     "ingredients": ["Картопля", "Морква", "Цибуля", "Перець"]},
-    {"title": "Куриця з рисом", "time": ["dinner"], "vegan": False,
+     "ingredients": ["Potatoes", "Carrots", "Onions", "Bell pepper"]},
+    {"title": "Chicken with rice", "time": ["dinner"], "vegan": False,
      "need": ["meat", "grain"],
-     "ingredients": ["Куриця", "Рис", "Овочі до смаку"]},
-    {"title": "Паста з сиром і томатами", "time": ["dinner"], "vegan": False,
+     "ingredients": ["Chicken", "Rice", "Vegetables to taste"]},
+    {"title": "Pasta with cheese and tomatoes", "time": ["dinner"], "vegan": False,
      "need": ["grain", "dairy", "veg"],
-     "ingredients": ["Паста", "Сир", "Помідори"]},
-    {"title": "Йогурт з ягодами", "time": ["snack"], "vegan": False,
+     "ingredients": ["Pasta", "Cheese", "Tomatoes"]},
+    {"title": "Yogurt with berries", "time": ["snack"], "vegan": False,
      "need": ["dairy", "fruit"],
-     "ingredients": ["Йогурт", "Ягоди"]},
-    {"title": "Бутерброд з ковбасою", "time": ["snack"], "vegan": False,
+     "ingredients": ["Yogurt", "Berries"]},
+    {"title": "Sausage sandwich", "time": ["snack"], "vegan": False,
      "need": ["bakery", "meat"],
-     "ingredients": ["Хліб", "Ковбаса", "Огірки"]},
-    {"title": "Фруктовий салат", "time": ["snack"], "vegan": True,
+     "ingredients": ["Bread", "Sausage", "Cucumbers"]},
+    {"title": "Fruit salad", "time": ["snack"], "vegan": True,
      "need": ["fruit"],
-     "ingredients": ["Яблуко", "Банан", "Ягоди"]},
+     "ingredients": ["Apple", "Banana", "Berries"]},
 ]
 
 PROMPT_TMPL = (
-    "Ти — кухар розумного холодильника. За продуктами, що зараз у холодильнику, "
-    "запропонуй страви на {slot_label} ({slot}).\n\n"
-    "Продукти в холодильнику:\n{items}\n\n"
-    "Правила:\n"
-    "- використовуй СПРАВЖНІ наявні продукти; продукти з позначкою "
-    "«ШВИДКО ПСУЄТЬСЯ» — у пріоритеті (uses_expiring_soon=true);\n"
-    "- дієта користувача: {diet};\n"
-    "- бракуючі дрібниці (спеції, борошно) — у missing, це підказка для покупок;\n"
-    "- пояснення — 1-2 речення українською, чому саме ця страва зараз.\n\n"
-    'Формат: {{"meals":[{{"title":"...","ingredients":["..."],'
+    "You are the chef of a smart fridge. Based on the food currently in the "
+    "fridge, suggest dishes for {slot_label} ({slot}).\n\n"
+    "Food in the fridge:\n{items}\n\n"
+    "Rules:\n"
+    "- use ONLY food that is actually present; items marked "
+    "“EXPIRING SOON” take priority (uses_expiring_soon=true);\n"
+    "- user diet: {diet};\n"
+    "- small missing basics (spices, flour) go into missing — a shopping hint;\n"
+    "- explanation — 1-2 sentences in ENGLISH on why this dish fits right now.\n\n"
+    'Format: {{"meals":[{{"title":"...","ingredients":["..."],'
     '"missing":["..."],"explanation":"...","uses_expiring_soon":false}}]}}\n'
-    "Лише JSON, без пояснень навколо."
+    "JSON only, nothing else around it."
 )
 
 
@@ -132,9 +132,9 @@ def draft_meals(items: list[dict], slot: str, diet: str,
     for score, r in ok[:limit]:
         out.append({"title": r["title"], "ingredients": r["ingredients"],
                     "missing": [],
-                    "explanation": ("Пріоритет: використовує продукти, термін яких "
-                                    "мине найшвидше." if score > 0 else
-                                    "Усі основні продукти вже в холодильнику."),
+                    "explanation": ("Priority: uses the items whose shelf life "
+                                    "ends the soonest." if score > 0 else
+                                    "All the key ingredients are already in the fridge."),
                     "uses_expiring_soon": score > 0})
     return out
 
@@ -143,9 +143,9 @@ def _llm_meals(llm: LLMClient, lines: list[str], slot: str,
                diet: str, limit: int) -> list[dict] | None:
     if not llm.available:
         return None
-    body = "\n".join(f"- {l}" for l in lines) or "- (порожньо)"
+    body = "\n".join(f"- {l}" for l in lines) or "- (empty)"
     prompt = PROMPT_TMPL.format(slot_label=SLOT_LABELS[slot], slot=slot,
-                                items=body, diet=diet or "без обмежень")
+                                items=body, diet=diet or "none")
     try:
         res: MealsOut = llm.generate_json(prompt, MealsOut)
     except Exception as e:

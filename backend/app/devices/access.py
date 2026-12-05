@@ -25,7 +25,7 @@ class SmartLock(BaseDevice):
         },
         "telemetry": ["lock", "door"],
         "settings": {"auto_relock_min": {"type": "number", "min": 0, "max": 60,
-                                         "label": "Авто-замикання через, хв (0=вимк)"}},
+                                         "label": "Auto-lock after, min (0=off)"}},
         "defaults": {"config": {"auto_relock_min": 0}},
     }
 
@@ -58,13 +58,13 @@ class Curtain(BaseDevice):
     """Штори: позиція 0-100% пливне до цілі зі сталою швидкістю — рух видно
     у WS-телеметрії по хвилинах, мотор їсть енергію лише під час руху."""
     type = "curtain"
-    display = "Штори"
+    display = "Curtains"
 
     manifest = {
         "state": {
             "position": {"type": "number", "min": 0, "max": 100, "readonly": True,
-                         "label": "Позиція"},
-            "target_position": {"type": "number", "min": 0, "max": 100, "label": "Ціль"},
+                         "label": "Position"},
+            "target_position": {"type": "number", "min": 0, "max": 100, "label": "Target"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -75,9 +75,9 @@ class Curtain(BaseDevice):
         "telemetry": ["position"],
         "settings": {
             "speed_pct_per_min": {"type": "number", "min": 1, "max": 60,
-                                  "label": "Швидкість руху, %/хв"},
+                                  "label": "Movement speed, %/min"},
             "motor_w": {"type": "number", "min": 1, "max": 100,
-                        "label": "Потужність мотора, Вт"},
+                        "label": "Motor power, W"},
         },
         "defaults": {"config": {"speed_pct_per_min": 12, "motor_w": 15}},
     }
@@ -113,11 +113,11 @@ class GarageDoor(BaseDevice):
     'unlock' — гість/учасник без права отримає 403 і в API, і в чаті.
     auto_close_min > 0: через N хвилин відчинені двері самі закриваються."""
     type = "garage_door"
-    display = "Гаражні двері"
+    display = "Garage Door"
     sensitive = True
 
     manifest = {
-        "state": {"door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"},
+        "state": {"door": {"type": "enum", "values": ["closed", "open"], "label": "Door"},
                   "last_change": {"type": "string", "readonly": True}},
         "actions": {
             "open_door": {"params": {}, "requires": "unlock"},
@@ -125,7 +125,7 @@ class GarageDoor(BaseDevice):
         },
         "telemetry": ["door"],
         "settings": {"auto_close_min": {"type": "number", "min": 0, "max": 240,
-                                        "label": "Авто-закриття через, хв (0=вимк)"}},
+                                        "label": "Auto-close after, min (0=off)"}},
         "defaults": {"config": {"auto_close_min": 0}},
     }
 

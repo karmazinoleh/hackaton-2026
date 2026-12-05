@@ -72,13 +72,13 @@ class Boiler(ThermalDevice):
         "telemetry": ["temp_c", "power_w", "target_c", "standby_target_c",
                       "usage_target_c"],
         "settings": {
-            "volume_l": {"type": "number", "min": 30, "max": 300, "label": "Об'єм, л"},
+            "volume_l": {"type": "number", "min": 30, "max": 300, "label": "Volume, L"},
             "watts_eco": {"type": "number", "min": 300, "max": 3000,
-                          "label": "Потужність eco, Вт"},
+                          "label": "Eco power, W"},
             "watts_boost": {"type": "number", "min": 300, "max": 3000,
-                            "label": "Потужність boost, Вт"},
+                            "label": "Boost power, W"},
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
         },
         "defaults": {"config": {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000,
                                  "standby_w": 15}},
@@ -135,13 +135,13 @@ class ClimateHeater(ThermalDevice):
         },
         "telemetry": ["temp_c", "power_w"],
         "settings": {
-            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Об'єм, л"},
+            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Volume, L"},
             "watts_eco": {"type": "number", "min": 100, "max": 2000,
-                          "label": "Потужність eco, Вт"},
+                          "label": "Eco power, W"},
             "watts_boost": {"type": "number", "min": 100, "max": 2000,
-                            "label": "Потужність boost, Вт"},
+                            "label": "Boost power, W"},
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
         },
         "defaults": {"config": {"volume_l": 120, "watts_eco": 750, "watts_boost": 1500,
                                  "standby_w": 5}},
@@ -163,16 +163,16 @@ class Thermostat(ThermalDevice):
     temp <= target - delta, вимикається при досягненні target -> у телеметрії
     видно чесні цикли увімк/вимк замість безперервного підходу до цілі."""
     type = "thermostat"
-    display = "Термостат кімнати"
+    display = "Room Thermostat"
     hyst_delta_c: float = 0.5
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Режим"},
-            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Ціль"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
-            "heating": {"type": "bool", "readonly": True, "label": "Нагрів"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Mode"},
+            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Target"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
+            "heating": {"type": "bool", "readonly": True, "label": "Heating"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -182,13 +182,13 @@ class Thermostat(ThermalDevice):
         },
         "telemetry": ["temp_c", "heating", "power_w"],
         "settings": {
-            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Об'єм, л"},
+            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Volume, L"},
             "watts_eco": {"type": "number", "min": 100, "max": 2000,
-                          "label": "Потужність eco, Вт"},
+                          "label": "Eco power, W"},
             "watts_boost": {"type": "number", "min": 100, "max": 2000,
-                            "label": "Потужність boost, Вт"},
+                            "label": "Boost power, W"},
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
         },
         "defaults": {"config": {"volume_l": 90, "watts_eco": 600, "watts_boost": 1200,
                                   "standby_w": 2}},
@@ -233,14 +233,14 @@ class AirConditioner(BaseDevice):
     """Кондиціонер — єдиний девайс, що ОХОЛОДЖУЄ нижче ambient (своя повітряна
     маса прагне до target). Компресор у паузі / FAN / standby — різні Вт."""
     type = "ac"
-    display = "Кондиціонер"
+    display = "Air Conditioner"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "mode": {"type": "enum", "values": ["cool", "fan", "off"], "label": "Режим"},
-            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Ціль"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["cool", "fan", "off"], "label": "Mode"},
+            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Target"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -251,11 +251,11 @@ class AirConditioner(BaseDevice):
         "telemetry": ["temp_c", "power_w"],
         "settings": {
             "watts_cool": {"type": "number", "min": 100, "max": 3000,
-                           "label": "Потужність охолодження, Вт"},
+                           "label": "Cooling power, W"},
             "watts_fan": {"type": "number", "min": 10, "max": 300,
-                          "label": "Потужність вентиляції, Вт"},
+                          "label": "Fan power, W"},
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
         },
         "defaults": {"config": {"watts_cool": 900, "watts_fan": 60, "standby_w": 3}},
     }
@@ -309,15 +309,15 @@ class FloorHeating(ThermalDevice):
     """Тепла підлога: велика теплова інерція бетонної плити — мала потужність,
     великий «об'єм», повільне охолодження. Реагує годинами, не хвилинами."""
     type = "floor_heating"
-    display = "Тепла підлога"
+    display = "Underfloor Heating"
     cool_k_per_h: float = 0.03
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Режим"},
-            "target_c": {"type": "number", "min": 18, "max": 28, "label": "Ціль"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Mode"},
+            "target_c": {"type": "number", "min": 18, "max": 28, "label": "Target"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -328,13 +328,13 @@ class FloorHeating(ThermalDevice):
         "telemetry": ["temp_c", "power_w"],
         "settings": {
             "volume_l": {"type": "number", "min": 100, "max": 2000,
-                         "label": "Теплова інерція (екв. об'єм), л"},
+                         "label": "Thermal inertia (equiv. volume), L"},
             "watts_eco": {"type": "number", "min": 100, "max": 1500,
-                          "label": "Потужність eco, Вт"},
+                          "label": "Eco power, W"},
             "watts_boost": {"type": "number", "min": 100, "max": 1500,
-                            "label": "Потужність boost, Вт"},
+                            "label": "Boost power, W"},
             "standby_w": {"type": "number", "min": 0, "max": 50,
-                          "label": "Чергове споживання, Вт"},
+                          "label": "Standby consumption, W"},
         },
         "defaults": {"config": {"volume_l": 800, "watts_eco": 400, "watts_boost": 700,
                                   "standby_w": 2}},
