@@ -12,6 +12,28 @@ from ..devices import REGISTRY
 from ..models import Device, User
 from ..security.rbac import has_perm, required_action_for
 
+OPS = {"eq", "ne", "gt", "lt", "gte", "lte", "in"}
+# порівняння >, < мають сенс лише для числових полів стану
+NUMERIC_ONLY_OPS = {"gt", "lt", "gte", "lte"}
+
+
+def _device_cls(db: Session, node: dict):
+    row = db.query(Device).get(node.get("device")) if node.get("device") else None
+    return REGISTRY.get(row.type) if row else None
+
+
+def _op_errors(cls, node: dict, errors: list, path: str) -> None:
+    """Оператор умови/очікування: валідний за набором і за типом поля маніфеста."""
+    op = node.get("op")
+    if op not in OPS:
+        errors.append(f"{path}.op is invalid")
+        return
+    field = node.get("field") or ""
+    ftype = ((cls.manifest.get("state") or {}).get(field) or {}).get("type")
+    if ftype and ftype != "number" and op in NUMERIC_ONLY_OPS:
+        errors.append(f"{path}: op '{op}' is not allowed for {ftype} field "
+                      f"'{field}'; comparison ops require a numeric field")
+
 
 def _check_params(spec: dict, params: dict, errors: list, prefix: str) -> None:
     for k, p in (spec or {}).items():
@@ -45,17 +67,22 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         except Exception:
             errors.append("trigger.cron is invalid")
     elif trig.get("kind") == "telemetry":
-        _validate_device_ref(db, trig, errors, "trigger.device")
+        cls = _device_cls(db, trig)
+        if cls is None:
+            errors.append(f"trigger.device: device '{trig.get('device')}' does not exist")
+        else:
+            _op_errors(cls, trig, errors, "trigger")
     else:
         errors.append("trigger.kind must be time or telemetry")
 
     # умови
     for i, c in enumerate(rule.get("conditions") or []):
         pre = f"conditions[{i}]"
-        if not _validate_device_ref(db, c, errors, f"{pre}.device"):
+        cls = _device_cls(db, c)
+        if cls is None:
+            errors.append(f"{pre}: device '{c.get('device')}' does not exist")
             continue
-        if c.get("op") not in {"eq", "ne", "gt", "lt", "gte", "lte", "in"}:
-            errors.append(f"{pre}.op is invalid")
+        _op_errors(cls, c, errors, pre)
 
     # context_guard (тільки dynamic)
     guard = rule.get("context_guard")
@@ -63,7 +90,12 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         if rtype != "dynamic":
             errors.append("context_guard is only allowed for dynamic rules")
         for i, e in enumerate(guard.get("expect", [])):
-            _validate_device_ref(db, e, errors, f"context_guard.expect[{i}].device")
+            pre = f"context_guard.expect[{i}]"
+            cls = _device_cls(db, e)
+            if cls is None:
+                errors.append(f"{pre}.device: device '{e.get('device')}' does not exist")
+                continue
+            _op_errors(cls, e, errors, pre)
         # ключі пре-чеку (T-N хвилин до спрацювання)
         v = guard.get("pre_check_min", 5)
         if not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 60):
@@ -149,12 +181,3 @@ def fill_action_defaults(db: Session, actions: list[dict]) -> list[dict]:
             a["params"] = params
         out.append(a)
     return out
-
-
-def _validate_device_ref(db: Session, node: dict, errors: list, path: str) -> bool:
-    dev_id = node.get("device")
-    row = db.query(Device).get(dev_id) if dev_id else None
-    if not row:
-        errors.append(f"{path}: device '{dev_id}' does not exist")
-        return False
-    return True

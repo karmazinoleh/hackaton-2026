@@ -17,7 +17,14 @@ type RuleDto = {
   explanation?: string
 }
 
+// Внутрішні опи — контракт SPEC §6 (у JSON зберігаються eq/gt/…),
+// у UI показуємо математичні символи.
 const OPS = ['eq', 'ne', 'gt', 'lt', 'gte', 'lte', 'in'] as const
+const OP_SYMBOL: Record<string, string> = {
+  eq: '=', ne: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤', in: '∈',
+}
+// порівняння >, < можливі лише для числових полів
+const OPS_NUMERIC_ONLY: readonly string[] = ['gt', 'lt', 'gte', 'lte']
 const DAY_LBL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // ── людське представлення тригера/дій ───────────────────────────
@@ -37,7 +44,8 @@ function cronHuman(cron: string): string {
 function trigHuman(r: RuleDto): string {
   const t = r.trigger ?? {}
   if (t.kind === 'time') return `⏰ ${cronHuman(t.cron ?? '')}`
-  if (t.kind === 'telemetry') return `📡 ${t.device}.${t.field} ${t.op} ${JSON.stringify(t.value)}`
+  if (t.kind === 'telemetry')
+    return `📡 ${t.device}.${t.field} ${OP_SYMBOL[t.op] ?? t.op} ${JSON.stringify(t.value)}`
   return '?'
 }
 
@@ -154,6 +162,13 @@ export default function Rules() {
 
   const patch = (id: string, body: Record<string, unknown>, note: string) =>
     act(() => api.patch(`/rules/${id}`, body), note)
+
+  // зміна поля тригера: оператор скидається, якщо він недоступний для нового типу
+  const pickTField = (f: string) => {
+    if (!draft) return
+    const ops = opsFor(fieldSpecs(manifests, devices, draft.tDev)[f]?.type ?? null)
+    setDraft({ ...draft, tField: f, tOp: ops.includes(draft.tOp) ? draft.tOp : (ops[0] ?? 'eq'), tVal: '' })
+  }
 
   const openEdit = (r: RuleDto) => {
     const t = r.trigger ?? {}
@@ -350,14 +365,17 @@ export default function Rules() {
               {draft.triggerKind === 'telemetry' && (
                 <label className="full" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <DeviceSelect devices={devices} value={draft.tDev}
-                    onChange={(id) => setDraft({ ...draft, tDev: id, tField: '', tVal: '' })} />
+                    onChange={(id) => setDraft({ ...draft, tDev: id, tField: '', tOp: 'eq', tVal: '' })} />
                   <select value={draft.tField}
-                    onChange={(e) => setDraft({ ...draft, tField: e.target.value, tVal: '' })}>
+                    onChange={(e) => pickTField(e.target.value)}>
                     <option value="">— Select field —</option>
                     {Object.keys(fieldSpecs(manifests, devices, draft.tDev)).map((f) => <option key={f}>{f}</option>)}
                   </select>
-                  <select value={draft.tOp} onChange={(e) => setDraft({ ...draft, tOp: e.target.value })}>
-                    {OPS.map((o) => <option key={o}>{o}</option>)}
+                  <select value={opsFor(fieldSpecs(manifests, devices, draft.tDev)[draft.tField]?.type ?? null).includes(draft.tOp)
+                    ? draft.tOp : 'eq'}
+                    onChange={(e) => setDraft({ ...draft, tOp: e.target.value })}>
+                    {opsFor(fieldSpecs(manifests, devices, draft.tDev)[draft.tField]?.type ?? null).map((o) =>
+                      <option key={o} value={o}>{OP_SYMBOL[o]}</option>)}
                   </select>
                   <ValueInput spec={fieldSpecs(manifests, devices, draft.tDev)[draft.tField]}
                     op={draft.tOp} value={draft.tVal} style={{ width: 80 }}
@@ -462,19 +480,25 @@ function CondRow({ devices, manifests, row, onChange, onDel }:
   { devices: { dev: DeviceDto; room: RoomDto }[]; manifests: any
     row: CondRow; onChange: (r: CondRow) => void; onDel: () => void }) {
   const specs = fieldSpecs(manifests, devices, row.device)
+  const ops = opsFor(specs[row.field]?.type ?? null)
+  const op = ops.includes(row.op) ? row.op : (ops[0] ?? 'eq')
+  const pickDevice = (id: string) =>
+    onChange({ ...row, device: id, field: '', op: 'eq', value: '' })
+  const pickField = (f: string) => {
+    const nextOps = opsFor(specs[f]?.type ?? null)
+    onChange({ ...row, field: f, op: nextOps.includes(row.op) ? row.op : (nextOps[0] ?? 'eq'), value: '' })
+  }
   return (
     <div className="act-edit-row">
-      <DeviceSelect devices={devices} value={row.device}
-        onChange={(id) => onChange({ ...row, device: id, field: '', value: '' })} />
-      <select value={row.field}
-        onChange={(e) => onChange({ ...row, field: e.target.value, value: '' })}>
+      <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
+      <select value={row.field} onChange={(e) => pickField(e.target.value)}>
         <option value="">— Select field —</option>
         {Object.keys(specs).map((f) => <option key={f}>{f}</option>)}
       </select>
-      <select value={row.op} onChange={(e) => onChange({ ...row, op: e.target.value })}>
-        {OPS.map((o) => <option key={o}>{o}</option>)}
+      <select value={op} onChange={(e) => onChange({ ...row, op: e.target.value })}>
+        {ops.map((o) => <option key={o} value={o}>{OP_SYMBOL[o]}</option>)}
       </select>
-      <ValueInput spec={specs[row.field]} op={row.op} value={row.value}
+      <ValueInput spec={specs[row.field]} op={op} value={row.value}
         onChange={(v) => onChange({ ...row, value: v })} style={{ width: 110 }} />
       <button className="act-btn" onClick={onDel}>✕</button>
       <ValueHint spec={specs[row.field]} />
@@ -563,6 +587,13 @@ function ValueHint({ spec }: { spec?: FieldSpec | null }) {
   const hint = fieldHint(spec)
   if (!hint) return null
   return <span className="dim val-hint">{hint}</span>
+}
+
+// доступні оператори: для числових полів — всі, для решти — без >,<,≥,≤
+// (невідомий тип — поки дозволяємо всі, фінальну перевірку робить валідатор)
+function opsFor(ftype: string | null): string[] {
+  if (!ftype || ftype === 'number') return [...OPS]
+  return OPS.filter((o) => !OPS_NUMERIC_ONLY.includes(o))
 }
 
 function ActRowEdit({ devices, row, onChange, onDel }:
