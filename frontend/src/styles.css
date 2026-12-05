@@ -121,6 +121,8 @@ button, .btn { background: var(--bg-2); color: var(--text); border: 2px solid va
 button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .btn { background: var(--blue); color: #fff; border-color: var(--blue); }
 .btn.ghost { background: var(--bg-2); color: var(--text); border-color: var(--line); }
+/* активний перемикач (READY-BY): синя заливка */
+.btn.is-active { background: var(--blue); color: #fff; border-color: var(--blue); }
 .btn:disabled, button:disabled { opacity: 0.45; cursor: default; }
 .logout { background: none; color: var(--dim); border: 2px solid var(--line);
   padding: 4px 10px; cursor: pointer; font-size: 13px; font-family: inherit; border-radius: 0; }

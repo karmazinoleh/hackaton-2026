@@ -202,6 +202,7 @@ export default function Rules() {
       explanation: r.explanation ?? '',
     })
     setErrors(null); setOkNote(null)
+    setReadyBy(null); setShiftNote(null)   // редактор нової/іншої правила — перемикач скидається
   }
 
   // deep-link /rules?edit=<rule_id>: одне відкриття редактора на параметр
@@ -233,6 +234,9 @@ export default function Rules() {
 
   const [eta, setEta] = useState<any>(null)
   const [shiftNote, setShiftNote] = useState<{ ok: boolean; text: string } | null>(null)
+  // READY-BY як ПЕРЕМИКАЧ: запамʼятовуємо час/ціль до натискання, щоб
+  // відтискання повернуло правило до початкового вигляду
+  const [readyBy, setReadyBy] = useState<null | { time: string; target: number; addedMode: boolean }>(null)
   useEffect(() => {
     setEta(null)
     if (!draft || !thermalAct || !(thermalAct.target > 0)) return
@@ -245,8 +249,22 @@ export default function Rules() {
     return () => clearTimeout(t)
   }, [draft?.time, thermalAct?.device, thermalAct?.target, thermalAct?.mode])  // eslint-disable-line
 
-  const makeReadyBy = async () => {
+  const toggleReadyBy = async () => {
     if (!draft || !thermalAct) return
+    // ── відтискання: повернути час і target, зняти авто-доданий mode ──
+    if (readyBy) {
+      let actions = draft.actions.map((a) =>
+        a.device === thermalAct.device && a.action === 'set_target'
+          ? { ...a, params: { ...a.params, target_c: readyBy.target } } : a)
+      if (readyBy.addedMode)
+        actions = actions.filter((a) =>
+          !(a.device === thermalAct.device && a.action === 'set_mode'))
+      setDraft({ ...draft, time: readyBy.time, actions })
+      setReadyBy(null)
+      setShiftNote(null)
+      return
+    }
+    // ── натискання: порахувати зсув і застосувати ──
     setShiftNote(null)
     const at = draft.time
     try {
@@ -258,12 +276,15 @@ export default function Rules() {
         return
       }
       const p = r.plan
+      const hadMode = draft.actions.some((a) =>
+        a.device === thermalAct.device && a.action === 'set_mode')
       let actions = draft.actions.map((a) =>
         a.device === thermalAct.device && a.action === 'set_target'
           ? { ...a, params: { ...a.params, target_c: p.heat_end_c } } : a)
-      if (!actions.some((a) => a.device === thermalAct.device && a.action === 'set_mode'))
+      if (!hadMode)
         actions = [{ device: thermalAct.device, action: 'set_mode', params: { mode: p.mode } }, ...actions]
       setDraft({ ...draft, time: p.start_hhmm, actions })
+      setReadyBy({ time: at, target: thermalAct.target, addedMode: !hadMode })
       setShiftNote({ ok: true, text:
         `✓ Trigger moved to ${p.start_hhmm} · heat to ${p.heat_end_c}°C ` +
         `(cooling-compensated, ~${Math.round(p.tau_min)} min, ${p.kwh} kWh) → ` +
@@ -311,7 +332,7 @@ export default function Rules() {
 
       {canEdit && (
         <div className="rule-ctrl" style={{ marginBottom: 12 }}>
-          <button className="btn" onClick={() => { setDraft(emptyDraft()); setErrors(null); setOkNote(null) }}>
+          <button className="btn" onClick={() => { setDraft(emptyDraft()); setErrors(null); setOkNote(null); setReadyBy(null); setShiftNote(null) }}>
             + NEW RULE
           </button>
           <span className="dim">Rules are validated before saving (POST /rules/validate)</span>
@@ -492,10 +513,17 @@ export default function Rules() {
                     </div>
                   )}
                   <div className="row" style={{ marginTop: 4 }}>
-                    <button className="btn ghost tiny" onClick={makeReadyBy}>
-                      ⏱ READY-BY: {thermalAct.target}°C at {draft.time}
+                    <button className={`btn ghost tiny${readyBy ? ' is-active' : ''}`}
+                            title={readyBy ? 'Click to revert to the original trigger' :
+                                            'Shift the trigger earlier + cooling compensation (as the optimizer does)'}
+                            onClick={toggleReadyBy}>
+                      {readyBy
+                        ? `⏱ READY-BY ON — ${readyBy.target}°C at ${readyBy.time} · click to revert`
+                        : `⏱ READY-BY: ${thermalAct.target}°C at ${draft.time}`}
                     </button>
-                    <span className="dim">shifts the trigger earlier + cooling compensation (as the optimizer does)</span>
+                    {!readyBy && (
+                      <span className="dim">shifts the trigger earlier + cooling compensation (as the optimizer does)</span>
+                    )}
                   </div>
                   {shiftNote && (
                     <div style={{ marginTop: 4, fontSize: 12.5,
