@@ -32,9 +32,16 @@ class Jobs:
         if now.hour == 3 and (key, "optimizer") not in self._done:
             self._done.add((key, "optimizer"))
             await asyncio.to_thread(run_plan_job, now)
-        # N3 (#32): вікно дії access-ключів — хвилинна точність, sweep кожну
-        # хвилину і в fast (sim skip / generate_history чесно гинуть ключі)
-        await asyncio.to_thread(self._key_sweep, now)
+        # N3 (#32): вікно дії access-ключів — sweep щохвилини і в fast (sim
+        # skip / generate_history чесно гинуть ключі). У fast — кожні 10 хв
+        # (43k тіків 30-денного skip роблять кожнохвилинний DB-sweep дорогим:
+        # CI 40.9s > поріг), expired_at при цьому фіксується ТОЧНОЮ межею
+        # вікна (expire_due_keys) — момент смерті не зсувається.
+        if fast:
+            if now.minute % 10 == 0:
+                self._key_sweep(now)
+        else:
+            await asyncio.to_thread(self._key_sweep, now)
         if now.minute % 10 == 0:   # терміни продуктів: детерміновано, і в fast
             await asyncio.to_thread(self._fridge_sweep, now)
         if fast:

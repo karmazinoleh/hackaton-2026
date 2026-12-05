@@ -95,7 +95,9 @@ def expire_due_keys(db: Session, now: datetime) -> list[dict]:
                     AccessKey.valid_until <= now).all())
     events: list[dict] = []
     for k in rows:
-        k.expired_at = now
+        # момент смерті = ТОЧНА межа вікна (не час sweep-а): у fast-режимі
+        # sweep ходить кожні 10 хв, але час самознищення не зсувається
+        k.expired_at = k.valid_until
         killed = tokens.revoke_by_key_id(k.id)   # усі живі key-сесії вмирають
         user = db.get(User, k.user_id)
         events.append({"key_id": k.id, "user_id": k.user_id,
