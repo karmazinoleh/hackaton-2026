@@ -29,6 +29,17 @@ def period_totals(db: Session, start: datetime, end: datetime) -> dict:
             "water_cost_pln": round(water[1] or 0.0, 2)}
 
 
+def week_savings(db: Session, now: datetime) -> dict:
+    """Кумулятивні заощадження за 7 діб + сьогоднішня дельта (віртуальний час).
+    Агрегат напряму з savings_log — відновлюється після рестарту з БД."""
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week0 = day0 - timedelta(days=7)
+    rows = db.query(SavingsLog).filter(SavingsLog.ts >= week0).all()
+    return {"week_pln": round(sum(r.saved_pln for r in rows), 2),
+            "week_kwh": round(sum(r.saved_kwh for r in rows), 2),
+            "today_pln": round(sum(r.saved_pln for r in rows if r.ts >= day0), 2)}
+
+
 def daily_totals(db: Session, start: datetime, end: datetime) -> dict:
     """Зворотно-сумісний аліас (старе імʼя тижневого звіту)."""
     return period_totals(db, start, end)
