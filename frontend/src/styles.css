@@ -121,3 +121,8 @@ select, input[type="text"] { background: #12161e; color: var(--text); border: 1p
 .st-delayed { color: var(--accent); }
 pre.guard { background: #12161e; border: 1px solid var(--line); border-radius: 8px;
   padding: 8px; font-size: 12px; overflow: auto; margin: 6px 0 0; }
+
+/* FridgeTest (A6+A7): бейджі термінів придатності */
+.badge.okb { background: #10331f; color: var(--ok); }
+.badge.warnb { background: #332711; color: var(--warn); }
+.badge.badb { background: #331417; color: #e5484d; }

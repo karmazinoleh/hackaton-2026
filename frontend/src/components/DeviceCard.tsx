@@ -38,6 +38,8 @@ const ACTION_LABELS: Record<string, string> = {
   start_wash: 'Запустити', start_cleaning: 'Прибрати', dock: 'На базу',
   open: 'Відкрити', close: 'Закрити',
   open_door: 'Відкрити', close_door: 'Закрити',
+  mark_home: 'Я вдома', mark_away: 'Мене нема',
+  trigger: 'Рух!', reset: 'Скинути',
   set_position: 'Позиція', refill: 'Долити воду',
 }
 
@@ -100,7 +102,8 @@ function validateParams(schema: Record<string, FieldSchema>, values: Record<stri
 }
 
 // Кнопка дії: без параметрів — звичайна; enum — segmented; число — інпут+OK.
-function ActionCtl({ name, spec, state, act }: {
+// (експорт: використовується також у dev-панелі керування девайсами)
+export function ActionCtl({ name, spec, state, act }: {
   name: string
   spec: ActionSchema
   state: Record<string, unknown>

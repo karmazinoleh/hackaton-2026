@@ -11,7 +11,10 @@ export default function Dashboard() {
   const [prompt, setPrompt] = useState<any | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
 
-  const load = () => api.get('/rooms').then((d: { rooms: RoomDto[] }) => setRooms(d.rooms))
+  const load = () => api.get('/rooms').then((d: { rooms: RoomDto[] }) => {
+    setRooms(d.rooms)
+    return d // react-query v5: queryFn не може повертати undefined
+  })
   useQuery({ queryKey: ['rooms'], queryFn: load })
   const { data: manifests } = useQuery({
     queryKey: ['manifests'],

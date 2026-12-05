@@ -2,11 +2,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, currentUserId, setUser } from './api/client'
 import Dashboard from './pages/Dashboard'
+import DevDevices from './pages/DevDevices'
+import FridgeTest from './pages/FridgeTest'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
 import Stub from './pages/Stub'
 
-type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck'
+type Tab = 'dashboard' | 'chat' | 'habits' | 'rules' | 'reports' | 'access' | 'playground' | 'precheck' | 'fridge' | 'dev'
 
 // Оболонка фундаменту: перемикач користувача (RBAC-демо) + таби.
 // Реальні сторінки — задачі Аліси (front-end), див. docs/FEATURES.md.
@@ -19,12 +21,14 @@ const OWNERS: Record<Tab, string> = {
   access: 'Олег',
   playground: 'Олег (E1 пісочниця)',
   precheck: 'Аліса (A1b — тест пре-чеку)',
+  fridge: 'Аліса (A6+A7 — тест холодильника і налаштувань)',
+  dev: 'Аліса (A7 — dev-панель девайсів)',
 }
 
 const LABELS: Record<Tab, string> = {
   dashboard: 'dashboard', chat: 'chat', habits: 'habits', rules: 'rules',
   reports: 'reports', access: 'access', precheck: 'pre-check (тест)',
-  playground: '⚙️ sandbox',
+  playground: '⚙️ sandbox', fridge: '🧊 fridge (тест)', dev: '🛠 девайси',
 }
 
 export default function App() {
@@ -51,7 +55,7 @@ export default function App() {
       </div>
 
       <div className="tabs">
-        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
+        {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck', 'fridge', 'dev'] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
             {LABELS[t]}
           </button>
@@ -61,6 +65,8 @@ export default function App() {
       {tab === 'dashboard' ? <Dashboard /> :
         tab === 'playground' ? <PlannerPlayground /> :
         tab === 'precheck' ? <PrecheckTest /> :
+        tab === 'fridge' ? <FridgeTest /> :
+        tab === 'dev' ? <DevDevices /> :
         <Stub tab={tab} owner={OWNERS[tab]} />}
     </div>
   )
