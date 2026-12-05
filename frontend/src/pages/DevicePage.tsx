@@ -64,12 +64,13 @@ type DayDto = {
   thermal: boolean
   bands: Band[]
   series: { min: number; temp_c: number }[] | null
-  draws: { min: number; liters: number }[]
+  draws: { min: number; liters: number; demo?: boolean }[]
   heating_windows: { start_min: number; end_min: number }[]
   firings: { min: number; rule_id: string; name: string; origin: string;
              actions: any[]; changed?: any[]; telemetry?: boolean }[]
   windows: { start_min: number; end_min: number; saving_pln: number; explanation: string }[]
   initial_temp_c: number | null
+  target_c?: number | null
 }
 
 const ORIGIN_COLORS: Record<string, string> = {
@@ -243,7 +244,16 @@ export default function DevicePage() {
         {dayQ.isLoading || !dayQ.data ? (
           <div className="dim">… simulating {chartIso}</div>
         ) : (
-          <DayChart day={dayQ.data} />
+          <>
+            <DayChart day={dayQ.data} />
+            {device.type === 'boiler' && (
+              <DemoDrawsPanel
+                deviceId={deviceId}
+                demo={dayQ.data.draws.filter((d) => d.demo).map((d) => ({ min: d.min, liters: d.liters }))}
+                canControl={can(me, `device:${deviceId}`, 'control', devRoomId(rooms, deviceId))}
+                onChanged={() => dayQ.refetch()} />
+            )}
+          </>
         )}
       </div>
 
@@ -446,6 +456,34 @@ function DayChart({ day }: { day: DayDto }) {
           </rect>
         ))}
 
+        {/* лінія target, яку задають правила (ступінчаста пунктирна) */}
+        {day.thermal && (() => {
+          const segs: { from: number; to: number; t: number }[] = []
+          let cur = day.target_c ?? null
+          let from = 0
+          const changes = day.firings
+            .flatMap((f) => (f.changed ?? []).filter((c) => c.what === 'target_c')
+              .map((c) => ({ min: f.min, t: Number(c.value) })))
+            .sort((a, b) => a.min - b.min)
+          for (const ch of changes) {
+            if (cur != null && ch.min > from) segs.push({ from, to: ch.min, t: cur })
+            cur = ch.t
+            from = ch.min
+          }
+          if (cur != null) segs.push({ from, to: 1440, t: cur })
+          return segs.filter((s) => s.t >= yLo && s.t <= yHi).map((s, i) => (
+            <g key={`tg${i}`}>
+              <line x1={x(s.from)} x2={x(s.to)} y1={y(s.t)} y2={y(s.t)}
+                    stroke="var(--blue)" strokeWidth={1.4} strokeDasharray="7 5" opacity={0.85}>
+                <title>{`Target ${s.t.toFixed(0)}°C from ${hhmm(s.from)} (set by rules) — the temperature chases this line, never jumps: heating clamps at target, drops are only natural cooling`}</title>
+              </line>
+              <text x={x(s.from) + 4} y={y(s.t) - 4} fontSize={9.5} fill="var(--blue)">
+                target {s.t.toFixed(0)}°
+              </text>
+            </g>
+          ))
+        })()}
+
         {/* крива температури дня (дзеркало термофізики + усі правила) */}
         {day.thermal && curve && (
           <path d={curve} fill="none" stroke="var(--amber)" strokeWidth={2.2} />
@@ -458,8 +496,10 @@ function DayChart({ day }: { day: DayDto }) {
           return (
             <g key={`d${i}`} transform={`translate(${cx},${cy - 9})`}>
               <path d="M0,-6.5 C2.6,-3.2 4.6,-1 4.6,1.6 A4.6,4.6 0 1 1 -4.6,1.6 C-4.6,-1 -2.6,-3.2 0,-6.5 Z"
-                    fill="var(--blue)" stroke="var(--text)" strokeWidth={0.9}>
-                <title>{`Water draw ${hhmm(d.min)} · ${Math.round(d.liters)} L — temperature drops (cold water mixes in)`}</title>
+                    fill={d.demo ? 'var(--amber)' : 'var(--blue)'}
+                    stroke="var(--text)" strokeWidth={0.9}>
+                <title>{(d.demo ? 'Manual demo draw' : 'Scheduled water draw') +
+                  ` ${hhmm(d.min)} · ${Math.round(d.liters)} L — temperature drops (cold water mixes in)`}</title>
               </path>
             </g>
           )
@@ -493,9 +533,11 @@ function DayChart({ day }: { day: DayDto }) {
 
       <div className="row" style={{ marginTop: 6 }}>
         <span className="tag"><span style={{ color: 'var(--amber)' }}>―</span> temperature (simulated with all rules)</span>
+        <span className="tag"><span style={{ color: 'var(--blue)' }}>┄</span> target set by rules</span>
         <span className="tag"><span style={{ color: 'var(--green)' }}>▬</span> heating</span>
         <span className="tag"><span style={{ color: 'var(--blue)' }}>▬</span> optimizer window</span>
-        <span className="tag"><span style={{ color: 'var(--blue)' }}>💧</span> water draw</span>
+        <span className="tag"><span style={{ color: 'var(--blue)' }}>💧</span> scheduled draw</span>
+        <span className="tag"><span style={{ color: 'var(--amber)' }}>💧</span> manual demo draw</span>
         <span className="tag">◆ rule firing</span>
         <span className="tag"><span style={{ color: 'var(--dim)' }}>▒</span> price band</span>
       </div>
@@ -504,6 +546,83 @@ function DayChart({ day }: { day: DayDto }) {
           Price bands and scheduled rule firings for this day (temperature curve is available for boiler/heater).
         </div>
       )}
+    </div>
+  )
+}
+
+/* ---------- демо-забори води (що-якщо на графіку бойлера) ----------
+   Це ОВЕРЕЙД ГРАФІКА, не реальні лічильники: доданий забір одразу
+   змінює симуляовану криву t°C, щоб показати поведінку температури.
+   Розкладені забори (scheduled) — демо-розклад попиту DEMAND_SCHEDULE:
+   будні душ 07:20 · 40 л + посуд 19:45 · 15 л, вихідні 09:15 — ті самі
+   якорі, проти яких оптимізатор планує нагрів. */
+
+function DemoDrawsPanel({ deviceId, demo, canControl, onChanged }: {
+  deviceId: string
+  demo: { min: number; liters: number }[]
+  canControl: boolean
+  onChanged: () => void
+}) {
+  const [time, setTime] = useState('17:30')
+  const [liters, setLiters] = useState(40)
+  const [err, setErr] = useState<string | null>(null)
+  const hhmm = (min: number) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`
+  const parse = (s: string): number => {
+    const [h, m] = s.split(':').map(Number)
+    return (h || 0) * 60 + (m || 0)
+  }
+  const save = async (items: { time: string; liters: number }[]) => {
+    setErr(null)
+    try { await api.post(`/devices/${deviceId}/demo-draws`, { items }); onChanged() }
+    catch (e: any) {
+      setErr(englishError(e?.data?.detail ?? e?.message, 'Unable to save demo draws.'))
+    }
+  }
+  if (!canControl) {
+    return <div className="dim" style={{ marginTop: 8 }}>
+      Demo draws need <code>control</code> permission on this device.
+    </div>
+  }
+  return (
+    <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+      <div className="row">
+        <b style={{ fontSize: 13 }}>DEMO WATER DRAWS</b>
+        <span className="dim">
+          what-if only (chart overlay, meters untouched) · scheduled draws follow the demo demand schedule
+          (weekdays shower 07:20 · 40 L, dishes 19:45 · 15 L; weekends 09:15)
+        </span>
+      </div>
+      <div className="row" style={{ marginTop: 6 }}>
+        <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+        <input type="number" min={1} max={500} value={liters} style={{ width: 70 }}
+               onChange={(e) => setLiters(Number(e.target.value))} />
+        <span className="dim">L</span>
+        <button className="btn ghost tiny"
+                disabled={!time || !(liters > 0)}
+                onClick={() => save([...demo.map((d) => ({ time: hhmm(d.min), liters: d.liters })),
+                                     { time, liters }])}>
+          + Add draw
+        </button>
+        {demo.map((d, i) => (
+          <span key={i} className="chip on" style={{ cursor: 'pointer' }}
+                title="Remove this demo draw"
+                onClick={() => save(demo.filter((_, j) => j !== i)
+                  .map((x) => ({ time: hhmm(x.min), liters: x.liters })))}>
+            💧 {hhmm(d.min)} · {Math.round(d.liters)} L ✕
+          </span>
+        ))}
+        {demo.length > 0 && (
+          <button className="btn ghost tiny"
+                  onClick={async () => {
+                    setErr(null)
+                    try { await api.del(`/devices/${deviceId}/demo-draws`); onChanged() }
+                    catch (e: any) { setErr(englishError(e?.data?.detail ?? e?.message, 'Unable to clear.')) }
+                  }}>
+            Clear all
+          </button>
+        )}
+      </div>
+      {err && <div className="devcard-err">✗ {err}</div>}
     </div>
   )
 }

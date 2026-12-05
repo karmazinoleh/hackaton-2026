@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 from croniter import croniter
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -365,6 +366,15 @@ def device_day(device_id: str, request: Request, date: str | None = None,
         if row.type == "boiler" else []
     anchors_by_min = {a["min"]: a["liters"] for a in anchors}
 
+    # демо-оверайди користувача (кнопка на графіку): що-якщо забір води о HH:MM
+    demo_draws: list[dict] = []
+    demo_map = getattr(rt, "demo_draws", None)
+    if demo_map and device_id in demo_map:
+        for d in demo_map[device_id]:
+            anchors_by_min[d["min"]] = d["liters"]
+            demo_draws.append(d)
+    demo_mins = {d["min"] for d in demo_draws}
+
     series: list[dict] = [{"min": 0, "temp_c": round(temp, 2)}]
     draws: list[dict] = []
     heating_windows: list[dict] = []
@@ -394,11 +404,11 @@ def device_day(device_id: str, request: Request, date: str | None = None,
                                     "type": r.type, "origin": r.origin,
                                     "actions": r.actions or [],
                                     "changed": changed, "telemetry": True})
-        # 3) забір гарячої води (якір попиту бойлера)
+        # 3) забір гарячої води (якір попиту / демо-оверайд користувача)
         liters = anchors_by_min.get(m)
         if liters:
             temp = (temp * max(vol - liters, 0) + _ambient_at(day0, m) * liters) / vol
-            draws.append({"min": m, "liters": liters})
+            draws.append({"min": m, "liters": liters, "demo": m in demo_mins})
         # 4) фізика: нагрів з клампом по target + охолодження Ньютона
         heating = (sim_state["power"] == "on" and sim_state["mode"] in ("eco", "boost")
                    and temp < sim_state["target_c"])
@@ -427,3 +437,60 @@ def device_day(device_id: str, request: Request, date: str | None = None,
     out.update({"thermal": True, "series": series, "draws": draws,
                 "heating_windows": heating_windows})
     return out
+
+
+# ---------- демо-оверайди забору води (кнопки на графіку бойлера) ----------
+
+def _demo_draw_list(rt, device_id: str) -> list[dict]:
+    if not hasattr(rt, "demo_draws"):
+        rt.demo_draws = {}          # in-memory: демо-інструмент, чиститься рестартом
+    return rt.demo_draws.setdefault(device_id, [])
+
+
+class DemoDrawsIn(BaseModel):
+    items: list[dict]  # [{time: "HH:MM", liters: float}]
+
+
+@router.post("/devices/{device_id}/demo-draws")
+def set_demo_draws(device_id: str, body: DemoDrawsIn, request: Request,
+                   user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Демо-інструмент для графіка бойлера: задати список «що-якщо» заборів
+    води (замінює попередній). Це ОВЕРЕЙД ГРАФІКА — реальний стан/лічильники
+    не чіпаються. RBAC: control на девайс."""
+    row = db.get(Device, device_id)
+    if not row:
+        raise HTTPException(404, f"Device '{device_id}' not found")
+    if not has_perm(db, user.id, f"device:{device_id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 f"permission 'control' for '{device_id}'")
+    rt = request.app.state.rt
+    items: list[dict] = []
+    for raw in (body.items or [])[:12]:
+        try:
+            hh, mm = str(raw.get("time", "")).split(":")
+            minute = int(hh) * 60 + int(mm)
+            liters = float(raw.get("liters", 0))
+        except (ValueError, AttributeError):
+            raise HTTPException(422, "Each item must be {time: 'HH:MM', liters: number}")
+        if not (0 <= minute < 1440):
+            raise HTTPException(422, "time must be within one day (00:00–23:59)")
+        if not (0 < liters <= 500):
+            raise HTTPException(422, "liters must be 1–500")
+        items.append({"min": minute, "liters": liters})
+    lst = _demo_draw_list(rt, device_id)
+    lst[:] = items
+    return {"ok": True, "items": items}
+
+
+@router.delete("/devices/{device_id}/demo-draws")
+def clear_demo_draws(device_id: str, request: Request,
+                     user: User = Depends(get_current_user), db=Depends(get_db)):
+    row = db.get(Device, device_id)
+    if not row:
+        raise HTTPException(404, f"Device '{device_id}' not found")
+    if not has_perm(db, user.id, f"device:{device_id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 f"permission 'control' for '{device_id}'")
+    rt = request.app.state.rt
+    _demo_draw_list(rt, device_id).clear()
+    return {"ok": True, "items": []}
