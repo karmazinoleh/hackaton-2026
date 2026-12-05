@@ -1,10 +1,12 @@
 // Device detail page: logged events (time-driven / device-driven),
-// the planned-work chart for the next few days, and the rules touching
-// this device. Data: GET /api/devices/{id}/insights (deterministic, 0 tokens).
-import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+// a playground-style day chart (price bands + temperature curve with ALL
+// rules of this device), and editable rules. Data: deterministic, 0 tokens.
+//   GET /api/devices/{id}/insights — events, rules, upcoming firings
+//   GET /api/devices/{id}/day      — one-day simulation (bands + curve)
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { api, DeviceDto } from '../api/client'
+import { api, can, DeviceDto, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
 import { useHomeWs } from '../api/ws'
 import { DeviceActions, deviceIsOn } from '../components/DeviceCard'
@@ -20,13 +22,10 @@ type EventItem = {
   payload: Record<string, any>
   rule_id?: string
   rule_name?: string
-  rule_type?: string
   rule_origin?: string
   status?: string
-  label: string
   dep?: 'time' | 'telemetry' | null
 }
-type WindowItem = { start: string; end: string; saving_pln: number; explanation: string }
 type FireItem = {
   at: string
   rule_id: string
@@ -47,7 +46,6 @@ type RuleCard = {
   trigger: { kind: string; cron?: string; device?: string; field?: string; op?: string; value?: unknown }
   conditions: { device: string; field: string; op: string; value: unknown }[]
   actions: { device: string; action: string; params?: Record<string, unknown> }[]
-  guard: { expect?: { device: string; field: string; op: string; value: unknown }[] } | null
   validity: { date?: string } | null
   dep: 'time' | 'telemetry'
   others: { id: string; name: string; role: string }[]
@@ -56,9 +54,22 @@ type InsightsDto = {
   now: string
   device: { id: string; name: string; type: string; room: string; state: Record<string, unknown> }
   events: EventItem[]
-  windows: WindowItem[]
   fires: FireItem[]
   rules: RuleCard[]
+}
+type Band = { starts_min: number; ends_min: number; price: number }
+type DayDto = {
+  date: string
+  is_today: boolean
+  thermal: boolean
+  bands: Band[]
+  series: { min: number; temp_c: number }[] | null
+  draws: { min: number; liters: number }[]
+  heating_windows: { start_min: number; end_min: number }[]
+  firings: { min: number; rule_id: string; name: string; origin: string;
+             actions: any[]; changed?: any[]; telemetry?: boolean }[]
+  windows: { start_min: number; end_min: number; saving_pln: number; explanation: string }[]
+  initial_temp_c: number | null
 }
 
 const ORIGIN_COLORS: Record<string, string> = {
@@ -86,16 +97,12 @@ const fmtTs = (s: string) => {
   const d = new Date(s)
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-const fmtTime = (s: string) => {
-  const d = new Date(s)
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-const dayKey = (s: string) => new Date(s).toISOString().slice(0, 10)
 const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const dayLabel = (s: string) => {
-  const d = new Date(s)
-  return `${DAYS_EN[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}`
-}
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const dayLabel = (d: Date) =>
+  `${DAYS_EN[d.getDay()]} ${pad(d.getDate())} ${MONTHS_EN[d.getMonth()]}`
+const isoOf = (d: Date) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 /** Simple humanization of the demo crons: "0 10 * * 1-5" -> "weekdays 10:00" */
 function cronHuman(cron?: string): string {
   if (!cron) return ''
@@ -107,22 +114,43 @@ function cronHuman(cron?: string): string {
   return `${dowTxt} ${pad(+h)}:${pad(+m)}`
 }
 
+const MAX_BACK_DAYS = 3
+const MAX_FWD_DAYS = 6
+
 export default function DevicePage() {
   const { id: deviceId = '' } = useParams()
+  const nav = useNavigate()
   const [showAllEvents, setShowAllEvents] = useState(false)
+  const [dayOffset, setDayOffset] = useState(0)
+
   const { data, refetch } = useQuery({
     queryKey: ['device-insights', deviceId],
     queryFn: () => api.get(`/devices/${deviceId}/insights?days=3`) as Promise<InsightsDto>,
   })
   const { data: rooms } = useRooms()
-  const { data: me } = useQuery<any>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
+  const canEditRules = can(me, 'module:rules', 'create_rule')
   const devices = useMemo(() => deviceEntries(rooms as any), [rooms])
   const devDto = useMemo(() =>
     (rooms?.rooms ?? []).flatMap((r: any) => r.devices)
       .find((d: DeviceDto) => d.id === deviceId) as DeviceDto | undefined, [rooms, deviceId])
 
+  // живі точкові оновлення стану — перечитати події девайса
   useHomeWs((m) => {
     if (m.type === 'device_state' && (m.data as any)?.id === deviceId) refetch()
+  })
+
+  // дата для графіка: now від бекенду + зсув
+  const nowDate = data ? new Date(data.now) : new Date()
+  const chartDate = useMemo(() => {
+    const d = new Date(nowDate)
+    d.setDate(d.getDate() + dayOffset)
+    return d
+  }, [nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), dayOffset])  // eslint-disable-line
+  const chartIso = isoOf(chartDate)
+  const dayQ = useQuery({
+    queryKey: ['device-day', deviceId, chartIso],
+    queryFn: () => api.get(`/devices/${deviceId}/day?date=${chartIso}`) as Promise<DayDto>,
   })
 
   if (!data || !devDto) {
@@ -136,7 +164,7 @@ export default function DevicePage() {
     )
   }
 
-  const { device, events, windows, fires, rules } = data
+  const { device, events, rules } = data
   const timeRules = rules.filter((r) => r.dep === 'time')
   const deviceRules = rules.filter((r) => r.dep === 'telemetry')
   const shownEvents = showAllEvents ? events : events.slice(0, 20)
@@ -195,22 +223,58 @@ export default function DevicePage() {
         </div>
       </div>
 
-      <ScheduleChart windows={windows} fires={fires} now={data.now} />
+      {/* ---------- денний графік (playground-стиль) ---------- */}
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div className="row" style={{ marginBottom: 8 }}>
+          <div className="sec-title" style={{ margin: 0 }}>══════ <b>PLANNED WORK</b> ══════</div>
+          <span className="grow" />
+          <button className="btn ghost tiny" disabled={dayOffset <= -MAX_BACK_DAYS}
+                  title="Previous day"
+                  onClick={() => setDayOffset(dayOffset - 1)}>←</button>
+          <b style={{ fontSize: 14 }}>
+            {dayOffset === 0 ? 'TODAY · ' : ''}{dayLabel(chartDate)}
+          </b>
+          <button className="btn ghost tiny" disabled={dayOffset >= MAX_FWD_DAYS}
+                  title="Next day"
+                  onClick={() => setDayOffset(dayOffset + 1)}>→</button>
+          <button className="btn ghost tiny" disabled={dayOffset === 0}
+                  onClick={() => setDayOffset(0)}>Today</button>
+        </div>
+        {dayQ.isLoading || !dayQ.data ? (
+          <div className="dim">… simulating {chartIso}</div>
+        ) : (
+          <DayChart day={dayQ.data} />
+        )}
+      </div>
 
       {/* ---------- правила ---------- */}
       <div className="dp-grid">
         <div className="card">
-          <div className="sec-title" style={{ margin: '0 0 10px' }}>══════ <b>TIME RULES</b> ══════</div>
+          <div className="sec-title" style={{ margin: '0 0 10px' }}>
+            ══════ <b>TIME RULES</b> ══════
+            <span className="dim"> click a rule to edit</span>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {timeRules.length === 0 && <span className="dim">No scheduled rules for this device.</span>}
-            {timeRules.map((r) => <RuleItem key={r.id} r={r} self={device.id} devices={devices} />)}
+            {timeRules.map((r) => (
+              <RuleItem key={r.id} r={r} self={device.id} devices={devices}
+                        editable={canEditRules}
+                        onEdit={() => nav(`/rules?edit=${r.id}`)} />
+            ))}
           </div>
         </div>
         <div className="card">
-          <div className="sec-title" style={{ margin: '0 0 10px' }}>══════ <b>DEVICE-DRIVEN RULES</b> ══════</div>
+          <div className="sec-title" style={{ margin: '0 0 10px' }}>
+            ══════ <b>DEVICE-DRIVEN RULES</b> ══════
+            <span className="dim"> click a rule to edit</span>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {deviceRules.length === 0 && <span className="dim">No dependencies on other devices.</span>}
-            {deviceRules.map((r) => <RuleItem key={r.id} r={r} self={device.id} devices={devices} />)}
+            {deviceRules.map((r) => (
+              <RuleItem key={r.id} r={r} self={device.id} devices={devices}
+                        editable={canEditRules}
+                        onEdit={() => nav(`/rules?edit=${r.id}`)} />
+            ))}
           </div>
         </div>
       </div>
@@ -270,144 +334,202 @@ function deviceStateShort(d: DeviceDto): string {
     case 'battery': return `${Math.round(s.charge_pct ?? 0)}% · ${s.mode ?? 'idle'}`
     case 'temp_sensor': return `${r(s.temp_c ?? 0)}°C`
     case 'smart_lock': return s.lock === 'locked' ? 'Locked' : 'UNLOCKED'
-    default: return on_off_unknown(s)
+    default: {
+      const parts = Object.entries(s).filter(([, v]) =>
+        ['string', 'number', 'boolean'].includes(typeof v)).slice(0, 2)
+      return parts.map(([k, v]) => `${k}=${String(v).slice(0, 12)}`).join(' · ') || '—'
+    }
   }
 }
-const on_off_unknown = (s: any) =>
-  s.power ? (s.power === 'on' ? 'On' : 'Off') : (JSON.stringify(s).slice(0, 24))
 
-/* ---------- planned work chart for the next few days ---------- */
+/* ---------- денний графік: цінові зони + термо-крива дня ---------- */
 
-const CHART_W = 960
-const LABEL_W = 86
-const ROW_H = 40
+const CH_W = 960
+const CH_H = 250
+const PAD_L = 46
+const PAD_R = 10
+const PAD_T = 26
+const PAD_B = 30
+const PLOT_W = CH_W - PAD_L - PAD_R
+const PLOT_H = CH_H - PAD_T - PAD_B
 
-function ScheduleChart({ windows, fires, now }: { windows: WindowItem[]; fires: FireItem[]; now: string }) {
-  const days = useMemo(() => {
-    const keys = new Set<string>([
-      ...windows.flatMap((w) => [dayKey(w.start), dayKey(w.end)]),
-      ...fires.map((f) => dayKey(f.at)),
-    ])
-    if (keys.size === 0) keys.add(dayKey(now))
-    return [...keys].sort()
-  }, [windows, fires, now])
+function priceColor(p: number, min: number, max: number): string {
+  if (max <= min) return 'hsl(120, 45%, 32%)'
+  const t = (p - min) / (max - min)
+  return `hsl(${Math.round(120 - 120 * t)}, 55%, ${Math.round(38 - 8 * t)}%)`
+}
 
-  const nowDay = dayKey(now)
-  const nowMin = new Date(now).getHours() * 60 + new Date(now).getMinutes()
-  const x = (min: number) => LABEL_W + (min / 1440) * (CHART_W - LABEL_W - 8)
-  const H = 24 + days.length * ROW_H
+function DayChart({ day }: { day: DayDto }) {
+  const bands = day.bands
+  const prices = bands.map((b) => b.price)
+  const pMin = Math.min(...prices, Infinity)
+  const pMax = Math.max(...prices, -Infinity)
+  const x = (min: number) => PAD_L + (min / 1440) * PLOT_W
+  const hhmm = (min: number) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`
 
-  const originColor = (o: string) => ORIGIN_COLORS[o] ?? 'var(--dim)'
+  // вісь градусів: динамічний діапазон серії
+  const series = day.series ?? []
+  const temps = series.map((p) => p.temp_c)
+  const tMin = temps.length ? Math.min(...temps) : 0
+  const tMax = temps.length ? Math.max(...temps) : 100
+  const yLo = Math.floor(Math.min(tMin - 4, 15))
+  const yHi = Math.ceil(Math.max(tMax + 4, 25))
+  const y = (t: number) => PAD_T + PLOT_H - ((t - yLo) / (yHi - yLo)) * PLOT_H
+
+  const curve = series.length
+    ? series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.min).toFixed(1)} ${y(p.temp_c).toFixed(1)}`).join(' ')
+    : ''
+  const tempAt = (min: number): number | null => {
+    if (!series.length) return null
+    let best = series[0]
+    for (const p of series) {
+      if (p.min <= min) best = p
+      else break
+    }
+    return best.temp_c
+  }
+  const step = (yHi - yLo) > 60 ? 20 : 10
 
   return (
-    <div className="card" style={{ marginBottom: 12 }}>
-      <div className="sec-title" style={{ margin: '0 0 8px' }}>
-        ══════ <b>PLANNED WORK</b> ══════
-        <span className="dim"> optimizer windows (bars) and rule firings (diamonds); hover for details</span>
-      </div>
-      <svg viewBox={`0 0 ${CHART_W} ${H}`} className="pg-timeline">
-        {/* годинна сітка */}
+    <div>
+      <svg viewBox={`0 0 ${CH_W} ${CH_H}`} className="pg-timeline">
+        {/* цінові зони плану постачання — фон у стилі пісочниці */}
+        {bands.map((b, i) => {
+          const c = priceColor(b.price, pMin, pMax)
+          return (
+            <g key={`b${i}`}>
+              <rect x={x(b.starts_min)} y={PAD_T} width={Math.max(x(b.ends_min) - x(b.starts_min), 1)}
+                    height={PLOT_H} fill={c} opacity={0.16} />
+              <text x={x(b.starts_min) + 4} y={PAD_T - 8} fontSize={10.5} fill={c}>
+                {b.price.toFixed(2)} PLN/kWh
+              </text>
+            </g>
+          )
+        })}
+        {/* сітка градусів (термічні девайси) */}
+        {day.thermal && Array.from({ length: Math.round((yHi - yLo) / step) + 1 }, (_, i) => {
+          const t = yLo + i * step
+          return (
+            <g key={`t${i}`}>
+              <line x1={PAD_L} x2={CH_W - PAD_R} y1={y(t)} y2={y(t)}
+                    stroke="var(--line)" strokeWidth={0.6} strokeDasharray="2 4" />
+              <text x={PAD_L - 5} y={y(t) + 3.5} fontSize={10} fill="var(--dim)" textAnchor="end">{t}°</text>
+            </g>
+          )
+        })}
+        {/* годинні поділки */}
         {[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => (
-          <g key={h}>
-            <line x1={x(h * 60)} x2={x(h * 60)} y1={20} y2={H - 4}
-                  stroke="var(--line)" strokeWidth={1} />
-            <text x={x(h * 60) + 3} y={16} fontSize={10} fill="var(--dim)">
+          <g key={`h${h}`}>
+            <line x1={x(h * 60)} x2={x(h * 60)} y1={PAD_T} y2={PAD_T + PLOT_H}
+                  stroke="var(--line)" strokeWidth={h % 6 === 0 ? 1.2 : 0.6} />
+            <text x={x(h * 60)} y={CH_H - 10} fontSize={10} fill="var(--dim)" textAnchor="middle">
               {pad(h === 24 ? 0 : h)}:00
             </text>
           </g>
         ))}
-        {days.map((day, i) => {
-          const y = 24 + i * ROW_H
+
+        {/* вікна оптимізатора (план) — нижня стрічка */}
+        {day.windows.map((w, i) => (
+          <g key={`ow${i}`}>
+            <rect x={x(w.start_min)} y={CH_H - 16} width={Math.max(x(w.end_min) - x(w.start_min), 2)}
+                  height={7} fill="var(--blue)" opacity={0.55}>
+              <title>{`Optimizer window ${hhmm(w.start_min)}–${hhmm(w.end_min)} · saving ~${w.saving_pln.toFixed(2)} PLN\n` +
+                englishError(englishOptimizerText(w.explanation), 'Optimizer window')}</title>
+            </rect>
+          </g>
+        ))}
+        {/* вікна нагріву з симуляції — нижча стрічка */}
+        {day.heating_windows.map((w, i) => (
+          <rect key={`hw${i}`} x={x(w.start_min)} y={CH_H - 8} width={Math.max(x(w.end_min) - x(w.start_min), 2)}
+                height={7} fill="var(--green)" opacity={0.6}>
+            <title>{`Heating ${hhmm(w.start_min)}–${hhmm(w.end_min)}`}</title>
+          </rect>
+        ))}
+
+        {/* крива температури дня (дзеркало термофізики + усі правила) */}
+        {day.thermal && curve && (
+          <path d={curve} fill="none" stroke="var(--amber)" strokeWidth={2.2} />
+        )}
+
+        {/* забори гарячої води */}
+        {day.draws.map((d, i) => {
+          const cy = day.thermal ? y(tempAt(d.min) ?? yLo) : CH_H - 20
           return (
-            <g key={day}>
-              <rect x={LABEL_W} y={y + 4} width={CHART_W - LABEL_W - 8} height={ROW_H - 10}
-                    fill="var(--bg-2)" rx={0} />
-              <text x={6} y={y + ROW_H / 2} fontSize={12} fill="var(--dim)">{dayLabel(day)}</text>
-              {/* вікна оптимізатора на цей день */}
-              {windows.filter((w) => dayKey(w.start) === day).map((w, j) => {
-                const s = new Date(w.start)
-                const e = new Date(w.end)
-                const from = s.getHours() * 60 + s.getMinutes()
-                const to = Math.max(e.getHours() * 60 + e.getMinutes(), from + 6)
-                const color = originColor('optimizer')
-                return (
-                  <g key={`w${j}`}>
-                    <rect x={x(from)} y={y + 8} width={Math.max(x(to) - x(from), 3)}
-                          height={ROW_H - 20} fill={color} opacity={0.55}>
-                      <title>
-                        {`${fmtTs(w.start)}–${fmtTime(w.end)} · optimizer window · saving ~${w.saving_pln.toFixed(2)} PLN\n` +
-                         englishError(englishOptimizerText(w.explanation), 'Optimizer window')}
-                      </title>
-                    </rect>
-                    {x(to) - x(from) > 64 && (
-                      <text x={x(from) + 4} y={y + ROW_H / 2 - 3} fontSize={10} fill="var(--text)">
-                        {fmtTime(w.start)} → {fmtTime(w.end)} · ~{w.saving_pln.toFixed(2)} PLN
-                      </text>
-                    )}
-                  </g>
-                )
-              })}
-              {/* спрацювання правил на цей день */}
-              {fires.filter((f) => dayKey(f.at) === day).map((f, j) => {
-                const d = new Date(f.at)
-                const cx = x(d.getHours() * 60 + d.getMinutes())
-                const cy = y + ROW_H / 2 - 2
-                const color = originColor(f.origin)
-                return (
-                  <g key={`f${j}`}>
-                    <polygon points={`${cx},${cy - 6} ${cx + 6},${cy} ${cx},${cy + 6} ${cx - 6},${cy}`}
-                             fill={color}>
-                      <title>
-                        {`${fmtTs(f.at)} · “${englishText(f.name)}” (${ORIGIN_LABELS[f.origin] ?? f.origin}${f.one_off ? ', one-off' : ''})\n` +
-                         englishError(englishOptimizerText(f.explanation), 'Scheduled rule firing')}
-                      </title>
-                    </polygon>
-                    <text x={cx + 9} y={cy + 4} fontSize={10} fill={color}>{fmtTime(f.at)}</text>
-                  </g>
-                )
-              })}
-              {/* лінія «зараз» на сьогодні */}
-              {day === nowDay && (
-                <g>
-                  <line x1={x(nowMin)} x2={x(nowMin)} y1={y + 2} y2={y + ROW_H - 2}
-                        stroke="var(--amber)" strokeWidth={2} strokeDasharray="4 3" />
-                  <text x={x(nowMin) + 4} y={y + ROW_H - 8} fontSize={10} fill="var(--amber)">now</text>
-                </g>
-              )}
+            <text key={`d${i}`} x={x(d.min) - 6} y={cy - 6} fontSize={12}>
+              <title>{`Water draw ${hhmm(d.min)} · ${Math.round(d.liters)} L`}</title>
+              🚿
+            </text>
+          )
+        })}
+
+        {/* спрацювання правил цього дня */}
+        {day.firings.filter((f) => (f.changed ?? []).length > 0 || !day.thermal).map((f, i) => {
+          const cx = x(f.min)
+          const cy = day.thermal ? y(tempAt(f.min) ?? yLo) : CH_H - 20
+          const color = ORIGIN_COLORS[f.origin] ?? 'var(--dim)'
+          const changed = (f.changed ?? []).map((c) => `${c.what}=${c.value}`).join(', ')
+          return (
+            <g key={`f${i}`}>
+              <polygon points={`${cx},${cy - 6} ${cx + 6},${cy} ${cx},${cy + 6} ${cx - 6},${cy}`}
+                       fill={color}>
+                <title>{`${hhmm(f.min)} · “${englishText(f.name)}” (${ORIGIN_LABELS[f.origin] ?? f.origin})\n` +
+                  `${changed || 'no state change'}${f.telemetry ? ' · telemetry trigger' : ''}`}</title>
+              </polygon>
+              <text x={cx + 9} y={cy - 6} fontSize={10} fill={color}>{hhmm(f.min)}</text>
             </g>
           )
         })}
+
+        {/* лінія «зараз» на сьогодні */}
+        {day.is_today && (
+          <text x={CH_W - PAD_R - 4} y={PAD_T + 12} fontSize={10} fill="var(--amber)" textAnchor="end">
+            simulated day curve
+          </text>
+        )}
       </svg>
-      <div className="row" style={{ marginTop: 4 }}>
+
+      <div className="row" style={{ marginTop: 6 }}>
+        <span className="tag"><span style={{ color: 'var(--amber)' }}>―</span> temperature (simulated with all rules)</span>
+        <span className="tag"><span style={{ color: 'var(--green)' }}>▬</span> heating</span>
         <span className="tag"><span style={{ color: 'var(--blue)' }}>▬</span> optimizer window</span>
-        <span className="tag"><span style={{ color: 'var(--green)' }}>◆</span> user rule</span>
-        <span className="tag"><span style={{ color: 'var(--amber)' }}>◆</span> habit</span>
-        <span className="tag"><span style={{ color: 'var(--amber)' }}>┊</span> now</span>
+        <span className="tag">🚿 water draw</span>
+        <span className="tag">◆ rule firing</span>
+        <span className="tag"><span style={{ color: 'var(--dim)' }}>▒</span> price band</span>
       </div>
-      {windows.length === 0 && fires.length === 0 && (
-        <div className="dim" style={{ marginTop: 6 }}>
-          No plans yet: the optimizer schedules at 03:00 whenever the boiler / battery / washer can save money.
+      {!day.thermal && (
+        <div className="dim" style={{ marginTop: 4 }}>
+          Price bands and scheduled rule firings for this day (temperature curve is available for boiler/heater).
         </div>
       )}
     </div>
   )
 }
 
-/* ---------- rule card ---------- */
+/* ---------- rule card (клік → редактор на /rules?edit=…) ---------- */
 
-function RuleItem({ r, self, devices }: {
+function RuleItem({ r, self, devices, editable, onEdit }: {
   r: RuleCard; self: string
   devices: ReturnType<typeof deviceEntries>
+  editable: boolean
+  onEdit: () => void
 }) {
   const actLine = (r.actions ?? []).map((a) => actionHuman(devices, a)).join(' → ')
   return (
-    <div className="card" style={{ background: 'var(--bg-2)' }}>
+    <div className="card dp-rule"
+         style={{ background: 'var(--bg-2)', cursor: editable ? 'pointer' : 'default' }}
+         onClick={() => editable && onEdit()}
+         title={editable ? 'Edit this rule' : 'Editing requires create_rule permission'}>
       <div className="row">
         <b>{englishText(r.name)}</b>
         <span className={`tag ${r.type}`}>{r.type}</span>
         <span className="tag origin">{ORIGIN_LABELS[r.origin] ?? r.origin}</span>
         {!r.is_active && <span className="tag">inactive</span>}
         {r.validity?.date && <span className="tag">only {r.validity.date}</span>}
+        <span className="grow" />
+        {editable && (
+          <button className="btn ghost tiny"
+                  onClick={(e) => { e.stopPropagation(); onEdit() }}>✎ Edit</button>
+        )}
       </div>
       {r.explanation && (
         <div className="dim" style={{ marginTop: 3 }}>

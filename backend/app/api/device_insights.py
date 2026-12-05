@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..devices import REGISTRY
-from ..models import Device, EventLog, OptimizerPlan, Room, Rule, RuleExecution, User
+from ..economy.core import slots_from_tariffs, price_at
+from ..models import (Device, EventLog, OptimizerPlan, ProviderPlan, Room,
+                      Rule, RuleExecution, User)
 from ..security.deps import get_current_user
 from ..security.rbac import has_perm
 
@@ -211,3 +213,217 @@ def device_insights(device_id: str, request: Request, days: int = 3,
         "fires": fires,
         "rules": [_rule_card(r, device_id, names) for r in rules],
     }
+
+
+# ---------- денна симуляція: цінові зони + термо-крива дня ----------
+
+COOL_K_MIN = 0.05 / 60.0     # дзеркало ThermalDevice.cool_k_per_h
+CP_WATER = 4186.0            # Дж/кг·K — дзеркало _thermal_tick
+AMBIENT_BASE, AMBIENT_AMP = 20.5, 2.5   # дзеркало simulator.engine
+
+
+def _ambient_at(day0: datetime, minute: int) -> float:
+    import math
+    return AMBIENT_BASE + AMBIENT_AMP * math.sin(
+        2 * math.pi * (minute - 240) / 1440.0)
+
+
+def _cond_true(cond: dict, state: dict) -> bool:
+    """Мінімальне дзеркало rules.conditions.eval_condition (для self-телеметрії)."""
+    from ..rules.conditions import eval_condition
+    return eval_condition(cond, lambda _id: state)
+
+
+def _apply_rule_actions(sim_state: dict, actions: list[dict], device_id: str) -> list[dict]:
+    """Дії правила над цим девайсом у симуляції -> список людських змін."""
+    changed: list[dict] = []
+    for a in actions or []:
+        if a.get("device") != device_id:
+            continue
+        act, p = a.get("action"), a.get("params") or {}
+        if act == "set_mode":
+            mode = str(p.get("mode", "eco"))
+            sim_state["mode"] = mode
+            sim_state["power"] = "off" if mode == "off" else "on"
+            changed.append({"what": "mode", "value": mode})
+        elif act == "set_target":
+            sim_state["target_c"] = float(p.get("target_c", sim_state.get("target_c", 55)))
+            changed.append({"what": "target_c", "value": sim_state["target_c"]})
+        elif act == "turn_on":
+            sim_state["power"] = "on"
+            changed.append({"what": "power", "value": "on"})
+        elif act == "turn_off":
+            sim_state["power"] = "off"
+            changed.append({"what": "power", "value": "off"})
+        # set_standby_target / set_usage_target — дефолти, нагрів не змінюють
+    return changed
+
+
+@router.get("/devices/{device_id}/day")
+def device_day(device_id: str, request: Request, date: str | None = None,
+               user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Один день для сторінки девайса (графік у стилі playground):
+    цінові зони плану постачання, спрацювання правил цього дня, вікна
+    оптимізатора і — для термо-девайсів — симуляція температури по хвилинах
+    (дзеркало ThermalDevice._thermal_tick + забори води з DEMAND_SCHEDULE).
+
+    Детерміністично, 0 токенів. Для майбутніх днів стартова t°C = дефолт
+    підтримання (standby_target_c/target_c); для сьогодні — поточна t°C.
+    """
+    row = db.get(Device, device_id)
+    if not row:
+        raise HTTPException(404, f"Device '{device_id}' not found")
+    if not has_perm(db, user.id, f"device:{device_id}", "read"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 f"permission 'read' for '{device_id}'")
+    rt = request.app.state.rt
+    now = rt.clock.now()
+    from datetime import time as dtime, timedelta
+
+    try:
+        day = (datetime.strptime(date, "%Y-%m-%d").date() if date else now.date())
+    except ValueError:
+        raise HTTPException(422, "date must be YYYY-MM-DD")
+    day0 = datetime.combine(day, dtime.min)
+    is_today = day == now.date()
+
+    # цінові зони: поточний план постачання (як у пісочниці), фолбек — тарифи
+    plan = db.query(ProviderPlan).filter(ProviderPlan.is_current.is_(True)).first()
+    bands = ([{"starts_min": s["starts_min"], "ends_min": s["ends_min"],
+               "price": s.get("price_pln_kwh", s.get("price", 0.85))}
+              for s in (plan.slots or [])] if plan else None) \
+        or slots_from_tariffs(db)
+
+    # правила дня: активні, time-тригер, validity порожня або == date
+    from croniter import croniter
+    day_rules = [r for r in db.query(Rule).filter(Rule.is_active.is_(True)).all()
+                 if _rule_touches(r, device_id)
+                 and (r.trigger or {}).get("kind") == "time"
+                 and (not (r.validity or {}).get("date")
+                      or (r.validity or {}).get("date") == day.isoformat())]
+    # self-телеметрія (напр. безпека бойлера >85 -> off) — теж у симуляції
+    self_tele = [r for r in db.query(Rule).filter(Rule.is_active.is_(True)).all()
+                 if (r.trigger or {}).get("kind") == "telemetry"
+                 and (r.trigger or {}).get("device") == device_id]
+
+    firings: list[dict] = []
+    for r in day_rules:
+        try:
+            it = croniter(r.trigger["cron"], day0 - timedelta(minutes=1))
+            t = it.get_next(datetime)
+            while t < day0 + timedelta(days=1):
+                firings.append({"min": t.hour * 60 + t.minute, "rule_id": r.id,
+                                "name": r.name, "type": r.type, "origin": r.origin,
+                                "actions": r.actions or []})
+                t = it.get_next(datetime)
+        except (KeyError, ValueError):
+            continue
+    firings.sort(key=lambda f: f["min"])
+    firings_by_min: dict[int, list[dict]] = {}
+    for f in firings:
+        firings_by_min.setdefault(f["min"], []).append(f)
+
+    # вікна оптимізатора, що перетинають день
+    windows: list[dict] = []
+    for p in (db.query(OptimizerPlan)
+              .filter(OptimizerPlan.device_id == device_id,
+                      OptimizerPlan.status == "planned",
+                      OptimizerPlan.window_end >= day0,
+                      OptimizerPlan.window_start < day0 + timedelta(days=1))
+              .order_by(OptimizerPlan.window_start).all()):
+        s = p.window_start if p.window_start >= day0 else day0
+        e = p.window_end if p.window_end < day0 + timedelta(days=1) else day0 + timedelta(days=1)
+        windows.append({"start_min": (s - day0).total_seconds() // 60,
+                        "end_min": (e - day0).total_seconds() // 60,
+                        "saving_pln": p.expected_saving_pln,
+                        "explanation": p.explanation})
+
+    out = {"date": day.isoformat(), "is_today": is_today, "bands": bands,
+           "firings": firings, "windows": windows, "thermal": False,
+           "series": None, "draws": [], "heating_windows": [],
+           "initial_temp_c": None, "target_c": None}
+
+    if row.type not in ("boiler", "heater"):
+        return out
+
+    # ---------- хвилинна симуляція термо-фізики ----------
+    live = rt.engine.devices.get(device_id)
+    st = dict(live.state) if live else dict(row.state or {})
+    vol = float((row.config or {}).get("volume_l", 80))
+    watts_by_mode = {"eco": float((row.config or {}).get("watts_eco", 800)),
+                     "boost": float((row.config or {}).get("watts_boost", 2000))}
+
+    sim_state = {"power": st.get("power", "on"), "mode": st.get("mode", "eco"),
+                 "target_c": float(st.get("target_c", 55))}
+    temp = float(st.get("temp_c", 32.0)) if is_today \
+        else float(st.get("standby_target_c") or st.get("target_c", 55))
+    out["initial_temp_c"], out["target_c"] = round(temp, 2), sim_state["target_c"]
+
+    from ..optimizer.planner import _anchors_of
+    anchors = [{"min": hh * 60 + mm, "liters": a["liters"]}
+               for a in _anchors_of(day) for hh, mm in [a["at"]]] \
+        if row.type == "boiler" else []
+    anchors_by_min = {a["min"]: a["liters"] for a in anchors}
+
+    series: list[dict] = [{"min": 0, "temp_c": round(temp, 2)}]
+    draws: list[dict] = []
+    heating_windows: list[dict] = []
+    heat_start: int | None = None
+    tele_last: dict[str, int] = {}
+
+    for m in range(1440):
+        # 1) спрацювання правил на цю хвилину
+        fired = firings_by_min.get(m, [])
+        for f in fired:
+            changed = _apply_rule_actions(sim_state, f["actions"], device_id)
+            if changed:
+                f["changed"] = changed
+        # 2) self-телеметрія з cooldown 10 хв (дзеркало рушія)
+        for r in self_tele:
+            trig = r.trigger or {}
+            last = tele_last.get(r.id, -10**9)
+            if m - last < 10:
+                continue
+            cond = {"device": device_id, "field": trig.get("field"),
+                    "op": trig.get("op"), "value": trig.get("value")}
+            if _cond_true(cond, {**sim_state, "temp_c": temp}):
+                tele_last[r.id] = m
+                changed = _apply_rule_actions(sim_state, r.actions or [], device_id)
+                if changed:
+                    firings.append({"min": m, "rule_id": r.id, "name": r.name,
+                                    "type": r.type, "origin": r.origin,
+                                    "actions": r.actions or [],
+                                    "changed": changed, "telemetry": True})
+        # 3) забір гарячої води (якір попиту бойлера)
+        liters = anchors_by_min.get(m)
+        if liters:
+            temp = (temp * max(vol - liters, 0) + _ambient_at(day0, m) * liters) / vol
+            draws.append({"min": m, "liters": liters})
+        # 4) фізика: нагрів з клампом по target + охолодження Ньютона
+        heating = (sim_state["power"] == "on" and sim_state["mode"] in ("eco", "boost")
+                   and temp < sim_state["target_c"])
+        watts = watts_by_mode.get(sim_state["mode"], 0.0) if heating else \
+            (float((row.config or {}).get("standby_w", 15))
+             if sim_state["power"] == "on" and row.type == "boiler" else 0.0)
+        old_t = temp
+        if heating:
+            temp = min(sim_state["target_c"],
+                       temp + watts * 60.0 / (CP_WATER * vol))
+        deficit = sim_state["target_c"] - old_t
+        # вікно нагріву = відновлення після провалу (дефіцит > 1°C):
+        # мікро-підтримання eco біля target не рахуємо, щоб не заливати день
+        if heating and heat_start is None and deficit > 1.0:
+            heat_start = m
+        if heat_start is not None and (not heating or deficit <= 0.1):
+            heating_windows.append({"start_min": heat_start, "end_min": m})
+            heat_start = None
+        temp = _ambient_at(day0, m) + (temp - _ambient_at(day0, m)) * (1 - COOL_K_MIN)
+        if m % 5 == 0:
+            series.append({"min": m, "temp_c": round(temp, 2)})
+    if heat_start is not None:
+        heating_windows.append({"start_min": heat_start, "end_min": 1440})
+
+    firings.sort(key=lambda f: f["min"])
+    out.update({"thermal": True, "series": series, "draws": draws,
+                "heating_windows": heating_windows})
+    return out

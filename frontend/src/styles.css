@@ -513,3 +513,4 @@ select:focus, textarea:focus { outline: none; border-color: var(--blue); }
 .devcard-actions-wrap { cursor: default; }
 .dp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 @media (max-width: 980px) { .dp-grid { grid-template-columns: 1fr; } }
+.dp-rule:hover { border-color: var(--green); }

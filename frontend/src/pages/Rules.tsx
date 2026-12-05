@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { api, can, MeDto, roomEn } from '../api/client'
 import { useRooms } from '../api/live'
 import { actionLabel, actionsHuman, deviceEntries, deviceName, deviceType,
@@ -145,6 +146,10 @@ export default function Rules() {
   const [logOf, setLogOf] = useState<{ id: string; name: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
+  // deep-link зі сторінки девайса: /rules?edit=<rule_id> одразу відкриває редактор
+  const [sp, setSp] = useSearchParams()
+  const editParam = sp.get('edit')
+
   const devices: DeviceEntry[] = useMemo(() => deviceEntries(snap), [snap])
 
   const act = async (fn: () => Promise<unknown>, note?: string) => {
@@ -197,6 +202,15 @@ export default function Rules() {
       explanation: r.explanation ?? '',
     })
     setErrors(null); setOkNote(null)
+  }
+
+  // deep-link /rules?edit=<rule_id>: одне відкриття редактора на параметр
+  const editSeen = useMemo(() => ({} as Record<string, boolean>), [])
+  if (editParam && rules.length && !editSeen[editParam]) {
+    editSeen[editParam] = true
+    const target = rules.find((r) => r.id === editParam)
+    if (target && canEdit) openEdit(target)
+    setSp({}, { replace: true })
   }
 
   const validate = async () => {
