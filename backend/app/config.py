@@ -22,9 +22,12 @@ _load_dotenv()
 
 class Settings:
     db_path: str = os.getenv("SMARTHOME_DB", "smarthome.db")
+    # E3: логін демо-оператора (без реєстрації; перевизначається у .env)
+    admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
+    admin_password: str = os.getenv("ADMIN_PASSWORD", "nimda")
     opencode_base_url: str = os.getenv("OPENCODE_BASE_URL", "")
     opencode_api_token: str = os.getenv("OPENCODE_API_TOKEN", "")
-    llm_model_id: str = os.getenv("OPENCODE_LLM_MODEL_ID", "gpt-6-luna")
+    llm_model_id: str = os.getenv("OPENCODE_LLM_MODEL_ID", "glm-5.3-flash")
     llm_provider_id: str = os.getenv("OPENCODE_LLM_PROVIDER_ID", "opencode-go")
     sim_default_speed: float = float(os.getenv("SIM_DEFAULT_SPEED", "60"))
     port: int = int(os.getenv("PORT", "8000"))

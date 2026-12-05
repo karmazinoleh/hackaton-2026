@@ -6,7 +6,8 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
-from .api import auth, chat, devices, economy, insights, rules, sim
+from .api import (auth, chat, devices, economy, insights, moods, proposals,
+                  rules, sim)
 from .api import device_insights
 from .config import settings
 from .db import SessionLocal, engine
@@ -25,7 +26,9 @@ async def lifespan(app: FastAPI):
         from .models import User
         if db.query(User).first() is None:
             seed_mod.seed_all(db)
+        seed_mod.localize_legacy_demo_data(db)
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
+        seed_mod.seed_moods(db)     # ідемпотентно: 5 дефолтних настроїв (A6)
     finally:
         db.close()
     rt = Runtime()
@@ -69,3 +72,5 @@ app.include_router(chat.router)
 app.include_router(insights.router)
 app.include_router(sim.router)
 app.include_router(economy.router)
+app.include_router(moods.router)
+app.include_router(proposals.router)

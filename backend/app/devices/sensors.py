@@ -8,11 +8,12 @@ from .registry import register
 @register
 class MotionSensor(BaseDevice):
     type = "motion_sensor"
-    display = "Датчик руху"
+    display = "Motion Sensor"
 
     manifest = {
-        "state": {"state": {"type": "enum", "values": ["motion", "clear"], "readonly": True},
-                  "last_motion": {"type": "string", "readonly": True}},
+        "state": {"state": {"type": "enum", "values": ["motion", "clear"], "readonly": True,
+                            "label": "State"},
+                  "last_motion": {"type": "string", "readonly": True, "label": "Last motion"}},
         "actions": {},
         "telemetry": ["state"],
     }
@@ -33,10 +34,11 @@ class MotionSensor(BaseDevice):
 @register
 class PresenceSensor(BaseDevice):
     type = "presence_sensor"
-    display = "Датчик присутності"
+    display = "Presence Sensor"
 
     manifest = {
-        "state": {"presence": {"type": "enum", "values": ["home", "away"], "readonly": True}},
+        "state": {"presence": {"type": "enum", "values": ["home", "away"], "readonly": True,
+                               "label": "Presence"}},
         "actions": {},
         "telemetry": ["presence"],
     }
@@ -52,10 +54,10 @@ class PresenceSensor(BaseDevice):
 @register
 class WindowSensor(BaseDevice):
     type = "window_sensor"
-    display = "Датчик вікна"
+    display = "Window Sensor"
 
     manifest = {
-        "state": {"open": {"type": "bool", "readonly": True}},
+        "state": {"open": {"type": "bool", "readonly": True, "label": "Open"}},
         "actions": {},
         "telemetry": ["open"],
     }
@@ -71,10 +73,10 @@ class WindowSensor(BaseDevice):
 @register
 class TempSensor(BaseDevice):
     type = "temp_sensor"
-    display = "Датчик температури"
+    display = "Temperature Sensor"
 
     manifest = {
-        "state": {"temp_c": {"type": "number", "readonly": True}},
+        "state": {"temp_c": {"type": "number", "readonly": True, "label": "Temperature"}},
         "actions": {},
         "telemetry": ["temp_c"],
     }
@@ -90,11 +92,11 @@ class TempSensor(BaseDevice):
 @register
 class EnergyMeter(BaseDevice):
     type = "energy_meter"
-    display = "Лічильник електроенергії"
+    display = "Energy Meter"
 
     manifest = {
-        "state": {"total_kwh": {"type": "number", "readonly": True},
-                  "current_w": {"type": "number", "readonly": True}},
+        "state": {"total_kwh": {"type": "number", "readonly": True, "label": "Total energy"},
+                  "current_w": {"type": "number", "readonly": True, "label": "Current power"}},
         "actions": {},
         "telemetry": ["total_kwh", "current_w"],
     }
@@ -109,10 +111,10 @@ class EnergyMeter(BaseDevice):
 @register
 class WaterMeter(BaseDevice):
     type = "water_meter"
-    display = "Лічильник води"
+    display = "Water Meter"
 
     manifest = {
-        "state": {"total_liters": {"type": "number", "readonly": True}},
+        "state": {"total_liters": {"type": "number", "readonly": True, "label": "Total water"}},
         "actions": {},
         "telemetry": ["total_liters"],
     }

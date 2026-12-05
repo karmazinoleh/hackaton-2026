@@ -2,23 +2,21 @@ import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import { englishError, englishPrompt, englishText } from '../i18n'
 
 /* =====================================================================
-   Тестова сторінка пре-чеку динамічних правил (A1b, docs/FEATURES.md).
+   Dynamic-rule pre-check demo (A1b, docs/FEATURES.md).
 
-   Сценарій 1 «Прец-чек T−5»: сторінка сама керує демо проти живого бекенда:
-   створює dynamic-правило (світло о HH:MM, guard presence=home) -> задіє
-   сценарій leave_early -> домотує час до T−6 (fast, без промптів) -> дає
-   годиннику йти природно (60x) -> о T−5 прилітає quick_prompt -> людина
-   відповідає (або ні) -> о T рушій застосовує рішення/замовчування.
-   Усюди видно: подієвий лог WS, лог виконань правила, стан сенсорів,
-   лічильник LLM (має лишатися 0).
+   Scenario 1 (“Pre-check T−5”): create a dynamic rule (lights at HH:MM,
+   presence=home guard), run leave_early, advance to T−6 in fast mode, then let
+   the clock run naturally until the prompt arrives at T−5. The answer is applied
+   at T. The page shows WS events, rule executions, sensor state, and LLM calls.
 
-   Сценарій 2 «Пам'ять»: dynamic-правило без guard -> learning-режим ->
-   3 доби історії -> learn-guard -> вивчений presence=home.
+   Scenario 2 (“Memory”): create a dynamic rule without a guard, generate 3 days
+   of history, then learn the expected presence context.
    ===================================================================== */
 
-/* ---------- утиліти часу (наївний Date, лише арифметика хвилин) ---------- */
+/* ---------- Time helpers (Date is only used for minute arithmetic) ---------- */
 const parseSrv = (s: unknown) => new Date(String(s).replace(' ', 'T'))
 const hm = (d: Date) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -43,9 +41,11 @@ async function waitUntil(pred: () => Promise<boolean>, timeoutMs: number,
 
 function errText(e: any): string {
   const d = e?.data?.detail
-  if (typeof d === 'string') return d
-  if (d?.errors) return `${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`
-  return e?.message ?? 'невідома помилка'
+  if (typeof d === 'string') return englishError(d, 'The request could not be completed.')
+  if (d?.errors)
+    return englishError(`${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`,
+      'Validation failed. Review the rule and try again.')
+  return e?.message ?? 'Unknown error'
 }
 
 type StepStatus = 'idle' | 'run' | 'done' | 'err'
@@ -99,7 +99,7 @@ export default function PrecheckTest() {
 
   useHomeWs((m) => {
     if (m.type === 'quick_prompt') {
-      logFeed(`📨 quick_prompt: «${m.data.question}» fire_at=${m.data.fire_at}`)
+      logFeed(`📨 quick_prompt: “${englishPrompt(m.data.question)}” fire_at=${m.data.fire_at}`)
       // картка показує лише промпт НАШОГО тест-правила (інші правила теж пре-чекаються)
       if (m.data.rule_id && m.data.rule_id === planRef.current?.ruleId) {
         promptRef.current = m.data
@@ -107,18 +107,18 @@ export default function PrecheckTest() {
       }
     }
     if (m.type === 'precheck_resolved') {
-      logFeed(`✅ precheck_resolved: ${m.data.decision} (від ${m.data.decided_by})`)
+      logFeed(`✅ precheck_resolved: ${m.data.decision} (by ${englishText(m.data.decided_by)})`)
       refExecs()
       setPrompt(null)
     }
     if (m.type === 'rule_fired') {
-      logFeed(`⚡ rule_fired: ${m.data.name} [${m.data.type}/${m.data.origin}]`)
+      logFeed(`⚡ rule_fired: ${englishText(m.data.name)} [${m.data.type}/${m.data.origin}]`)
       refExecs()
     }
     if (m.type === 'arbitration')
-      logFeed(`⚖ arbitration: ${m.data.decision} — ${m.data.reason}`)
+      logFeed(`⚖ arbitration: ${m.data.decision} — ${englishError(m.data.reason, 'Context differs from the expected pattern.')}`)
     if (m.type === 'history_ready')
-      logFeed(`📚 history_ready: до ${m.data.until}`)
+      logFeed(`📚 history_ready: through ${m.data.until}`)
     if (m.type === 'device_state' &&
         (m.data.id === 'presence_hall' || m.data.id === 'light_living')) {
       const st = m.data.state as any
@@ -131,7 +131,7 @@ export default function PrecheckTest() {
     setSteps((p) => ({ ...p, [k]: { ...p[k], ...patch } }))
 
   const run = async (key: string, fn: () => Promise<string>) => {
-    setS(key, { status: 'run', note: 'виконується…' })
+    setS(key, { status: 'run', note: 'Running…' })
     try {
       setS(key, { status: 'done', note: await fn() })
     } catch (e: any) {
@@ -150,7 +150,7 @@ export default function PrecheckTest() {
     fire.setHours(h, m, 0, 0)
     if (fire.getTime() < now.getTime() + 25 * 60000) fire = addMin(fire, 24 * 60)
     const res = await api.post('/rules', {
-      name: `Тест пре-чеку: світло о ${hm(fire)}`,
+      name: `Pre-check test: lights at ${hm(fire)}`,
       type: 'dynamic',
       trigger: { kind: 'time', cron: `${fire.getMinutes()} ${fire.getHours()} * * *` },
       actions: [{ device: 'light_living', action: 'turn_on', params: {} }],
@@ -165,28 +165,28 @@ export default function PrecheckTest() {
                      ruleId: res.id, hhmm: hm(fire) }
     planRef.current = p
     setPlan(p)
-    return `правило «${res.id}» створено; спрацює ${dateStr(fire)} ${hm(fire)}`
+    return `Rule “${res.id}” created; scheduled for ${dateStr(fire)} ${hm(fire)}`
   }
 
   // 2. мешканець нестандартно виходить о T−10
   const sScenario = async () => {
     const p = planRef.current
-    if (!p) throw new Error('спершу крок 1')
+    if (!p) throw new Error('Complete step 1 first.')
     const res = await api.post('/sim/scenario/leave_early',
                                { date: dateStr(p.fire), at: hm(p.leave) })
-    return `о ${res.at} presence → away (дата ${res.date})`
+    return `At ${res.at}, presence → away (date ${res.date})`
   }
 
   // 3. fast-промотування до T−6 (у fast пре-чеки не створюються — це теж тест)
   const sSkip = async () => {
     const p = planRef.current
-    if (!p) throw new Error('спершу крок 1')
+    if (!p) throw new Error('Complete step 1 first.')
     const target = addMin(p.fire, -6)
     const minutes = Math.max(1, Math.round((target.getTime() - (await getNow()).getTime()) / 60000))
     await api.post('/sim/skip', { minutes })
     const ok = await waitUntil(async () => (await getNow()).getTime() >= target.getTime(), 180000)
-    if (!ok) throw new Error('skip не завершився вчасно')
-    return `домотано до ${hm(target)} (T−6), fast: 0 промптів ✓`
+    if (!ok) throw new Error('Time skip did not finish in time.')
+    return `Advanced to ${hm(target)} (T−6); fast mode: 0 prompts ✓`
   }
 
   // 4. природний хід до T−5: пре-чек звіряє guard → запитання.
@@ -194,57 +194,57 @@ export default function PrecheckTest() {
   // секунд на відповідь, замість ~4 с при 60x.
   const sRoll = async () => {
     const p = planRef.current
-    if (!p) throw new Error('спершу крок 1')
+    if (!p) throw new Error('Complete step 1 first.')
     await api.post('/sim/speed', { speed: 60 })
     setPrompt(null)
     const got = await waitUntil(async () => {
       const list = await api.get('/chat/prompts')
       return Array.isArray(list) && list.length > 0
     }, 30000, 500)
-    if (!got) throw new Error('промпт не з’явився: перевірте, що правило dynamic з guard')
+    if (!got) throw new Error('No prompt appeared. Check that the rule is dynamic and has a guard.')
     // наш промпт уже міг прилетіти по WS (з rule_id); фолбек — список промптів
     if (!promptRef.current) {
       const list = await api.get('/chat/prompts')
       setPrompt(list[0])
     }
     await api.post('/sim/speed', { speed: 6 })
-    return `о ${hm(p.precheck)} пре-чек побачив відхилення — час сповільнено до 6x`
+    return `At ${hm(p.precheck)}, the pre-check detected a mismatch; clock slowed to 6x`
   }
 
   /* ---------- відповідь на пре-чек ---------- */
   const answer = async (value: string) => {
     if (!prompt) return
-    setS('answer', { status: 'run', note: 'відправляється…' })
+    setS('answer', { status: 'run', note: 'Submitting…' })
     try {
       const res: any = await api.post(`/chat/prompts/${prompt.id}/answer`, { answer: value })
       setAnswered(value)
       setPrompt(null)
-      setS('answer', { status: 'done', note: `«${value}» прийнято; застосується о ${String(res.applied_at).slice(11, 16)} (не одразу!)` })
+      setS('answer', { status: 'done', note: `“${englishText(value)}” accepted; applies at ${String(res.applied_at).slice(11, 16)} (not immediately).` })
     } catch (e: any) {
       setS('answer', { status: 'err', note: errText(e) })
     }
   }
 
   const noAnswer = () => {
-    setAnswered('(без відповіді)')
-    setS('answer', { status: 'done', note: 'не відповідаємо — о T спрацює замовчування execute' })
+    setAnswered('(no answer)')
+    setS('answer', { status: 'done', note: 'No answer — the default “execute” decision applies at T.' })
   }
 
   /* ---------- дочекатись T і побачити вердикт ---------- */
   const sFire = async () => {
     const p = planRef.current
-    if (!p) throw new Error('спершу крок 1')
+    if (!p) throw new Error('Complete step 1 first.')
     await api.post('/sim/speed', { speed: 60 })   // назад у «нормальний» час
     const ok = await waitUntil(async () => (await getNow()).getTime() >= p.fire.getTime(), 60000)
-    if (!ok) throw new Error('час не дійшов до T')
+    if (!ok) throw new Error('The clock did not reach T.')
     await new Promise((r) => setTimeout(r, 1500)) // хвилинний крок рушія
     const rows = await api.get(`/rules/${p.ruleId}/executions?limit=10`)
     setExecs(rows)
     refSensors()
     const last = rows[0]
     return last
-      ? `о ${hm(p.fire)}: status=${last.status} · ${JSON.stringify(last.detail).slice(0, 90)}…`
-      : 'лог поки порожній — оновіть'
+      ? `At ${hm(p.fire)}: status=${last.status} · ${englishError(JSON.stringify(last.detail).slice(0, 90), 'Execution details available.')}`
+      : 'The log is empty. Refresh and try again.'
   }
 
   const prepare = async () => {
@@ -271,14 +271,14 @@ export default function PrecheckTest() {
   /* ---------- Сценарій 2: пам'ять / автонавчання ---------- */
   const lCreate = async () => {
     const res = await api.post('/rules', {
-      name: 'Тест пам’яті (без guard)', type: 'dynamic',
+      name: 'Memory test (no guard)', type: 'dynamic',
       trigger: { kind: 'time', cron: '0 21 * * *' },
       actions: [{ device: 'light_living', action: 'turn_on', params: {} }],
       // context_guard НЕ задаємо — сервер має навчити сам
     })
     const rules = await api.get('/rules')
     setLearnRule(rules.find((x: any) => x.id === res.id) ?? null)
-    return `правило «${res.id}»; див. guard нижче (має бути source=learning)`
+    return `Rule “${res.id}”; inspect the guard below (source should be “learning”).`
   }
 
   const lHist = async () => {
@@ -286,18 +286,18 @@ export default function PrecheckTest() {
     await api.post('/sim/generate_history', { days: 3 })
     const ok = await waitUntil(async () =>
       (await getNow()).getTime() >= addMin(t0, 3 * 1440 - 2).getTime(), 300000, 1000)
-    if (!ok) throw new Error('генерація не завершилась')
-    return '3 доби присутності згенеровано (Time Machine просунула час)'
+    if (!ok) throw new Error('History generation did not finish.')
+    return 'Generated 3 days of presence history (Time Machine advanced the clock).'
   }
 
   const lLearn = async () => {
-    if (!learnRule) throw new Error('спершу створіть правило')
+    if (!learnRule) throw new Error('Create a rule first.')
     const res = await api.post(`/rules/${learnRule.id}/learn-guard`)
     setLearnRule((r: any) => ({ ...r, context_guard: res.context_guard }))
     const g = res.context_guard
     if (g.source !== 'learned')
-      throw new Error(`даних досі мало: source=${g.source}, семплів ${g.samples}`)
-    return `вивчено автоматично: presence=${g.expect[0]?.value} (${g.samples} семплів)`
+      throw new Error(`Not enough data yet: source=${g.source}, ${g.samples} samples.`)
+    return `Learned automatically: presence=${g.expect[0]?.value} (${g.samples} samples).`
   }
 
   const runL = async (key: 'l_create' | 'l_hist' | 'l_learn', fn: () => Promise<string>) => {
@@ -321,80 +321,81 @@ export default function PrecheckTest() {
   return (
     <div>
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>🧪 Тест: динамічні правила з пре-чеком (A1b)</b>
+        <b>🧪 Demo: Dynamic Rules with Pre-checks (A1b)</b>
         <div className="dim" style={{ marginTop: 4 }}>
-          Mandatory виконується завжди. Dynamic «пам'ятає» типовий контекст і за 5 хв до
-          спрацювання звіряє його з сенсорами: поведінка змінилась → запитує людину ДО дії.
-          Відповідь застосовується о T, не при кліку. Весь сценарій = 0 LLM-викликів.
+          Mandatory rules always execute. Dynamic rules “remember” the usual context
+          and compare it with sensor readings 5 minutes before execution. If behavior
+          changes, the system asks before acting. The answer applies at T, not on click.
+          The entire demo uses 0 LLM calls.
         </div>
         <div className="row" style={{ marginTop: 8 }}>
-          <span className="dim">Стан:</span>
+          <span className="dim">Status:</span>
           <span className="badge">presence: {sensors?.presence ?? '—'}</span>
-          <span className="badge">світло (вітальня): {sensors?.light ?? '—'}</span>
-          <span className="badge">вірт. час: {sim ? String(sim.now).slice(11, 16) : '…'}</span>
-          <span className="badge">LLM: {sim?.ai ? `${sim.ai.calls} викликів` : '—'}</span>
+          <span className="badge">Living room light: {sensors?.light ?? '—'}</span>
+          <span className="badge">Virtual time: {sim ? String(sim.now).slice(11, 16) : '…'}</span>
+          <span className="badge">LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}</span>
         </div>
       </div>
 
       <div className="grid2">
         {/* ---------- Сценарій 1 ---------- */}
         <div className="card">
-          <b>Сценарій 1: «вийшов раніше — чи вмикати світло?»</b>
+          <b>Scenario 1: “Someone left early — should the lights turn on?”</b>
           <div className="row" style={{ marginTop: 8, marginBottom: 8 }}>
-            <span className="dim">правило спрацює о</span>
+            <span className="dim">Rule triggers at</span>
             <input type="time" value={hhmm} onChange={(e) => setHhmm(e.target.value)} />
-            <button className="btn" disabled={busy} onClick={prepare}>▶ Підготувати</button>
+            <button className="btn" disabled={busy} onClick={prepare}>▶ Prepare</button>
           </div>
 
           {plan && (
             <div className="row chips" style={{ marginBottom: 10 }}>
-              <span className="chip">🚪 {hm(plan.leave)} — вихід (presence→away)</span>
-              <span className="chip">🔍 {hm(plan.precheck)} — пре-чек, запитання</span>
-              <span className="chip">⏰ {hm(plan.fire)} — рішення рушію</span>
+              <span className="chip">🚪 {hm(plan.leave)} — Leave (presence → away)</span>
+              <span className="chip">🔍 {hm(plan.precheck)} — Pre-check prompt</span>
+              <span className="chip">⏰ {hm(plan.fire)} — Engine decision</span>
             </div>
           )}
 
           <div className="steps">
-            <StepRow k="create" label="1. Створити dynamic-правило (guard presence=home)" />
-            <StepRow k="scenario" label="2. leave_early: вийти о T−10" />
-            <StepRow k="skip" label="3. Домотати до T−6 (fast = без промптів)" />
-            <StepRow k="roll" label="4. Природний хід до T−5 → пре-чек" />
-            <StepRow k="answer" label="5. Ваша відповідь (людина вирішує)" />
-            <StepRow k="fire" label="6. О T: рушій застосовує відповідь/замовчування" />
+            <StepRow k="create" label="1. Create a dynamic rule (presence=home guard)" />
+            <StepRow k="scenario" label="2. leave_early: leave at T−10" />
+            <StepRow k="skip" label="3. Advance to T−6 (fast mode = no prompts)" />
+            <StepRow k="roll" label="4. Run naturally to T−5 → pre-check" />
+            <StepRow k="answer" label="5. Your answer (user decides)" />
+            <StepRow k="fire" label="6. At T: engine applies the answer or default" />
           </div>
 
           {prompt && steps.answer.status !== 'done' && (
             <div className="prompt" style={{ marginTop: 10 }}>
-              <b>🤖 Прец-чек:</b> {String(prompt.question)}
+              <b>🤖 Pre-check:</b> {englishPrompt(prompt.question)}
               <div className="row" style={{ marginTop: 8 }}>
                 {(prompt.options ?? []).map((o: any) => (
                   <button key={o.value} className="btn ghost" disabled={busy}
-                          onClick={() => answer(o.value)}>{o.label}</button>
+                          onClick={() => answer(o.value)}>{englishText(o.label)}</button>
                 ))}
                 <button className="btn ghost" disabled={busy} onClick={noAnswer}>
-                  Не відповідати (замовчування: execute)
+                  No answer (default: execute)
                 </button>
               </div>
               <div className="dim" style={{ marginTop: 6 }}>
-                Відповідь ЗБЕРЕЖЕТЬСЯ і застосується о {String(prompt.fire_at ?? '').slice(11, 16)}.
+                Your answer will be SAVED and applied at {String(prompt.fire_at ?? '').slice(11, 16)}.
               </div>
             </div>
           )}
 
           {plan && steps.roll.status === 'done' && steps.answer.status === 'done' && (
             <button className="btn" style={{ marginTop: 10 }} disabled={busy} onClick={waitFire}>
-              ⏩ Дочекатись {hm(plan.fire)} і побачити вердикт
+              ⏩ Wait until {hm(plan.fire)} to see the decision
             </button>
           )}
 
           {execs.length > 0 && (
             <div style={{ marginTop: 12 }}>
-              <b className="dim">Лог виконань «{plan?.ruleId}»:</b>
+              <b className="dim">Execution log for “{plan?.ruleId}”:</b>
               {execs.map((e: any, i: number) => (
                 <div className="logline" key={i}>
                   <span className={`st-${e.status}`}>{e.status}</span>{' '}
                   <span className="dim">{String(e.ts).slice(11, 16)}</span>{' '}
-                  {JSON.stringify(e.detail).slice(0, 110)}
+                  {englishError(JSON.stringify(e.detail).slice(0, 110), 'Execution details available.')}
                 </div>
               ))}
             </div>
@@ -404,18 +405,18 @@ export default function PrecheckTest() {
         {/* ---------- Сценарій 2 + лог ---------- */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="card">
-            <b>Сценарій 2: «пам'ять» — автонавчання guard</b>
+            <b>Scenario 2: “Memory” — automatic guard learning</b>
             <div className="steps" style={{ marginTop: 8 }}>
               <div className="step">
                 <Dot s={steps.l_create.status} />
                 <button className="btn ghost" disabled={busy} onClick={() => runL('l_create', lCreate)}>
-                  1. Створити dynamic-правило БЕЗ guard
+                  1. Create a dynamic rule WITHOUT a guard
                 </button>
               </div>
               <div className="step">
                 <Dot s={steps.l_hist.status} />
                 <button className="btn ghost" disabled={busy} onClick={() => runL('l_hist', lHist)}>
-                  2. Згенерувати 3 доби історії
+                  2. Generate 3 days of history
                 </button>
                 {steps.l_hist.note && <span className="step-note">{steps.l_hist.note}</span>}
               </div>
@@ -429,17 +430,17 @@ export default function PrecheckTest() {
             </div>
             {learnRule && (
               <>
-                <div className="dim" style={{ marginTop: 8 }}>context_guard зараз:</div>
+                <div className="dim" style={{ marginTop: 8 }}>Current context_guard:</div>
                 <pre className="guard">{JSON.stringify(learnRule.context_guard, null, 2)}</pre>
               </>
             )}
           </div>
 
           <div className="card">
-            <b>Подієвий лог (WS, живий)</b>
+            <b>Event log (live WS)</b>
             {feed.length === 0 && (
               <div className="dim" style={{ marginTop: 6 }}>
-                Порожньо — події прилітають тут у реальному часі.
+                Nothing here yet — events will appear in real time.
               </div>
             )}
             {feed.map((f, i) => (

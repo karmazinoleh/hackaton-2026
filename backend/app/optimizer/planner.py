@@ -88,15 +88,15 @@ def _solve_heat_end(temp_c: float, demand_target_c: float, ambient_c: float,
     tau0, kwh0 = heat_with_cooling(temp_c, demand_target_c, ambient_c, volume_l,
                                    watts, cool_k_per_h=COOL_K_PER_H)
     if start_rel - tau0 < BUFFER_MIN:
-        return None, tau0, kwh0, "не встигає прогрітись до попиту"
+        return None, tau0, kwh0, "Not enough time to heat before demand"
 
     # навіть зі стелею не дотягнемо?
     delivered_max, tau_max, kwh_max = _delivered(temp_c, BOILER_MAX_C, ambient_c,
                                                  volume_l, watts, start_rel)
     if delivered_max < demand_target_c - 0.25:
         return None, tau_max, kwh_max, (
-            f"навіть з максимуму {BOILER_MAX_C:.0f}°C остигне до "
-            f"{delivered_max:.1f}°C < {demand_target_c:.0f}")
+            f"Even heating to the maximum {BOILER_MAX_C:.0f}°C cools to "
+            f"{delivered_max:.1f}°C, below the {demand_target_c:.0f}°C target")
 
     lo, hi = demand_target_c, BOILER_MAX_C
     d_lo, tau, kwh = _delivered(temp_c, lo, ambient_c, volume_l, watts, start_rel)
@@ -126,29 +126,29 @@ def simulate_slots(temp_c: float, target_c: float, volume_l: float, watts: float
                   temp_at_demand, wait_h, feasible, reject_reason, price_breakdown}
     """
     inputs_trace = {
-        "temp_c": f"стан бойлера: {temp_c:.1f}°C",
-        "target_c": f"запитана t°C на момент попиту: {target_c:.0f}°C",
-        "demand_min": f"якір попиту: {_hhmm(demand_min)} (DEMAND_ANCHORS)",
-        "slots": f"тарифні смуги плану: {len(slots)} шт.",
-        "physics": (f"максимум нагріву {BOILER_MAX_C:.0f}°C, охолодження "
-                    f"k={COOL_K_PER_H}/год, дзеркало тіку девайса по-хвилинно"),
-        "heater": f"об'єм {volume_l:.0f} л, потужність {watts:.0f} Вт (конфіг девайса)",
+        "temp_c": f"Current boiler temperature: {temp_c:.1f}°C",
+        "target_c": f"Requested temperature at demand: {target_c:.0f}°C",
+        "demand_min": f"Demand anchor: {_hhmm(demand_min)} (DEMAND_ANCHORS)",
+        "slots": f"Tariff bands: {len(slots)}",
+        "physics": (f"Heating limit {BOILER_MAX_C:.0f}°C, Newton cooling "
+                    f"k={COOL_K_PER_H}/hour, device tick mirrored minute by minute"),
+        "heater": f"Volume {volume_l:.0f} L, power {watts:.0f} W (device config)",
     }
 
     if target_c > BOILER_MAX_C:
         return {"candidates": [], "best": None, "kwh": 0.0, "tau_min": 0.0,
-                "why": [f"Запитана {target_c:.0f}°C вища за фізичний максимум "
-                        f"бойлера {BOILER_MAX_C:.0f}°C — бойлер не віддасть більше."],
+                "why": [f"Requested temperature {target_c:.0f}°C exceeds the boiler's "
+                        f"physical maximum of {BOILER_MAX_C:.0f}°C."],
                 "inputs_trace": inputs_trace,
-                "explanation": "Запит неможливий: вище фізичного максимуму 85°C."}
+                "explanation": "The requested temperature exceeds the physical maximum of 85°C."}
 
     if target_c - temp_c < MIN_DELTA_C:
         return {"candidates": [], "best": None, "kwh": 0.0, "tau_min": 0.0,
-                "why": [f"Бойлер уже майже на запитаній температурі: {temp_c:.1f}°C "
-                        f"при запитаних {target_c:.0f}°C — «запасне» тепло не купуємо, "
-                        "воно витікає без споживача."],
+                "why": [f"The boiler is already close to the requested temperature "
+                        f"({temp_c:.1f}°C vs {target_c:.0f}°C). Avoid heating extra water "
+                        "that would cool without being used."],
                 "inputs_trace": inputs_trace,
-                "explanation": "План не потрібен: бойлер нагрітий."}
+                "explanation": "No plan needed: the boiler is already hot enough."}
 
     candidates = []
     for start_rel in range(HORIZON_H * 60, 0, -STEP_MIN):
@@ -161,16 +161,16 @@ def simulate_slots(temp_c: float, target_c: float, volume_l: float, watts: float
         if reason is None and price is not None:
             cost, breakdown = heating_cost_pln(demand_min - start_rel, tau, watts, slots)
             if cost is None:
-                reason = "нагрівне вікно виходить за смуги плану"
+                reason = "Heating window falls outside the tariff bands"
         if reason is None and price is None:
-            reason = "старт поза смугами плану"
+            reason = "Start time is outside the tariff bands"
         # показова t°C на момент попиту: для відкинутих — що вдалося б у кращому випадку
         temp_show = (cooled(heat_end, ambient_c, wait_h, COOL_K_PER_H)
                      if heat_end is not None else None)
         if reason is None:
             temp_show = cooled(heat_end, ambient_c, wait_h, COOL_K_PER_H)
             if temp_show < target_c - 0.25:
-                reason = f"досяжно лише {temp_show:.1f}°C"
+                reason = f"Only {temp_show:.1f}°C is reachable"
         candidates.append({
             "start_min": minute, "hhmm": _hhmm(minute), "start_rel": start_rel,
             "price": price, "heat_end_c": (round(heat_end, 1)
@@ -188,42 +188,41 @@ def simulate_slots(temp_c: float, target_c: float, volume_l: float, watts: float
     feasible = [c for c in candidates if c["feasible"]]
     if not feasible:
         return {"candidates": candidates, "best": None, "kwh": 0.0, "tau_min": 0.0,
-                "why": ["Жоден слот у вікні не доставляє запитану t°C: "
+                "why": ["No slot in the available window reaches the requested temperature: "
                         f"{_reject_summary(candidates)}"],
                 "inputs_trace": inputs_trace,
-                "explanation": "Придатного вікна нема — див. причини відсіювання."}
+                "explanation": "No feasible window was found. See the rejection reasons."}
 
     # мінімальна чесна ВАРТІСТЬ; при рівних — пізніший слот (менше втрат на чекання)
     best = min(feasible, key=lambda c: (c["cost_pln"], c["start_rel"]))
     for c in feasible:
         if c is best:
             continue
-        c["reject_reason"] = ("рівна вартість — пізніший слот виграє (менше втрат)"
-                              if c["cost_pln"] == best["cost_pln"] else "дорожчий слот")
+        c["reject_reason"] = ("Same cost — later slot selected (less heat loss)"
+                              if c["cost_pln"] == best["cost_pln"] else "More expensive slot")
 
     why = [
-        f"Вартість {best['cost_pln']:.2f} PLN — найдешевша серед {len(feasible)} "
-        f"придатних слотів (ціна × кВт·год, перетин тарифних меж пораховано).",
+        f"Cost of {best['cost_pln']:.2f} PLN is the lowest among {len(feasible)} "
+        f"feasible slots (price × kWh, including tariff boundary crossings).",
     ]
     start_m = (demand_min - best["start_rel"]) % 1440
     end_m = (demand_min - best["start_rel"] + best["kwh"] * 60000.0 / watts) % 1440
     if len(best["price_breakdown"]) > 1:
-        parts = " + ".join(f"{b['kwh']:.2f} кВт·год по {b['price']:.2f}"
+        parts = " + ".join(f"{b['kwh']:.2f} kWh at {b['price']:.2f}"
                            for b in best["price_breakdown"])
-        why.append(f"Нагрів {_hhmm(start_m)}–{_hhmm(end_m)} перетинає смуги "
-                   f"тарифів: {parts}.")
+        why.append(f"Heating from {_hhmm(start_m)} to {_hhmm(end_m)} crosses tariff "
+                   f"bands: {parts}.")
     else:
-        why.append(f"Усе нагрівне вікно {_hhmm(start_m)}–{_hhmm(end_m)} "
-                   f"в одній смузі по {best['price']:.2f} PLN/кВт·год.")
+        why.append(f"The entire heating window {_hhmm(start_m)}–{_hhmm(end_m)} is "
+                   f"within one tariff band at {best['price']:.2f} PLN/kWh.")
     why.append(
-        f"Компенсація остигання: закінчимо нагрів на {best['heat_end_c']:.1f}°C, "
-        f"щоб о {_hhmm(demand_min)} мати запитані {target_c:.0f}°C "
-        f"(фактично {best['temp_at_demand']:.1f}°C).")
+        f"Cooling compensation: heating ends at {best['heat_end_c']:.1f}°C to deliver "
+        f"{target_c:.0f}°C at {_hhmm(demand_min)} (estimated {best['temp_at_demand']:.1f}°C).")
     cheaper = [c for c in candidates if not c["feasible"]
                and c["price"] is not None and c["price"] < best["price"]]
     if cheaper:
         ch = min(cheaper, key=lambda c: c["price"])
-        why.append(f"Дешевший слот {ch['hhmm']} ({ch['price']:.2f}) відкинуто: "
+        why.append(f"Cheaper slot {ch['hhmm']} ({ch['price']:.2f}) was rejected: "
                    f"{ch['reject_reason']}.")
 
     best_out = dict(best)
@@ -238,17 +237,17 @@ def simulate_slots(temp_c: float, target_c: float, volume_l: float, watts: float
     saved_pln = (round(baseline_cost - best["cost_pln"], 2)
                  if baseline_cost is not None else None)
     if baseline_cost is not None:
-        why.insert(0, f"Гроші: база (нагрів просто перед попитом) ~{baseline_cost:.2f} PLN "
-                      f"проти плану {best['cost_pln']:.2f} PLN — економія ~{saved_pln:.2f} PLN.")
+        why.insert(0, f"Cost: baseline (heat just before demand) ~{baseline_cost:.2f} PLN "
+                      f"vs plan {best['cost_pln']:.2f} PLN — saving ~{saved_pln:.2f} PLN.")
 
-    explanation = (f"Гріти о {best['hhmm']} до {best['heat_end_c']:.0f}°C "
-                   f"(~{best_out['tau_min']:.0f} хв, {best['kwh']:.2f} кВт·год): "
-                   f"на момент попиту {_hhmm(demand_min)} вода буде "
-                   f"{best['temp_at_demand']:.1f}°C.")
+    explanation = (f"Heat at {best['hhmm']} to {best['heat_end_c']:.0f}°C "
+                   f"(~{best_out['tau_min']:.0f} min, {best['kwh']:.2f} kWh): "
+                   f"water reaches {best['temp_at_demand']:.1f}°C by demand at "
+                   f"{_hhmm(demand_min)}.")
     return {"candidates": candidates, "best": best_out, "why": why,
             "inputs_trace": inputs_trace, "kwh": best["kwh"],
             "tau_min": best_out["tau_min"], "explanation": explanation,
-            "baseline": ({"label": "нагрів просто перед попитом",
+            "baseline": ({"label": "Heat just before demand",
                           "cost_pln": baseline_cost} if baseline_cost is not None else None),
             "saved_pln": saved_pln}
 
@@ -258,9 +257,9 @@ def _reject_summary(candidates: list[dict]) -> str:
     counts: dict[str, int] = {}
     for c in candidates:
         r = c["reject_reason"] or ""
-        key = ("не встигає" if "не встигає" in r else
-               "навіть з максимуму 85°C не дотягне" if "максимуму" in r else
-               "поза смугами плану" if "смуг" in r else "інше")
+        key = ("Not enough time" if "Not enough time" in r else
+               "Below target at maximum heat" if "maximum" in r else
+               "Outside tariff bands" if "bands" in r else "Other")
         counts[key] = counts.get(key, 0) + 1
     return ", ".join(f"{k}: {v}" for k, v in counts.items()) or "—"
 
@@ -339,13 +338,13 @@ def plan_boiler_day(db: Session, now: datetime) -> list[OptimizerPlan]:
                 best_start = anchor["dt"] - timedelta(minutes=best["start_rel"])
                 window_end = best_start + timedelta(minutes=best["tau_min"])
                 explanation = (sim["explanation"] +
-                               f" Обігрів просто перед попитом обійшовся б у "
-                               f"~{baseline_cost:.2f} PLN (τ≈{tau_base:.0f} хв) — "
-                               f"економія ~{saved:.2f} PLN.")
+                 f" Heating just before demand would cost "
+                 f"~{baseline_cost:.2f} PLN (τ≈{tau_base:.0f} min) — "
+                 f"saving ~{saved:.2f} PLN.")
                 cron = f"{best_start.minute} {best_start.hour} * * *"
                 db.add(Rule(
                     id=f"optimizer_boiler_{day.isoformat()}_{anchor['key']}",
-                    name=(f"Оптимальний нагрів бойлера {day.isoformat()} "
+                    name=(f"Optimized boiler heating {day.isoformat()} "
                           f"({anchor['key']})"),
                     type="mandatory", origin="optimizer",
                     created_by=owner.id if owner else 1,

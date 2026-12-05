@@ -25,19 +25,19 @@ def price_at(slots: list[dict], minute: int) -> float | None:
 def check_slots_cover(slots: list[dict]) -> list[str]:
     """Помилки покриття доби (1440 хв) людською мовою. Порожній список = все гаразд."""
     if not slots:
-        return ["Смуги плану не задані"]
+        return ["Tariff bands are not defined"]
     errors: list[str] = []
     cur = 0
     for s in sorted(slots, key=lambda x: x["starts_min"]):
         if s["starts_min"] > cur:
-            errors.append(f"Діра {cur}–{s['starts_min']} хв не покрита смугою")
+            errors.append(f"Gap from minute {cur} to {s['starts_min']} is not covered")
         elif s["starts_min"] < cur:
-            errors.append(f"Перекриття смуг на {s['starts_min']} хв")
+            errors.append(f"Tariff bands overlap at minute {s['starts_min']}")
         cur = max(cur, s["ends_min"])
     if cur < 1440:
-        errors.append(f"Діра {cur}–1440 хв не покрита смугою")
+        errors.append(f"Gap from minute {cur} to 1440 is not covered")
     if cur > 1440:
-        errors.append("Смуга виходить за межі доби (ends_min > 1440)")
+        errors.append("Tariff band extends beyond the day (ends_min > 1440)")
     return errors
 
 

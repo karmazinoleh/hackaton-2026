@@ -23,6 +23,8 @@ class RuleDraft(BaseModel):
     conditions: list[dict[str, Any]] = Field(default_factory=list)
     actions: list[dict[str, Any]]
     context_guard: Optional[dict[str, Any]] = None
+    validity: Optional[dict[str, Any]] = None   # {"date": "YYYY-MM-DD"} — одноразове
+    mode: Optional[str] = None                   # група «Режим» (E2 Mode Builder)
     explanation: str = ""
 
 
@@ -50,3 +52,20 @@ class ChatTurn(BaseModel):
 class CalendarProposalOut(BaseModel):
     explanation: str
     rule: RuleDraft
+
+
+class MoodItem(BaseModel):
+    """Слот настрою: кімната — людська назва або порожній рядок (весь дім)."""
+    slot: str                                        # lights | music | drink | movie
+    room: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class MoodDraft(BaseModel):
+    """Чернетка настрою від LLM — проходить moods.service.validate_items
+    (а при активації — rules/validator.validate_actions) перед записом у БД."""
+    name: str
+    icon: str = "✨"
+    description: str = ""
+    items: list[MoodItem]
+    explanation: str = ""

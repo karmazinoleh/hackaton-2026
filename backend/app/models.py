@@ -45,6 +45,9 @@ class Room(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     home_id: Mapped[int] = mapped_column(Integer, default=1)
     name: Mapped[str] = mapped_column(String(32))
+    # Геометрія плану квартири для UI: {"x":0,"y":0,"w":16,"h":3} — клітинки
+    # сітки 16×12 (1 клітинка ≈ 32px на екрані). None = кімната без розміщення.
+    plan_rect: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Device(Base):
@@ -189,10 +192,15 @@ class HabitProposal(Base):
     pattern: Mapped[dict] = mapped_column(JSON)          # сировий патерн від майнера
     explanation: Mapped[str] = mapped_column(String(512))
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
-    source_days: Mapped[list] = mapped_column(JSON, default=list)
+    source_days: Mapped[list] = mapped_column(JSON, default=list)  # ISO-даті поспіль (streak)
     suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
     accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
+    pattern_key: Mapped[str | None] = mapped_column(String(160), index=True,
+                                                    nullable=True)  # клас|бакет|послідовність
+    day_class: Mapped[str] = mapped_column(String(8), default="mixed")  # weekday|weekend|mixed
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)  # кулдаун повтору
 
 
 class DailySummary(Base):
@@ -242,6 +250,25 @@ class ChatMessage(Base):
     tool_calls: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
+class RuleProposal(Base):
+    """Пропозиція ШІ з чату (E2 Mode Builder): пакет операцій над правилами.
+
+    operations: [{"op":"create","rule":{...}} |
+                {"op":"update","rule_id":"...","changes":{"trigger":{...},"actions":[...]}}]
+    НІЧОГО не застосовується до дому до accept: користувач бачить модалку
+    (Підтвердити/Скасувати/Редагувати), застосування — лише через validator.py.
+    """
+    __tablename__ = "rule_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(16), default="mode")  # mode | update
+    name: Mapped[str] = mapped_column(String(128))
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+    operations: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+
+
 class CalendarEvent(Base):
     __tablename__ = "calendar_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -258,6 +285,39 @@ class CalendarProposal(Base):
     explanation: Mapped[str] = mapped_column(String(512))
     proposed_rule: Mapped[dict] = mapped_column(JSON)   # правило-оверайд на конкретну дату
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+
+
+# ---------- Настрої (moods) ----------
+
+class Mood(Base):
+    """Настрій = узгоджений набір слотів (світло+музика+напій+фільм), що
+    вмикається одним кліком. Слоти резолвляться у конкретні девайси ПРИ
+    активації — тому настрій переживає заміну девайсів. Див. docs/MOODS_PLAN.md."""
+    __tablename__ = "moods"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    home_id: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(64))
+    icon: Mapped[str] = mapped_column(String(16), default="✨")
+    description: Mapped[str] = mapped_column(String(256), default="")
+    items: Mapped[list] = mapped_column(JSON, default=list)  # [{slot, room_hint, params}]
+    origin: Mapped[str] = mapped_column(String(16), default="user")  # default | user | ai
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    # снапшот станів ДО активації як список «відкатних» дій — для deactivate
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class MoodExecution(Base):
+    """Журнал активацій/відкатів настроїв (доказ детермінізму, як rule_executions)."""
+    __tablename__ = "mood_executions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)
+    mood_id: Mapped[int] = mapped_column(ForeignKey("moods.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))    # executed | partial | restored
+    applied: Mapped[list] = mapped_column(JSON, default=list)   # [{device, action, params}]
+    skipped: Mapped[list] = mapped_column(JSON, default=list)   # + errors[] чому пропущено
 
 
 # ---------- стан симулятора ----------

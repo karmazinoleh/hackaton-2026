@@ -36,7 +36,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 - `BaseDevice` (ABC): `initial_state()`, `apply_action(action, params, now)`, `tick(now, minutes, ambient)`, клас-атрибути `type/display/sensitive/manifest`.
 - `@register("boiler")` → `REGISTRY`; `manifests()` віддає JSON для UI/валідатора/LLM.
 - **Маніфест — єдине джерело правди для трьох споживачів**: `rules/validator.py` (дія/параметри існують), фронтенд (кнопки карток), `ai/tools.py` (що дозволено LLM).
-- Реалізовані типи: `boiler`, `heater`, `light`, `smart_plug`, `coffee`, `washer`, `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor`, `temp_sensor`, `energy_meter`, `water_meter`.
+- Реалізовані типи: `boiler`, `heater`, `light` (колір, палітра `set_color`), `smart_plug`, `coffee` (`brew.drink`: espresso/cappuccino/latte/cacao/tea), `washer`, `speaker`, `tv` (медіа — для настроїв дому, `devices/media.py`), `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor`, `temp_sensor`, `energy_meter`, `water_meter`.
 - Новий тип = один файл у `devices/` (скіл **create-device**).
 
 ### Маніфест (Boiler)
@@ -112,25 +112,25 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 8. Спрацювання learning-правила (guard.source=learning) пише `context_snapshots`;
    після накопичення (строга більшість, вікно 3 доби) guard піднімається автоматично.
 
-**Валідатор** (`validator.py`) — єдиний шлях у таблицю `rules` (API, чат-інструмент `create_rule`, прийняття звича, calendar-пропозиція): девайс існує · дія/параметри з маніфесту · cron парситься · **RBAC автора**: `created_by` має право `control`/`unlock` на кожен девайс у actions.
+**Валідатор** (`validator.py`) — єдиний шлях у таблицю `rules` (API, чат-інструмент `create_rule`, прийняття звича, calendar-пропозиція) та спільне ядро перевірок дій для настроїв (`moods/service.py` → `validate_actions`): девайс існує · дія/параметри з маніфесту · cron парситься · **RBAC автора**: `created_by` має право `control`/`unlock` на кожен девайс у actions.
 
 ## 7. ШІ-харнес — OpenCode API (`app/ai/llm.py`)
 
 ```
 POST /api/experimental/generate/text
-  {"prompt": "...", "model": {"id": "gpt-6-luna", "providerID": "opencode-go"}}
+  {"prompt": "...", "model": {"id": "glm-5.3-flash", "providerID": "opencode-go"}}
 → {"data": {"text": "..."}}
 ```
 
 - **Транспорт авто**: якщо задано `OPENCODE_BASE_URL`+`OPENCODE_API_TOKEN` → прямий HTTP; інакше → `opencode api post ... --data '<json>'` через subprocess (CLI сам робить discovery+auth — перевірено; ~200 мс накладних).
 - Дискавері URL для діагностики: `opencode service status`.
-- **Structured outputs поверх текстового API**: `generate_json(prompt, PydanticModel)` → витяг JSON (`_extract_json`, знімає ```-fence) → `model_validate` → 1 авто-retry з текстом помилки. Схеми — `app/ai/schemas.py` (`ArbitrationDecision`, `HabitSuggestion`, `ChatTurn`, `DailySummaryText`, `CalendarProposalOut`, `RuleDraft`).
+- **Structured outputs поверх текстового API**: `generate_json(prompt, PydanticModel)` → витяг JSON (`_extract_json`, знімає ```-fence) → `model_validate` → 1 авто-retry з текстом помилки. Схеми — `app/ai/schemas.py` (`ArbitrationDecision`, `HabitSuggestion`, `ChatTurn`, `DailySummaryText`, `CalendarProposalOut`, `RuleDraft`, `MoodDraft`).
 - Лічильник `calls/tokens_est/errors`; cooldown 5 хв після першої помилки (`available=False`) — усі модулі мають детермінований fallback (арбітр → ask_user; майнер → шаблонна чернетка; чат → «AI офлайн»).
 - Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик). Під час `fast` промотування — скип LLM-задач.
 
 ## 8. RBAC (`app/security/`)
 
-- Модель: рядки `permissions(user_id, resource, actions[])`. Ресурси: `device:<id>` · `room:<id>` (покриває девайси кімнати) · `module:rules` · `module:finance` · `*`. Дії: `control` · `read` · `create_rule` · `unlock` · `*`. Default deny; Owner має `('*','*')`.
+- Модель: рядки `permissions(user_id, resource, actions[])`. Ресурси: `device:<id>` · `room:<id>` (покриває девайси кімнати) · `module:rules` · `module:finance` · `module:moods` · `*`. Дії: `control` · `read` · `create_rule` · `unlock` · `*`. Default deny; Owner має `('*','*')`.
 - **Три рубежі**: (1) API-dep `require_perm` (403 до бізнес-логіки); (2) валідатор правил (не впустить правило з девайсами поза правами автора); (3) чат: system-prompt містить лише дозволені девайси/дії, а кожен tool-handler перевіряє право ще раз — галюцинація виклику забороненого інструмента відбивається бекендом, модель чесно пояснює відмову.
 - Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня).
 - Auth демо: заголовок `X-User-Id` (перемикач у шапці UI). Задача E3 — замінити на токени.
@@ -183,7 +183,10 @@ erDiagram
 | `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
 | `optimizer_plans` | window_start/end, expected_saving_pln, status, explanation | вікна оптимізатора |
 | `chat_messages` | user_id, role, content, tool_calls | чат |
+| `rule_proposals` | user_id, kind(mode/update), name, operations[JSON], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2): пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
 | `calendar_events`, `calendar_proposals` | title/starts_at; proposed_rule, status | .ics + пропозиції |
+| `moods` | name, icon, items[JSON-слоти], origin(default/user/ai), created_by, is_active, snapshot | настрої дому (див. MOODS_PLAN.md) |
+| `mood_executions` | ts, mood_id, status(executed/partial/restored), applied/skipped[JSON] | доказ активацій/відкатів настроїв |
 | `sim_state` | key/value | персист віртуального часу |
 
 ## 12. Карта API (всі під префіксом /api, авторизація через X-User-Id)
@@ -196,7 +199,9 @@ erDiagram
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
 | GET/POST/PATCH/DELETE /rules, POST /rules/validate, POST /rules/{id}/learn-guard, GET /rules/{id}/executions | module:rules create_rule | правила (PATCH/DELETE/learn-guard теж під RBAC) |
-| GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools) |
+| GET /moods, /moods/{id}, /moods/active, /moods/{id}/executions; POST/PUT/DELETE /moods, POST /moods/{id}/activate, /moods/deactivate, POST /moods/generate | module:moods control (перегляд — усім) | настрої: композиції світла+музики+напоїв+фільмів одним кліком |
+| GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools); history повертає tool_calls |
+| GET /proposals, POST /proposals/{id}/accept|reject | accept: module:rules create_rule (+валідатор) | E2 Mode Builder: пропозиції ШІ (accept приймає відредагований пакет) |
 | GET /chat/prompts, POST /chat/prompts/{id}/answer | — | арбітр «в один клік» |
 | GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
 | POST /habits/run-daily | — | форс-прогін AI-задач дня |

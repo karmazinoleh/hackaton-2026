@@ -5,28 +5,34 @@ from .base import BaseDevice
 from .registry import register
 
 
+COLORS = ["warm_gold", "candle", "white", "red", "green", "blue",
+          "purple", "pink", "orange", "teal"]
+
+
 @register
 class Light(BaseDevice):
     type = "light"
-    display = "Світло"
+    display = "Light"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "brightness": {"type": "number", "min": 0, "max": 100},
-            "power_w": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "brightness": {"type": "number", "min": 0, "max": 100, "label": "Brightness"},
+            "color": {"type": "enum", "values": COLORS, "label": "Color"},
+            "power_w": {"type": "number", "readonly": True, "label": "Power draw"},
         },
         "actions": {
             "turn_on": {"params": {}},
             "turn_off": {"params": {}},
             "set_brightness": {"params": {"brightness": {"type": "number", "min": 1, "max": 100}}},
+            "set_color": {"params": {"color": {"type": "enum", "values": COLORS}}},
         },
-        "telemetry": ["power", "brightness", "power_w"],
+        "telemetry": ["power", "brightness", "color", "power_w"],
         "defaults": {"config": {"watts": 12}},
     }
 
     def initial_state(self) -> dict:
-        return {"power": "off", "brightness": 80, "power_w": 0}
+        return {"power": "off", "brightness": 80, "color": "warm_gold", "power_w": 0}
 
     def apply_action(self, action: str, params: dict, now: datetime) -> None:
         if action == "turn_on":
@@ -35,6 +41,8 @@ class Light(BaseDevice):
             self._set(power="off")
         elif action == "set_brightness":
             self._set(brightness=float(params["brightness"]))
+        elif action == "set_color":
+            self._set(color=params["color"])
         else:
             super().apply_action(action, params, now)
         self._update_w()
@@ -51,12 +59,12 @@ class Light(BaseDevice):
 @register
 class SmartPlug(BaseDevice):
     type = "smart_plug"
-    display = "Розумна розетка"
+    display = "Smart Plug"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "power_w": {"type": "number", "readonly": True, "label": "Навантаження"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "power_w": {"type": "number", "readonly": True, "label": "Load"},
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["power", "power_w"],
@@ -78,31 +86,38 @@ class SmartPlug(BaseDevice):
         self._set(power_w=self.config.get("load_w", 40) if self.state["power"] == "on" else 0)
 
 
+DRINKS = ["espresso", "cappuccino", "latte", "cacao", "tea"]
+
+
 @register
 class CoffeeMachine(BaseDevice):
     type = "coffee"
-    display = "Кавоварка"
+    display = "Coffee Maker"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "brewing": {"type": "bool", "readonly": True},
-            "minutes_left": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "brewing": {"type": "bool", "readonly": True, "label": "Brewing"},
+            "drink": {"type": "string", "readonly": True, "label": "Drink"},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Minutes left"},
         },
-        "actions": {"brew": {"params": {"minutes": {"type": "number", "min": 1, "max": 30,
-                                                    "default": 8}}},
+        "actions": {"brew": {"params": {
+                        "drink": {"type": "enum", "values": DRINKS, "default": "espresso"},
+                        "minutes": {"type": "number", "min": 1, "max": 30, "default": 8}}},
                     "turn_off": {"params": {}}},
-        "telemetry": ["brewing", "power_w"],
+        "telemetry": ["brewing", "drink", "power_w"],
         "defaults": {"config": {"watts": 900, "default_minutes": 8}},
     }
 
     def initial_state(self) -> dict:
-        return {"power": "off", "brewing": False, "minutes_left": 0, "power_w": 0}
+        return {"power": "off", "brewing": False, "drink": None, "minutes_left": 0,
+                "power_w": 0}
 
     def apply_action(self, action: str, params: dict, now: datetime) -> None:
         if action == "brew":
             m = float(params.get("minutes", self.config.get("default_minutes", 8)))
-            self._set(power="on", brewing=True, minutes_left=m, brew_started=str(now))
+            self._set(power="on", brewing=True, minutes_left=m,
+                      drink=params.get("drink", "espresso"), brew_started=str(now))
         elif action == "turn_off":
             self._set(power="off", brewing=False, minutes_left=0)
         else:
@@ -120,13 +135,13 @@ class CoffeeMachine(BaseDevice):
 @register
 class WashingMachine(BaseDevice):
     type = "washer"
-    display = "Пральна машина"
+    display = "Washing Machine"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "running": {"type": "bool", "readonly": True},
-            "minutes_left": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "running": {"type": "bool", "readonly": True, "label": "Running"},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Minutes left"},
         },
         "actions": {"start_wash": {"params": {"program_minutes": {"type": "enum",
                                                                   "values": [60, 90, 120],

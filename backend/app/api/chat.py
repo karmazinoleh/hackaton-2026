@@ -14,7 +14,8 @@ def history(limit: int = 50,
             user: User = Depends(get_current_user), db=Depends(get_db)):
     rows = (db.query(ChatMessage).filter(ChatMessage.user_id == user.id)
             .order_by(ChatMessage.id.desc()).limit(limit).all())
-    return [{"role": m.role, "content": m.content, "ts": m.ts} for m in reversed(rows)]
+    return [{"role": m.role, "content": m.content, "ts": m.ts,
+             "tool_calls": m.tool_calls} for m in reversed(rows)]
 
 
 class ChatIn(BaseModel):

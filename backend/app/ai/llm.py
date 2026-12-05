@@ -64,7 +64,7 @@ class LLMClient:
     # ---------- базовий виклик ----------
     def generate_text(self, prompt: str) -> str:
         if not self.available:
-            raise RuntimeError("LLM недоступний (cooldown)")
+            raise RuntimeError("LLM is unavailable (cooldown active).")
         body = {"prompt": prompt,
                 "model": {"id": settings.llm_model_id,
                           "providerID": settings.llm_provider_id}}
@@ -100,9 +100,9 @@ class LLMClient:
                 return cls.model_validate(_extract_json(text))
             except (ValidationError, ValueError) as e:
                 last_err = e
-                p = (prompt + "\n\nТВОЯ ПОПЕРЕДНЯ ВІДПОВІДЬ БУЛА НЕВАЛІДНОЮ JSON: "
-                     f"{_extract_json(text)[:400]}\nПОМИЛКА: {e}\n"
-                     "Поверни ЛИШЕ виправлений валідний JSON без пояснень.")
+                p = (prompt + "\n\nYOUR PREVIOUS RESPONSE WAS INVALID JSON: "
+                     f"{_extract_json(text)[:400]}\nERROR: {e}\n"
+                     "Return ONLY corrected valid JSON, with no explanation.")
         raise last_err
 
     # ---------- статистика ----------
@@ -117,15 +117,15 @@ class LLMClient:
                        now: datetime):
         from .schemas import ArbitrationDecision
         prompt = (
-            "Ти — AI-арбітр розумного дому. Правило не виконано автоматично, бо "
-            "стан сенсорів суперечить очікуваному контексту поведінки.\n"
-            f"Правило: {rule_name}\nОчікувалося: {json.dumps(expected, ensure_ascii=False)}\n"
-            f"Зафіксовано: {json.dumps(observed, ensure_ascii=False)}\n"
-            f"Час: {now}\nОбери рішення: execute (виконати все одно), skip (пропустити "
-            "сьогодні), delay (перевірити пізніше) або ask_user (питати людину одним "
-            "кліком). Дай коротку причину українською.\n"
-            'Формат: {"decision":"execute|skip|delay|ask_user","reason":"...","options":'
-            '[{"value":"execute","label":"..."}]}\nЛише JSON.')
+            "You are a smart home AI arbitrator. A rule was not executed automatically "
+            "because the sensor state differs from its expected context.\n"
+            f"Rule: {rule_name}\nExpected: {json.dumps(expected, ensure_ascii=False)}\n"
+            f"Observed: {json.dumps(observed, ensure_ascii=False)}\n"
+            f"Time: {now}\nChoose one decision: execute (run anyway), skip (skip today), "
+            "delay (check later), or ask_user (ask the user with one-click options). "
+            "Give a brief reason in English.\n"
+            'Format: {"decision":"execute|skip|delay|ask_user","reason":"...","options":'
+            '[{"value":"execute","label":"..."}]}\nReturn JSON only.')
         return self.generate_json(prompt, ArbitrationDecision)
 
 

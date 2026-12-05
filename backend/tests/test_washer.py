@@ -45,7 +45,7 @@ def test_washer_moves_to_night_slot():
     # вікно до дедлайну 12:00, старт у ночі
     assert p.window_start.hour < 6 and p.window_end.hour <= 12
     assert p.expected_saving_pln > 0
-    assert "замість звичайного 10:30" in p.explanation
+    assert "instead of the usual 10:30" in p.explanation
 
 
 def test_washer_weekday_skip():
@@ -97,10 +97,10 @@ def test_simulate_washer_pure():
     sim = simulate_washer(90, 500.0, 12 * 60, 10 * 60 + 30, G12W_SLOTS)
     best = sim["best"]
     assert best is not None and best["hhmm"] < "06:00", "прання у ночі"
-    assert sim["baseline"]["label"].startswith("звичне")
+    assert sim["baseline"]["label"].startswith("Usual")
     assert sim["baseline"]["cost_pln"] == 0.64   # 0.75 кВт·год × 0.85
     assert sim["saved_pln"] > 0
-    assert any("економія" in w for w in sim["why"])
+    assert any("saving" in w for w in sim["why"])
     # звичка глибоко в ночі -> зсув не дає нічого
     sim2 = simulate_washer(90, 500.0, 12 * 60, 3 * 60, G12W_SLOTS)
     assert sim2["saved_pln"] == 0

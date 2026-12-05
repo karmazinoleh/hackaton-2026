@@ -1,0 +1,131 @@
+import { createContext, useCallback, useContext, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useHomeWs, WsMessage } from './ws'
+import { api, RoomsSnap } from './client'
+
+// Живий канал дому — ОДИН WS на все приложение (A5: точкові оновлення
+// замість refetch снапшота на кожен тік):
+//   device_state → патч одного девайса в кеші ['rooms']
+//   tick         → патч ['sim'] (віртуальний час + total_w) без refetch
+//   quick_prompt → глобальний sticky-банер арбітра «в один клік»
+//   savings      → глобальний тост економії
+//   snapshot     → повний refetch ['rooms'] (рідкий, при реконект-логіці)
+
+export interface QuickPrompt {
+  id: number
+  question: string
+  options?: { value: string; label: string }[]
+  fire_at?: string
+}
+
+interface LiveCtx {
+  prompt: QuickPrompt | null
+  answerPrompt: (value: string) => Promise<void>
+  dismissPrompt: () => void
+  saved: { explanation?: string; saved_pln?: number } | null
+  dismissSaved: () => void
+  totalW: number | null
+}
+
+const Ctx = createContext<LiveCtx | null>(null)
+
+function patchDeviceState(snap: RoomsSnap, deviceId: string, state: Record<string, unknown>): RoomsSnap {
+  return {
+    ...snap,
+    rooms: snap.rooms.map((r) => ({
+      ...r,
+      devices: r.devices.map((d) => (d.id === deviceId ? { ...d, state } : d)),
+    })),
+  }
+}
+
+export function LiveProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient()
+  const [prompt, setPrompt] = useState<QuickPrompt | null>(null)
+  const [saved, setSaved] = useState<LiveCtx['saved']>(null)
+  const [totalW, setTotalW] = useState<number | null>(null)
+
+  const onMessage = useCallback((m: WsMessage) => {
+    switch (m.type) {
+      case 'device_state': {
+        const { id, state } = m.data as { id: string; state: Record<string, unknown> }
+        qc.setQueryData<RoomsSnap>(['rooms'], (old) =>
+          old ? patchDeviceState(old, id, state) : old)
+        break
+      }
+      case 'tick': {
+        const { now, total_w } = m.data as { now: string; total_w: number }
+        setTotalW(total_w ?? null)
+        qc.setQueryData<any>(['sim'], (old: any) => (old ? { ...old, now } : old))
+        break
+      }
+      case 'quick_prompt':
+        setPrompt(m.data as unknown as QuickPrompt)
+        break
+      case 'precheck_resolved':
+        setPrompt(null)
+        break
+      case 'savings':
+        setSaved(m.data as LiveCtx['saved'])
+        break
+      case 'snapshot':
+        qc.invalidateQueries({ queryKey: ['rooms'] })
+        break
+      // живі події модулів: списки оновлюються без refetch-кнопок
+      case 'rule_created':
+        qc.invalidateQueries({ queryKey: ['rules'] })
+        break
+      case 'habits_ready':
+        qc.invalidateQueries({ queryKey: ['habits'] })
+        qc.invalidateQueries({ queryKey: ['habit-summaries'] })
+        break
+      case 'calendar_proposals':
+        qc.invalidateQueries({ queryKey: ['calendar-proposals'] })
+        break
+      case 'plan_switched':
+        qc.invalidateQueries({ queryKey: ['benchmark'] })
+        qc.invalidateQueries({ queryKey: ['savings'] })
+        break
+    }
+  }, [qc])
+
+  useHomeWs(onMessage)
+
+  const answerPrompt = useCallback(async (value: string) => {
+    if (!prompt) return
+    await fetch('/api/chat/prompts/' + prompt.id + '/answer', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer: value }),
+    }).catch(() => { /* тост про помилку — SIL, FE0 */ })
+    setPrompt(null)
+  }, [prompt])
+
+  const value: LiveCtx = {
+    prompt,
+    answerPrompt,
+    dismissPrompt: () => setPrompt(null),
+    saved,
+    dismissSaved: () => setSaved(null),
+    totalW,
+  }
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useLive(): LiveCtx {
+  const ctx = useContext(Ctx)
+  if (!ctx) throw new Error('useLive must be called inside LiveProvider.')
+  return ctx
+}
+
+// ── спільні хуки даних (єдині кеш-ключі на весь app) ─────────────
+// LiveProvider патчить ['rooms'] і ['sim'] по WS — сторінки просто
+// читають кеш, жодних локальних станів-дублікатів.
+
+export function useRooms() {
+  return useQuery<RoomsSnap>({ queryKey: ['rooms'], queryFn: () => api.get('/rooms') })
+}
+
+export function useSim() {
+  return useQuery<any>({ queryKey: ['sim'], queryFn: () => api.get('/sim/time'),
+    refetchInterval: 10000 })
+}
