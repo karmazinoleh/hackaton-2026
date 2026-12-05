@@ -98,9 +98,15 @@ def summaries(days: int = 7, request: Request = None, db=Depends(get_db)):
             "ai_stats": rt.llm.stats() if rt else {}}
 
 
-@router.post("/habits/run-daily")
+@router.post("/habits/run-daily",
+             dependencies=[Depends(require_perm("module:sim", "control"))])
 async def run_daily(request: Request, db=Depends(get_db)):
-    """Демо-кнопка: прогнати весь AI-день (дайджест + звича + оптимізатор + календар)."""
+    """Демо-кнопка: прогнати весь AI-день (дайджест + звича + оптимізатор + календар).
+
+    Фіча симуляції/демо (issue #50): у звичайному режимі AI-день запускається
+    сам раз на добу (23:00 віртуального часу, app/jobs.py), тому форс-прогін
+    вимагає право module:sim — саме ним захищені решта демо-ендпоінтів.
+    """
     import asyncio
     from ..ai.daily import make_daily_summary
     from ..ai.miner import run_daily_mining

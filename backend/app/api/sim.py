@@ -1,9 +1,20 @@
-"""DEMO API: керування віртуальним часом + сценарії для показу суддям."""
+"""DEMO API: керування віртуальним часом + сценарії для показу суддям.
+
+Мутації часу — фіча симуляції/демо: вимагають право module:sim control
+(issue #50: профіль з усіма правами, але без симуляції). GET /sim/time
+лишається відкритим — поточний час дому показує топбар для всіх.
+"""
 import asyncio
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+
+from ..security.deps import require_perm
+
+# Право «керувати демо-часом»: owner має його через маску ('*','*'),
+# інші профілі — лише через явний грант module:sim (сторінка Access).
+require_sim = require_perm("module:sim", "control")
 
 router = APIRouter(prefix="/api/sim", tags=["sim"])
 
@@ -20,7 +31,7 @@ class SpeedIn(BaseModel):
     speed: float
 
 
-@router.post("/speed")
+@router.post("/speed", dependencies=[Depends(require_sim)])
 def set_speed(body: SpeedIn, request: Request):
     rt = request.app.state.rt
     rt.clock.set_speed(body.speed)
@@ -32,7 +43,7 @@ class SkipIn(BaseModel):
     minutes: int
 
 
-@router.post("/skip")
+@router.post("/skip", dependencies=[Depends(require_sim)])
 async def skip(body: SkipIn, request: Request):
     rt = request.app.state.rt
     asyncio.create_task(rt.clock.skip_minutes(body.minutes))
@@ -43,7 +54,7 @@ class HistoryIn(BaseModel):
     days: int = 3
 
 
-@router.post("/generate_history")
+@router.post("/generate_history", dependencies=[Depends(require_sim)])
 async def generate_history(body: HistoryIn, request: Request):
     """Миттєво згенерувати історію: N діб (3/7/30) хвилинних тіків offline
     + AI-задачі останнього дня. Фонова задача; прогрес — WS history_progress,
@@ -98,7 +109,7 @@ async def _demo_morning(rt, demo: str, come_home_min: int | None = None) -> str:
     return date
 
 
-@router.post("/scenario/stay_home")
+@router.post("/scenario/stay_home", dependencies=[Depends(require_sim)])
 async def stay_home(body: StayHomeIn, request: Request):
     """Демо пре-чеку правил 10:00: мешканець залишається вдома -> правило
     отримає mismatch замість очікуваного presence=away -> запитання о 09:55.
@@ -126,7 +137,7 @@ class LeaveEarlyIn(BaseModel):
     at: str  # "HH:MM", напр. "17:50"
 
 
-@router.post("/scenario/leave_early")
+@router.post("/scenario/leave_early", dependencies=[Depends(require_sim)])
 async def leave_early(body: LeaveEarlyIn, request: Request):
     """Демо пре-чеку (T-5): мешканець виходить у нестандартний час ->
     presence=away -> за 5 хв до спрацювання dynamic-правила прийде запитання
@@ -157,7 +168,7 @@ async def leave_early(body: LeaveEarlyIn, request: Request):
                     "with pre-checks will ask 5 minutes before they trigger."}
 
 
-@router.post("/scenario/arbiter_demo")
+@router.post("/scenario/arbiter_demo", dependencies=[Depends(require_sim)])
 async def arbiter_demo(request: Request):
     """Демо LLM-арбітра «Чому AI так вирішив?» в один клік.
 

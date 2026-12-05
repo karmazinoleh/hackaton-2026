@@ -41,6 +41,8 @@ function cronShort(cron: string): string {
 export default function Habits() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const canAccept = can(me, 'module:rules', 'create_rule')
+  // issue #50: генерація історії / прогін AI-дня — фічі симуляції (демо-керування)
+  const canSim = !!me?.permissions.sim
   const isOwner = me?.role === 'owner'
   const { data: settings, refetch: refetchSettings } = useQuery<{ llm_descriptions: boolean }>({
     queryKey: ['settings'], queryFn: () => api.get('/settings') })
@@ -72,16 +74,20 @@ export default function Habits() {
       <div className="sec-title">══════ <b>HABIT MINER</b> ══════</div>
 
       <div className="rule-ctrl" style={{ marginBottom: 12 }}>
-        <button className="btn" disabled={busy}
-          onClick={() => doIt(() => api.post('/sim/generate_history', { days: 3 }),
-            'Generated 3 days of history (LLM jobs skipped).')}>
-          ▶ GENERATE 3 DAYS OF HISTORY
-        </button>
-        <button className="btn" disabled={busy}
-          onClick={() => doIt(() => api.post('/habits/run-daily', {}),
-            'AI day completed: digest + habits + optimizer + calendar.')}>
-          ⟲ RUN AI DAY
-        </button>
+        {canSim && (
+          <button className="btn" disabled={busy}
+            onClick={() => doIt(() => api.post('/sim/generate_history', { days: 3 }),
+              'Generated 3 days of history (LLM jobs skipped).')}>
+            ▶ GENERATE 3 DAYS OF HISTORY
+          </button>
+        )}
+        {canSim && (
+          <button className="btn" disabled={busy}
+            onClick={() => doIt(() => api.post('/habits/run-daily', {}),
+              'AI day completed: digest + habits + optimizer + calendar.')}>
+            ⟲ RUN AI DAY
+          </button>
+        )}
         <button
           className={`btn ${settings?.llm_descriptions ? 'ghost' : 'is-active'}`}
           style={{ fontSize: 11 }}
@@ -97,7 +103,7 @@ export default function Habits() {
           AI DESCRIPTIONS: {settings?.llm_descriptions ? '🤖 LLM' : '⌨️ DETERMINISTIC'}
         </button>
         {!isOwner && <span className="dim">owner only</span>}
-        <span className="dim">Demo flow: history → AI day → proposals below</span>
+        {canSim && <span className="dim">Demo flow: history → AI day → proposals below</span>}
       </div>
       {note && <div className={note.startsWith('✓') ? 'ok-note' : 'err-list'} style={{ marginBottom: 10 }}>{note}</div>}
 

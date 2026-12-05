@@ -509,7 +509,7 @@ export default function Rules() {
               {thermalAct && (
                 <div className="heat-hint">
                   {eta && (
-                    <div className="dim" style={{ fontSize: 12.5 }}>
+                    <div className="dim">
                       ℹ️ Heating starts at {draft.time} — {thermalAct.target}°C reached at ≈{eta.reaches_at}
                       {eta.eta_min === 0 && eta.note
                         ? ` (${eta.note})`
@@ -517,12 +517,12 @@ export default function Rules() {
                     </div>
                   )}
                   {thermalAct.usageHint != null && (
-                    <div className="dim" style={{ fontSize: 12.5 }}>
+                    <div className="dim">
                       💡 Usual hot-water temperature: {thermalAct.usageHint}°C (ready to use).
                     </div>
                   )}
-                  <div className="row" style={{ marginTop: 4 }}>
-                    <button className={`btn ghost tiny${readyBy ? ' is-active' : ''}`}
+                  <div className="row" style={{ marginTop: 4, flexWrap: 'wrap' }}>
+                    <button className={`btn ghost tiny readyby${readyBy ? ' is-active' : ''}`}
                             title={readyBy ? 'Click to revert to the original trigger' :
                                             'Shift the trigger earlier + cooling compensation (as the optimizer does)'}
                             onClick={toggleReadyBy}>
@@ -538,7 +538,7 @@ export default function Rules() {
                     )}
                   </div>
                   {shiftNote && (
-                    <div style={{ marginTop: 4, fontSize: 12.5,
+                    <div style={{ marginTop: 4,
                                   color: shiftNote.ok ? 'var(--green)' : 'var(--red)' }}>
                       {shiftNote.text}
                     </div>

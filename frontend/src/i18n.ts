@@ -82,7 +82,9 @@ export function englishText(value: unknown): string {
 }
 
 export function englishRole(role: string): string {
-  const roles: Record<string, string> = { owner: 'Owner', member: 'Member', guest: 'Guest' }
+  const roles: Record<string, string> = {
+    owner: 'Owner', member: 'Member', guest: 'Guest', full: 'Full access',
+  }
   return roles[role] ?? role
 }
 

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api } from '../api/client'
+import { api, MeDto } from '../api/client'
 import SettingsForm from '../components/SettingsForm'
 import { useHomeWs } from '../api/ws'
 
@@ -60,6 +60,8 @@ function errText(e: any): string {
 
 export default function FridgeTest() {
   const qc = useQueryClient()
+  // issue #50: демо-сторінка симуляції — без права module:sim недоступна
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const [scanQty, setScanQty] = useState(1)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -127,6 +129,20 @@ export default function FridgeTest() {
       logFeed(`🧊 двері=${st.door} t=${Math.round(st.temp_c)}°C компресор=${Math.round(st.power_w)}Вт`)
     }
   })
+
+  // issue #50: guard ПІСЛЯ всіх хуків — демо-сторінка симуляції без права недоступна
+  if (me && !me.permissions.sim) {
+    return (
+      <div>
+        <div className="sec-title">══════ <b>FRIDGE TEST</b> ══════</div>
+        <div className="card dim">
+          This demo page controls the simulated clock and is not available for
+          your profile (issue #50: a profile with all rights, without
+          simulation features).
+        </div>
+      </div>
+    )
+  }
 
   const act = async (fn: () => Promise<unknown>, okText?: string) => {
     try {
