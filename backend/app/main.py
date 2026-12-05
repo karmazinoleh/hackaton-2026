@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
+from . import mcp_server as mcp_mod
 from .api import (auth, chat, devices, economy, insights, moods, proposals,
                   rules, sim)
 from .api import device_insights
@@ -35,9 +36,11 @@ async def lifespan(app: FastAPI):
     rt.jobs = Jobs(rt)
     rt.start()
     app.state.rt = rt
-    yield
-    rt.persist_clock()
-    await rt.clock.stop()
+    mcp_mod.rt = rt          # MCP-тули працюють з тим самим Runtime
+    async with mcp_manager.run():   # сесії streamable HTTP (/mcp)
+        yield
+        rt.persist_clock()
+        await rt.clock.stop()
 
 
 app = FastAPI(title="Ambient Smart Home", version="0.1.0", lifespan=lifespan)
@@ -74,3 +77,10 @@ app.include_router(sim.router)
 app.include_router(economy.router)
 app.include_router(moods.router)
 app.include_router(proposals.router)
+
+# MCP: той самий реєстр тулів, що і у вбудованому чаті, назовні через /mcp.
+# Mount у корінь ПІСЛЯ роутерів: власні /api/* і /ws маршрути FastAPI мають
+# пріоритет (router звіряє маршрути в порядку реєстрації), решта потрапляє
+# в MCP-підприклад з точними Route("/mcp") та Route("/mcp/") без редиректів.
+mcp_app, mcp_manager = mcp_mod.build_mcp_app()
+app.mount("/", mcp_app)

@@ -6,3 +6,6 @@ pydantic-settings==2.7.0
 httpx==0.28.1
 croniter==6.0.0
 icalendar==6.1.0
+mcp==1.30.0
+sse-starlette==3.7.1
+httpx-sse==0.4.3

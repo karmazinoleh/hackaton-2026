@@ -6,7 +6,7 @@
 """
 from sqlalchemy.orm import Session
 
-from ..models import Tariff
+from ..models import ProviderPlan, Tariff
 
 
 def _price(s: dict) -> float:
@@ -46,6 +46,26 @@ def slots_from_tariffs(db: Session) -> list[dict]:
     rows = db.query(Tariff).filter(Tariff.kind == "kwh").order_by(Tariff.starts_min).all()
     return [{"starts_min": r.starts_min, "ends_min": r.ends_min, "price": r.price}
             for r in rows]
+
+
+def switch_provider_plan(db: Session, plan: ProviderPlan) -> str | None:
+    """Застосувати план постачання: перезаписати ЛИШЕ kwh-тарифи його слотами
+    (liters не чіпаємо) і позначити план поточним.
+
+    Єдине ядро для REST /api/economy/switch і chat/MCP-тулів (без дублювань).
+    EventLog/WS/replan — на боці викликів. Повертає імʼя попереднього плану
+    (або None). НЕ комітить — коміт на боці виклику.
+    """
+    prev = db.query(ProviderPlan).filter(ProviderPlan.is_current.is_(True)).first()
+    prev_name = prev.name if prev else None
+    for t in db.query(Tariff).filter(Tariff.kind == "kwh").all():
+        db.delete(t)
+    for s in plan.slots:
+        db.add(Tariff(kind="kwh", starts_min=s["starts_min"],
+                      ends_min=s["ends_min"], price=s["price_pln_kwh"]))
+    for p in db.query(ProviderPlan).all():
+        p.is_current = (p.id == plan.id)
+    return prev_name
 
 
 def heating_cost_pln(start_abs_min: int, tau_min: float, watts: float,

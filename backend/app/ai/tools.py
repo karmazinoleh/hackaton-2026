@@ -6,10 +6,13 @@
 """
 from sqlalchemy.orm import Session
 
-from ..models import (Device, Rule, User, CalendarEvent, Mood, SavingsLog,
+from ..models import (Device, EventLog, HabitProposal, ProviderPlan, Rule,
+                      RuleExecution, User, CalendarEvent, Mood, SavingsLog,
                       ResourceUsage, RuleProposal)
 from ..security.rbac import (can_run_action, has_perm, perm_summary)
 from ..devices import REGISTRY
+
+from datetime import timedelta
 
 TOOLS = []
 
@@ -262,6 +265,366 @@ def t_create_mood(db: Session, user: User, rt, args: dict) -> dict:
     return {"ok": True, "mood_id": row.id,
              "note": "Mood saved. Activate it with mood_on or the API. Execution is "
                      "deterministic and uses 0 tokens."}
+
+
+# ---------- Статус дому / розширена телеметрія (спільно для чату і MCP-агента) ----------
+
+@tool("home_status",
+      "Whole-home status: virtual time, playback speed, total live power draw (watts), "
+      "the active mood, and AI usage stats. The home runs on a VIRTUAL demo clock — "
+      "interpret 'today/tomorrow' against this time.",
+      "{}")
+def t_home_status(db: Session, user: User, rt, args: dict) -> dict:
+    mood = db.query(Mood).filter(Mood.is_active.is_(True)).first()
+    total_w = sum(d.state.get("power_w", 0.0) for d in rt.engine.devices.values())
+    return {"now": str(rt.clock.now()), "speed": rt.clock.speed, "fast": rt.clock.fast,
+            "total_w": round(total_w, 1),
+            "active_mood": mood.name if mood else None,
+            "ai": rt.llm.stats()}
+
+
+@tool("get_device",
+      "Full details of ONE device: live state, state schema (field types and allowed "
+      "enum values), and the actions THIS user is allowed to run on it. Use exact ids "
+      "and parameter values from here; never invent them.",
+      '{"device_id":"boiler_bath"}')
+def t_get_device(db: Session, user: User, rt, args: dict) -> dict:
+    row = db.query(Device).get(args.get("device_id"))
+    if not row:
+        return {"error": "device not found"}
+    cap = REGISTRY[row.type].capability()
+    actions = {a: spec for a, spec in (cap.get("actions") or {}).items()
+               if can_run_action(db, user, row.id, a, cap)}
+    if not actions and not has_perm(db, user.id, f"device:{row.id}", "read"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot read {row.id}."}
+    return {"id": row.id, "name": row.name, "type": row.type, "room_id": row.room_id,
+            "state": dict(row.state), "state_schema": cap.get("state", {}),
+            "allowed_actions": actions}
+
+
+@tool("device_history",
+      "Recent events of one device from the home event log: manual actions, rule "
+      "executions, presence changes, water draws (who/when/what).",
+      '{"device_id":"boiler_bath","limit":10}')
+def t_device_history(db: Session, user: User, rt, args: dict) -> dict:
+    dev_id = args.get("device_id")
+    row = db.query(Device).get(dev_id)
+    if not row:
+        return {"error": "device not found"}
+    cap = REGISTRY[row.type].capability()
+    allowed = (any(can_run_action(db, user, row.id, a, cap)
+                   for a in (cap.get("actions") or {}))
+              or has_perm(db, user.id, f"device:{row.id}", "read"))
+    if not allowed:
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot read {row.id}."}
+    limit = max(1, min(int(args.get("limit", 10)), 50))
+    rows = (db.query(EventLog).filter(EventLog.device_id == dev_id)
+            .order_by(EventLog.id.desc()).limit(limit).all())
+    keep = ("what", "action", "params", "value", "presence", "by", "mode")
+    return {"events": [{"ts": str(e.ts), "kind": e.kind, "source": e.source,
+                        "payload": {k: v for k, v in (e.payload or {}).items()
+                                    if k in keep}}
+                       for e in rows]}
+
+
+@tool("rule_executions",
+      "Recent executions of one automation rule: executed / skipped / precheck results "
+      "with timestamps and detail.",
+      '{"rule_id":"rule_eco_leave","limit":10}')
+def t_rule_executions(db: Session, user: User, rt, args: dict) -> dict:
+    if not (has_perm(db, user.id, "module:rules", "read")
+            or has_perm(db, user.id, "module:rules", "create_rule")):
+        return {"error": f"ACCESS_DENIED: Rules are not available to "
+                         f"'{user.display_name}'."}
+    limit = max(1, min(int(args.get("limit", 10)), 50))
+    rows = (db.query(RuleExecution)
+            .filter(RuleExecution.rule_id == args.get("rule_id"))
+            .order_by(RuleExecution.id.desc()).limit(limit).all())
+    return {"executions": [{"ts": str(r.ts), "status": r.status,
+                            "detail": r.detail} for r in rows]}
+
+
+# ---------- Звіча (habits) ----------
+
+@tool("list_habits",
+      "AI-mined habit proposals: repeated behaviors observed in the event history, "
+      "with pattern, confidence and status (pending/accepted/rejected).",
+      "{}")
+def t_list_habits(db: Session, user: User, rt, args: dict) -> dict:
+    rows = (db.query(HabitProposal).order_by(HabitProposal.id.desc()).limit(10).all())
+    return {"proposals": [{"id": p.id, "pattern": p.pattern,
+                          "explanation": p.explanation, "confidence": p.confidence,
+                          "status": p.status, "created": str(p.created)} for p in rows]}
+
+
+@tool("accept_habit",
+      "Accept a pending habit proposal as an automation rule (mandatory or dynamic). "
+      "Runs the rule validator first; hallucinated devices/actions are rejected.",
+      '{"habit_id":3,"as_type":"mandatory|dynamic"}')
+def t_accept_habit(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to create rules."}
+    p = db.get(HabitProposal, int(args.get("habit_id") or 0))
+    if not p or p.status != "pending":
+        return {"error": "habit proposal not found or not pending"}
+    as_type = args.get("as_type", "mandatory")
+    if as_type not in ("mandatory", "dynamic"):
+        return {"error": "VALIDATION_FAILED", "errors": ["as_type: mandatory | dynamic"]}
+    from ..rules.validator import fill_action_defaults, validate_rule
+    draft = dict(p.suggested_rule)
+    draft["name"] = draft.get("name") or "Habit"
+    draft["type"] = as_type
+    if as_type == "mandatory":
+        draft["context_guard"] = None
+    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
+    ok, errors = validate_rule(db, draft, user)
+    if not ok:
+        return {"error": "VALIDATION_FAILED", "errors": errors}
+    rule = Rule(id=_slug(draft["name"]), name=draft["name"], type=as_type,
+                origin="habit", created_by=user.id,
+                trigger=draft.get("trigger", {}), conditions=draft.get("conditions", []),
+                actions=draft.get("actions", []), context_guard=draft.get("context_guard"),
+                explanation=draft.get("explanation", ""))
+    db.add(rule)
+    p.status, p.accepted_as = "accepted", as_type
+    db.commit()
+    rt.hub.broadcast_sync("rule_created", {"id": rule.id, "name": rule.name,
+                                            "origin": "habit"})
+    return {"ok": True, "rule_id": rule.id}
+
+
+@tool("reject_habit",
+      "Reject a pending habit proposal (7-day cooldown in virtual time).",
+      '{"habit_id":3}')
+def t_reject_habit(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to manage rules."}
+    p = db.get(HabitProposal, int(args.get("habit_id") or 0))
+    if not p:
+        return {"error": "habit proposal not found"}
+    p.status = "rejected"
+    p.rejected_at = rt.clock.now()
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Економіка (фінансовий модуль, RBAC) ----------
+
+@tool("economy_status",
+      "Electricity provider plans (which one is current, with price bands), plus the "
+      "cost benchmark and expected savings. Requires the finance module.",
+      '{"days":7}')
+def t_economy_status(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:finance", "read"):
+        return {"error": f"ACCESS_DENIED: Financial statistics are unavailable to "
+                          f"'{user.display_name}'."}
+    from ..economy.benchmark import benchmark
+    days = max(1, min(int(args.get("days", 7)), 30))
+    plans = db.query(ProviderPlan).all()
+    return {"plans": [{"id": p.id, "name": p.name, "is_current": p.is_current,
+                       "slots": p.slots} for p in plans],
+            "benchmark": benchmark(db, rt.clock.now(), days=days)}
+
+
+@tool("switch_economy_plan",
+      "Switch the home to another electricity provider plan and immediately replan "
+      "the optimizer windows (boiler/battery/washer). Requires finance control.",
+      '{"plan_id":2}')
+def t_switch_plan(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:finance", "control"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot switch "
+                          "the provider plan."}
+    from ..economy.core import check_slots_cover, switch_provider_plan
+    from ..optimizer.planner import run_all_planners
+    plan = db.get(ProviderPlan, int(args.get("plan_id") or 0))
+    if not plan:
+        return {"error": "plan not found"}
+    errors = check_slots_cover(plan.slots)
+    if errors:
+        return {"error": "VALIDATION_FAILED", "errors": errors}
+    prev_name = switch_provider_plan(db, plan)
+    db.add(EventLog(ts=rt.clock.now(), device_id="energy_meter_main", kind="action",
+                    payload={"what": "switch_plan", "from": prev_name, "to": plan.name},
+                    source="user"))
+    db.commit()
+    rt.hub.broadcast_sync("plan_switched", {"plan_id": plan.id, "name": plan.name,
+                                            "prev": prev_name})
+    new_plans = run_all_planners(db, rt.clock.now())
+    return {"ok": True, "plan": plan.name,
+            "optimizer_plans": [{"device_id": p.device_id,
+                                 "window_start": p.window_start,
+                                 "window_end": p.window_end,
+                                 "expected_saving_pln": p.expected_saving_pln}
+                                for p in new_plans]}
+
+
+# ---------- Пропозиції режимів (E2) ----------
+
+@tool("pending_proposals",
+      "Your pending mode/rule proposals from the chat, awaiting review — decide with "
+      "proposal_decide.", "{}")
+def t_pending_proposals(db: Session, user: User, rt, args: dict) -> dict:
+    rows = (db.query(RuleProposal)
+            .filter(RuleProposal.user_id == user.id, RuleProposal.status == "pending")
+            .order_by(RuleProposal.id.desc()).limit(10).all())
+    return {"proposals": [{"id": p.id, "name": p.name, "kind": p.kind,
+                           "explanation": p.explanation, "operations": p.operations,
+                           "created": str(p.created)} for p in rows]}
+
+
+@tool("proposal_decide",
+      "Accept or reject a pending proposal. Accept applies ALL operations "
+      "atomically after revalidation through the rule validator; reject discards "
+      "them. Only the proposal's author sees it.",
+      '{"proposal_id":3,"decision":"accept|reject"}')
+def t_proposal_decide(db: Session, user: User, rt, args: dict) -> dict:
+    from ..rules.proposals import apply_operations, validate_operations
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to manage rules."}
+    p = db.get(RuleProposal, int(args.get("proposal_id") or 0))
+    if not p:
+        return {"error": "proposal not found"}
+    if p.status != "pending":
+        return {"error": f"Proposal has already been {p.status}."}
+    decision = (args.get("decision") or "").lower()
+    if decision == "reject":
+        p.status = "rejected"
+        db.commit()
+        rt.hub.broadcast_sync("proposal_rejected", {"id": p.id, "name": p.name})
+        return {"ok": True, "status": "rejected"}
+    if decision != "accept":
+        return {"error": "VALIDATION_FAILED", "errors": ["decision: accept | reject"]}
+    ok, errors, norm = validate_operations(db, user, p.operations)
+    if not ok:
+        return {"error": "VALIDATION_FAILED", "errors": errors}
+    res = apply_operations(db, rt, user, p.name, norm)
+    p.status = "accepted"
+    db.commit()
+    rt.hub.broadcast_sync("proposal_accepted",
+                          {"id": p.id, "name": p.name, "by": user.display_name,
+                           "created": len(res["created"]),
+                           "updated": len(res["updated"]),
+                           "mode_id": res["mode_id"]})
+    return {"ok": True, "created": res["created"], "updated": res["updated"],
+            "mode_id": res["mode_id"]}
+
+
+# ---------- Керування правилами ----------
+
+@tool("set_rule_active",
+      "Pause or resume an automation rule without deleting it.",
+      '{"rule_id":"rule_eco_leave","active":false}')
+def t_set_rule_active(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to manage rules."}
+    rule = db.query(Rule).get(args.get("rule_id"))
+    if not rule:
+        return {"error": "rule not found"}
+    rule.is_active = bool(args.get("active"))
+    db.commit()
+    return {"ok": True, "rule_id": rule.id, "is_active": rule.is_active}
+
+
+@tool("delete_rule",
+      "Delete an automation rule permanently.",
+      '{"rule_id":"my_old_rule"}')
+def t_delete_rule(db: Session, user: User, rt, args: dict) -> dict:
+    if not has_perm(db, user.id, "module:rules", "create_rule"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to manage rules."}
+    rule = db.query(Rule).get(args.get("rule_id"))
+    if not rule:
+        return {"error": "rule not found"}
+    db.delete(rule)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Віртуальний час (демо Time Machine) ----------
+
+def _require_owner(user: User) -> str | None:
+    """Мутації демо-годинника — тільки власнику (рухати час усьому дому)."""
+    if user.role != "owner":
+        return (f"ACCESS_DENIED: Time Machine control is owner-only "
+                f"({user.display_name} is {user.role}).")
+    return None
+
+
+@tool("sim_status",
+      "Demo clock status: virtual time, playback speed, fast-forward flag, AI usage.",
+      "{}")
+def t_sim_status(db: Session, user: User, rt, args: dict) -> dict:
+    return {"now": str(rt.clock.now()), "speed": rt.clock.speed,
+            "fast": rt.clock.fast, "ai": rt.llm.stats()}
+
+
+@tool("sim_skip",
+      "Time Machine: fast-forward virtual time by N minutes — physics, rules and "
+      "AI jobs run for EVERY skipped minute. Owner-only demo tool.",
+      '{"minutes":60}')
+def t_sim_skip(db: Session, user: User, rt, args: dict) -> dict:
+    err = _require_owner(user)
+    if err:
+        return {"error": err}
+    if getattr(rt, "loop", None) is None:
+        return {"error": "The demo clock is not running (start the backend)."}
+    minutes = max(1, min(int(args.get("minutes", 60)), 60 * 24 * 7))
+    import asyncio
+    asyncio.run_coroutine_threadsafe(rt.clock.skip_minutes(minutes), rt.loop)
+    return {"ok": True, "target": str(rt.clock.now() + timedelta(minutes=minutes)),
+            "note": "Fast-forward is running in the background; state updates live."}
+
+
+@tool("sim_speed",
+      "Set demo clock playback speed (virtual seconds per real second; 60 = one "
+      "minute per second, 0 = paused). Owner-only demo tool.",
+      '{"speed":120}')
+def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
+    err = _require_owner(user)
+    if err:
+        return {"error": err}
+    rt.clock.set_speed(float(args.get("speed", 60)))
+    rt.persist_clock()
+    return {"ok": True, "speed": rt.clock.speed}
+
+
+@tool("sim_generate_history",
+      "Time Machine: fast-forward N days and run all AI jobs for the last day "
+      "(digest, habit mining, optimizer, calendar). Owner-only demo tool.",
+      '{"days":3}')
+def t_sim_generate_history(db: Session, user: User, rt, args: dict) -> dict:
+    err = _require_owner(user)
+    if err:
+        return {"error": err}
+    if getattr(rt, "loop", None) is None:
+        return {"error": "The demo clock is not running (start the backend)."}
+    days = max(1, min(int(args.get("days", 3)), 8))
+    target = rt.clock.now() + timedelta(days=days)
+
+    async def run():
+        await rt.clock.skip_to(target)
+        from ..db import SessionLocal
+        from ..ai.daily import make_daily_summary
+        from ..ai.miner import run_daily_mining
+        from ..optimizer.planner import run_plan_job
+        sdb = SessionLocal()
+        try:
+            run_plan_job(target)
+            make_daily_summary(sdb, rt.llm, target)
+            run_daily_mining(sdb, rt.llm, target)
+        finally:
+            sdb.close()
+        rt.jobs.run_daily_now(target)
+        rt.hub.broadcast_sync("history_ready", {"until": str(target)})
+
+    import asyncio
+    asyncio.run_coroutine_threadsafe(run(), rt.loop)
+    return {"ok": True, "target": str(target),
+            "note": "History generation is running in the background."}
 
 
 def _slug(name: str) -> str:
