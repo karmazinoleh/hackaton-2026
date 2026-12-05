@@ -11,6 +11,9 @@ import Devices from './pages/Devices'
 import Sim from './pages/Sim'
 import Rules from './pages/Rules'
 import Habits from './pages/Habits'
+import Reports from './pages/Reports'
+import Access from './pages/Access'
+import Calendar from './pages/Calendar'
 import Moods from './pages/Moods'
 import Chat from './pages/Chat'
 import PlannerPlayground from './pages/PlannerPlayground'
@@ -103,11 +106,11 @@ function Shell() {
         <Route path="/moods" element={<Moods />} />
         <Route path="/chat" element={<Chat />} />
         <Route path="/sim" element={<Sim />} />
+        <Route path="/reports" element={<Reports />} />
+        <Route path="/access" element={<Access />} />
+        <Route path="/calendar" element={<Calendar />} />
         <Route path="/playground" element={<PlannerPlayground />} />
         <Route path="/precheck" element={<PrecheckTest />} />
-        <Route path="/reports" element={<Stub tab="reports" owner="Олег (E1/E4 — економіка)" />} />
-        <Route path="/access" element={<Stub tab="access" owner="Олег (E3 — матриця прав)" />} />
-        <Route path="/calendar" element={<Stub tab="calendar" owner="спільне (календар .ics)" />} />
         <Route path="*" element={<Stub tab="?" owner="—" />} />
       </Routes>
 

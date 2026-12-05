@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import { Pix } from '../pix'
 
 /* E2 Mode Builder: чат — єдиний інтерфейс будування режиму.
    ШІ пропонує зміни НЕ текстом, а модалкою (Підтвердити/Скасувати/Редагувати);
-   редагування з модалки проходить той самий валідатор на бекенді. */
+   редагування з модалки проходить той самий валідатор на бекенді.
+   FE4: pixel-terminal лог — таймстемпи, піксель-аватарки, швидкі промпти. */
 
 type Msg = { role: string; content: string; ts?: string; tool_calls?: any[] }
 type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any; outcome?: { ready_at: string; goal?: string; heat_min?: number; cost_pln?: number; saved_pln?: number; window_start?: number } }
 type Proposal = { id: number; name: string; kind: string; explanation: string; operations: Op[] }
 
 const DAYS: [string, number][] = [['пн', 1], ['вт', 2], ['ср', 3], ['чт', 4], ['пт', 5], ['сб', 6], ['нд', 0]]
+
+// демо-промпти Mode Builder (E2) — один клік = надіслати
+const QUICK_PROMPTS = [
+  'З пн по пт я на роботі 9–18, ввечері тепла вода і затишне світло',
+  'У суботу хочу спати до 10 — світло і кава нехай почекають',
+  'Приготуй гарну воду для душу сьогодні о 20:00',
+  'Скільки ми витратили на електрику за тиждень?',
+]
 
 function pad(n: number) { return String(n).padStart(2, '0') }
 
@@ -112,16 +122,23 @@ export default function Chat() {
       <div className="chat-log">
         {messages.map((m, i) => {
           const tc = m.tool_calls ?? []
+          const isUser = m.role === 'user'
           return (
-          <div key={i} className={m.role === 'user' ? 'chat-msg user' : 'chat-msg ai'}>
-            <b>{m.role === 'user' ? 'Ви' : '🤖 Дім'}</b>
+          <div key={i} className={isUser ? 'chat-msg user' : 'chat-msg ai'}>
+            <div className="who">
+              {m.ts && <span className="chat-ts">[{String(m.ts).slice(5, 16).replace('T', ' ')}]</span>}
+              {isUser
+                ? <><Pix name="user" state="blue" size={13} />ВИ</>
+                : <><Pix name="home" state="on" size={13} />ДІМ<span className="cursor">▌</span></>}
+            </div>
             <div>{m.content}</div>
             {tc.length > 0 && (
               <details className="chat-tools">
-                <summary>інструменти ({tc.length})</summary>
+                <summary>tool_calls ({tc.length}) — інструменти, дозволені RBAC</summary>
                 {tc.map((t: any, j: number) => (
                   <div key={j} className="logline">
-                    {t.tool}({JSON.stringify(t.args).slice(0, 120)}) →{' '}
+                    <span style={{ color: 'var(--blue)' }}>$</span> {t.tool}
+                    <span className="dim">({JSON.stringify(t.args).slice(0, 120)})</span> →{' '}
                     {t.result?.error
                       ? <span className="st-skipped">{errText({ data: { detail: t.result } })}</span>
                       : <span className="st-executed">ok</span>}
@@ -135,6 +152,14 @@ export default function Chat() {
         <div ref={bottom} />
       </div>
 
+      <div className="chat-quick">
+        {QUICK_PROMPTS.map((q) => (
+          <span key={q} className="chip"
+            onClick={() => { if (!sending) { setInput(q) } }}>
+            {q.length > 46 ? q.slice(0, 44) + '…' : q}
+          </span>))}
+      </div>
+
       <div className="chat-input">
         <input
           value={input}
@@ -143,7 +168,7 @@ export default function Chat() {
           onKeyDown={(e) => e.key === 'Enter' && send()}
         />
         <button className="btn" disabled={sending || !input.trim()} onClick={send}>
-          {sending ? '…' : 'Надіслати'}
+          {sending ? '⣿ обробка…' : 'НАДІСЛАТИ ⏎'}
         </button>
       </div>
 
@@ -300,7 +325,10 @@ function ProposalModal({ proposal, onClose, onDone }: {
     <div className="modal-backdrop">
       <div className="modal">
         <div className="modal-head">
-          <b>{proposal.kind === 'update' ? '🛠 Пропозиція змін' : '🗓 Пропозиція режиму'}: {proposal.name}</b>
+          <div className="row" style={{ marginBottom: 4 }}>
+            <Pix name={proposal.kind === 'update' ? 'rule' : 'mood'} state="blue" size={18} />
+            <b>{proposal.kind === 'update' ? 'ПРОПОЗИЦІЯ ЗМІН' : 'ПРОПОЗИЦІЯ РЕЖИМУ'}: {proposal.name}</b>
+          </div>
           {proposal.explanation && <div className="dim">{proposal.explanation}</div>}
         </div>
 

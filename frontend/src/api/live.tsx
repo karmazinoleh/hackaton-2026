@@ -71,13 +71,20 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       case 'snapshot':
         qc.invalidateQueries({ queryKey: ['rooms'] })
         break
-      // живі події модулів: список правил/звич оновлюється без refetch-кнопок
+      // живі події модулів: списки оновлюються без refetch-кнопок
       case 'rule_created':
         qc.invalidateQueries({ queryKey: ['rules'] })
         break
       case 'habits_ready':
         qc.invalidateQueries({ queryKey: ['habits'] })
         qc.invalidateQueries({ queryKey: ['habit-summaries'] })
+        break
+      case 'calendar_proposals':
+        qc.invalidateQueries({ queryKey: ['calendar-proposals'] })
+        break
+      case 'plan_switched':
+        qc.invalidateQueries({ queryKey: ['benchmark'] })
+        qc.invalidateQueries({ queryKey: ['savings'] })
         break
     }
   }, [qc])

@@ -247,6 +247,65 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .summary-item .d { color: var(--dim); font-size: 12px; }
 .summary-item .t { font-size: 13px; margin-top: 4px; white-space: pre-wrap; }
 
+/* ── Reports (E1/E4) ──────────────────────────────────────────── */
+.big-money { font-size: 26px; color: var(--green); }
+.rp-block { background: var(--card); border: 2px solid var(--line);
+  padding: 14px; margin-bottom: 14px; }
+.rp-block h3 { margin: 0 0 8px; font-size: 13px; color: var(--dim);
+  letter-spacing: 1px; font-weight: normal; }
+.rp-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  font-size: 13.5px; padding: 3px 0; }
+.rp-row .grow { flex: 1; }
+.pxbar { display: inline-flex; gap: 2px; }
+.pxbar i { width: 10px; height: 10px; background: var(--bg-2);
+  border: 1px solid var(--line); }
+.pxbar i.f { background: var(--green); border-color: var(--green); }
+.pxbar i.f.neg { background: var(--red); border-color: var(--red); }
+.rp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rp-table th { text-align: left; color: var(--dim); font-weight: normal;
+  border-bottom: 2px solid var(--line); padding: 4px 8px; }
+.rp-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.rp-table tr.cur td { background: #0f1f14; color: var(--green); }
+.deny-screen { border: 2px solid var(--red); color: var(--red);
+  padding: 18px; display: flex; gap: 12px; align-items: center;
+  font-size: 14px; }
+.deny-screen .dim { color: var(--dim); }
+
+/* ── Access (E3) ─────────────────────────────────────────────── */
+.mx-user { background: var(--card); border: 2px solid var(--line);
+  padding: 14px; margin-bottom: 14px; }
+.mx-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mx-head b { font-size: 15px; }
+.mx-table { width: 100%; border-collapse: collapse; font-size: 12.5px;
+  margin-top: 10px; }
+.mx-table th { text-align: left; color: var(--dim); font-weight: normal;
+  border-bottom: 2px solid var(--line); padding: 3px 6px; }
+.mx-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.mx-table input[type="checkbox"] { accent-color: var(--green); width: 14px;
+  height: 14px; }
+.mx-star { color: var(--green); }
+
+/* ── Calendar ────────────────────────────────────────────────── */
+.cal-event { display: flex; gap: 10px; padding: 5px 0;
+  border-bottom: 1px dashed var(--line); font-size: 13.5px; }
+.cal-event .when { color: var(--blue); white-space: nowrap; }
+.cal-prop { background: var(--card); border: 2px solid var(--amber);
+  padding: 12px; margin-bottom: 10px; }
+
+/* ── Chat: pixel-terminal лог ────────────────────────────────── */
+.chat-msg.user { background: #16233a; border-color: #2b3d61; }
+.chat-msg.ai { background: var(--bg-2); }
+.chat-msg .chat-ts { color: var(--dim); font-size: 11px; margin-right: 6px; }
+.chat-msg .who { font-size: 12px; letter-spacing: 1px; display: inline-flex;
+  align-items: center; gap: 5px; margin-bottom: 4px; }
+.chat-msg.user .who { color: var(--blue); }
+.chat-msg.ai .who { color: var(--green); }
+.chat-msg .who .cursor { animation: pxblink 1s steps(2) infinite; }
+@keyframes pxblink { 50% { opacity: 0; } }
+.chat-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.chat-quick .chip { cursor: pointer; }
+.chat-quick .chip:hover { color: var(--green); border-color: var(--green); }
+
 /* ════════════════════════════════════════════════════════════════
    Ниже — сумісність готових сторінок (Chat/Moods/PlannerPlayground/
    PrecheckTest): класи збережено, лише «пікселізовано» (radius → 0).
