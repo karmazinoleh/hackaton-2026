@@ -61,6 +61,11 @@
 [data-theme="light"] .pg-error { background: #f5e0e0; border-color: #d8a3a3; }
 [data-theme="light"] .devcard-err { color: var(--red); }
 
+/* A4/#48: color-scheme керує нативними контролами (іконки календаря/годинника
+   в date/time-інпутах, скролбари, select) — інакше вони чорні на темній темі. */
+html, html[data-theme="dark"] { color-scheme: dark; }
+html[data-theme="light"] { color-scheme: light; }
+
 html { background: var(--bg); }
 body {
   margin: 0;
