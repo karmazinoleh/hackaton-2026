@@ -156,3 +156,21 @@ export function toolArgsHuman(devices: DeviceEntry[] | undefined, args: unknown)
     return `${k}: ${valueLabel(v)}`
   }).join(', ')
 }
+
+// ── R14 подвійний запобіжник ─────────────────────────────────────
+
+// У тексті з бекенду (fallback-звича, підсумки дня, LLM) просочилось
+// «light_bathroom.turn_off» → проганяємо через словники: «Bathroom Light →
+// Turn off». Замінюємо ЛИШЕ пари id.action, де id — відомий девайс зі
+// снапшота: дати/числа/дроби (5.2) не чіпаються.
+export function humanizeDeviceActionText(text: string | null | undefined,
+                                         devices: DeviceEntry[] | undefined): string {
+  const s = text ?? ''
+  if (!s) return s
+  const byId = new Map((devices ?? []).map(({ dev }) => [dev.id, dev]))
+  return s.replace(/([a-z0-9_]+)\.([a-z_]+)/g, (m, id: string, action: string) => {
+    const dev = byId.get(id)
+    if (!dev) return m
+    return `${deviceName(devices, id)} → ${actionLabel(action)}`
+  })
+}

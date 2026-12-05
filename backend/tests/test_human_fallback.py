@@ -1,0 +1,110 @@
+"""Юніт-тести людського fallback-тексту (R14, issue #29).
+
+Fallback-гілка (LLM офлайн) має показувати «Bathroom Light → Turn off»,
+а не сирі `light_bathroom.turn_off`. Словник — `app/humanize.py`
+(дзеркало фронтового `frontend/src/api/labels.ts`).
+
+Запуск:  cd backend && .venv/bin/python -m tests.test_human_fallback
+"""
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.ai.daily import _fallback_text
+from app.ai.miner import _deterministic_draft, _fallback_explanation
+from app.humanize import action_human, actions_human, device_name
+from app.models import Base, Device, Room
+
+RAW = "light_bathroom.turn_off"
+CAND = {
+    "pattern_key": "weekday|84|" + "->".join([RAW, "light_kitchen.turn_off"]),
+    "day_class": "weekday",
+    "bucket_start_min": 84,
+    "approx_time": "01:24",
+    "sequence": [
+        {"device": "light_bathroom", "action": "turn_off"},
+        {"device": "light_kitchen", "action": "turn_off"},
+    ],
+    "days": ["2026-12-03", "2026-12-04", "2026-12-05"],
+    "streak": 3,
+}
+
+
+def _db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    db.add(Room(name="Bathroom"))
+    db.add(Room(name="Kitchen"))
+    db.flush()
+    db.add(Device(id="light_bathroom", room_id=1, type="light",
+                  name="Bathroom Light", config={}, state={}))
+    db.add(Device(id="light_kitchen", room_id=2, type="light",
+                  name="Kitchen Light", config={}, state={}))
+    db.commit()
+    return db
+
+
+def test_fallback_explanation_human_names():
+    db = _db()
+    text = _fallback_explanation(db, CAND)
+    assert "Bathroom Light → Turn off" in text
+    assert "Kitchen Light → Turn off" in text
+    assert RAW not in text
+    assert "light_kitchen.turn_off" not in text
+    # решта речення без змін: час, день тижня, streak
+    assert "at 01:24 on weekdays" in text
+    assert "for 3 consecutive days" in text
+
+
+def test_deterministic_draft_name_and_explanation_human():
+    db = _db()
+    draft = _deterministic_draft(db, CAND)
+    # назва правила з людських назв (кандидат у /rules теж читається)
+    assert draft["name"] == ("Habit: Bathroom Light → Turn off, "
+                             "Kitchen Light → Turn off at 01:24")
+    assert RAW not in draft["name"]
+    assert "Bathroom Light → Turn off" in draft["explanation"]
+    assert RAW not in draft["explanation"]
+    # дії чернетки лишаються СИРИМИ — це контракт валідатора/рушія
+    assert draft["actions"] == [
+        {"device": "light_bathroom", "action": "turn_off", "params": {}},
+        {"device": "light_kitchen", "action": "turn_off", "params": {}},
+    ]
+
+
+def test_fallback_summary_forgotten_devices_human():
+    db = _db()
+    digest = {
+        "date": "2026-12-05", "actions_count": 12, "total_kwh": 5.2,
+        "total_cost_pln": 3.1, "total_liters": 40.0,
+        "forgotten_devices": [{"device": "light_bathroom", "since": "23:00"}],
+    }
+    text = _fallback_text(digest, db)
+    assert "Devices left on: Bathroom Light" in text
+    assert "light_bathroom" not in text.replace("light_bathroom.turn_off", "")
+    assert RAW not in text
+
+
+def test_humanize_module_edges():
+    db = _db()
+    # невідомий девайс -> сире id, не падаємо
+    assert device_name(db, "ghost_device") == "ghost_device"
+    # параметри людськими лейблами (паритет labels.ts)
+    assert action_human(db, "light_bathroom", "set_mode",
+                        {"mode": "off"}) == "Bathroom Light → Mode: Off"
+    # перелік дій
+    assert actions_human(db, CAND["sequence"]) == (
+        "Bathroom Light → Turn off, Kitchen Light → Turn off")
+
+
+def main() -> None:
+    tests = [(n, f) for n, f in globals().items()
+             if n.startswith("test_") and callable(f)]
+    for name, fn in tests:
+        fn()
+        print(f"  ok  {name}")
+    print(f"PASS: {len(tests)} тестів людського fallback-тексту (R14)")
+
+
+if __name__ == "__main__":
+    main()

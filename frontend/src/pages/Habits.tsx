@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
-import { actionsHuman, deviceEntries, DeviceEntry } from '../api/labels'
+import { actionsHuman, deviceEntries, DeviceEntry, humanizeDeviceActionText } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -138,7 +138,7 @@ export default function Habits() {
       {(summaries?.days ?? []).map((d: any) => (
         <div key={d.date} className="summary-item">
           <div className="d">{d.date}</div>
-          <div className="t">{d.text || '—'}</div>
+          <div className="t">{humanizeDeviceActionText(d.text, devices) || '—'}</div>
         </div>
       ))}
     </div>
@@ -164,7 +164,8 @@ function HabitCard({ p, devices, canAccept, busy, onAccept, onReject }:
         {actionsHuman(devices, p.pattern?.sequence ?? [])}
       </div>
        <div style={{ fontSize: 13, margin: '6px 0' }}>
-         {englishError(p.explanation, 'A recurring pattern was detected.')}
+         {englishError(humanizeDeviceActionText(p.explanation, devices),
+           'A recurring pattern was detected.')}
        </div>
       {(p.pattern?.days ?? []).length > 0 && (
         <div className="dim" style={{ fontSize: 11.5 }}>

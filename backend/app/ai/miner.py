@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from ..models import EventLog, HabitProposal, Rule
 from ..rules.validator import fill_action_defaults
+from ..humanize import actions_human
 from .schemas import HabitSuggestion
 
 BUCKET_MIN = 15              # гранулярність часу патерну
@@ -217,28 +218,30 @@ def _det_confidence(cand: dict) -> float:
     return round(min(0.95, 0.55 + 0.08 * cand["streak"]), 2)
 
 
-def _fallback_explanation(cand: dict) -> str:
-    dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
+def _fallback_explanation(db: Session, cand: dict) -> str:
+    # R14: людські назви (display name з БД + лейбл дії), не сирі id
+    acts = actions_human(db, cand["sequence"])
     when = {"weekday": "on weekdays", "weekend": "on weekends"}.get(
         cand["day_class"], "every day")
-    return (f"You regularly perform this action: {dev_list} at {cand['approx_time']} "
+    return (f"You regularly perform: {acts} at {cand['approx_time']} "
             f"{when}, for {cand['streak']} consecutive days.")
 
 
-def _deterministic_draft(cand: dict) -> dict:
+def _deterministic_draft(db: Session, cand: dict) -> dict:
     return {
-        "name": f"Daily habit at {cand['approx_time']}",
+        "name": f"Habit: {actions_human(db, cand['sequence'])} at "
+                f"{cand['approx_time']}",
         "type": "dynamic",
         "trigger": {"kind": "time", "cron": _cron(cand)},
         "conditions": [],
         "actions": [{"device": s["device"], "action": s["action"], "params": {}}
                     for s in cand["sequence"]],
         "context_guard": None,
-        "explanation": _fallback_explanation(cand),
+        "explanation": _fallback_explanation(db, cand),
     }
 
 
-def _compose(llm, cand: dict) -> tuple[str, float, dict]:
+def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
     """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback."""
     if llm and llm.available:
         try:
@@ -264,8 +267,8 @@ def _compose(llm, cand: dict) -> tuple[str, float, dict]:
             return sug.explanation, sug.confidence, rule_draft
         except Exception:
             pass    # LLM офлайн / повернув сміття -> детермінований fallback
-    return (_fallback_explanation(cand), _det_confidence(cand),
-            _deterministic_draft(cand))
+    return (_fallback_explanation(db, cand), _det_confidence(cand),
+            _deterministic_draft(db, cand))
 
 
 def _refresh_pending(p: HabitProposal, cand: dict) -> None:
@@ -296,7 +299,7 @@ def run_daily_mining(db: Session, llm, now: datetime) -> list[int]:
             if existing.status == "rejected" and existing.rejected_at is not None:
                 if now - existing.rejected_at < timedelta(days=REJECT_COOLDOWN_DAYS):
                     continue    # кулдаун: не нагадуємо N діб
-        explanation, confidence, rule_draft = _compose(llm, cand)
+        explanation, confidence, rule_draft = _compose(llm, cand, db)
         if existing and existing.status == "rejected":
             confidence = min(confidence, 0.5)   # повторна спроба після відхилення
         rule_draft["actions"] = fill_action_defaults(db, rule_draft.get("actions", []))
