@@ -10,9 +10,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.ai.daily import _fallback_text
-from app.ai.miner import _deterministic_draft, _fallback_explanation
+from app.ai.miner import (_compose, _cron, _deterministic_draft,
+                          _det_confidence, _fallback_explanation)
 from app.humanize import action_human, actions_human, device_name
 from app.models import Base, Device, Room
+from app.prefs import set_llm_descriptions, use_llm_descriptions
+from app.ai.schemas import HabitSuggestion
 
 RAW = "light_bathroom.turn_off"
 CAND = {
@@ -95,6 +98,54 @@ def test_humanize_module_edges():
     # перелік дій
     assert actions_human(db, CAND["sequence"]) == (
         "Bathroom Light → Turn off, Kitchen Light → Turn off")
+
+
+class _LLMOn:
+    """Стаб живого LLM: available=True, виклик = провал тесту (не має траплятись)."""
+    available = True
+
+    def generate_json(self, prompt, schema):
+        raise AssertionError("LLM called while llm_descriptions is OFF")
+
+
+def test_llm_descriptions_gate_off_forces_deterministic():
+    """R14-розширення: гейт вимкнено -> майнер іде детерміновано, 0 токенів."""
+    db = _db()
+    assert use_llm_descriptions(db) is True          # дефолт — LLM дозволено
+    set_llm_descriptions(db, False)
+    assert use_llm_descriptions(db) is False
+    explanation, confidence, draft = _compose(_LLMOn(), CAND, db)
+    # детермінована гілка: людські назви, сирий id не просочується
+    assert "Bathroom Light → Turn off" in explanation
+    assert RAW not in explanation
+    assert RAW not in draft["name"]
+    assert confidence == _det_confidence(CAND)
+
+
+def test_llm_descriptions_gate_on_uses_llm():
+    db = _db()
+    set_llm_descriptions(db, True)
+
+    class _LLM:
+        available = True
+        calls = 0
+
+        def generate_json(self, prompt, schema):
+            self.calls += 1
+            return HabitSuggestion(
+                explanation="LLM wrote this.",
+                confidence=0.9,
+                rule={"name": "LLM rule", "type": "dynamic",
+                      "trigger": {"kind": "time", "cron": "0 23 * * *"},
+                      "actions": [{"device": s["device"], "action": s["action"],
+                                   "params": {}} for s in CAND["sequence"]],
+                      "context_guard": None, "explanation": "LLM wrote this."})
+
+    llm = _LLM()
+    explanation, _, draft = _compose(llm, CAND, db)
+    assert llm.calls == 1 and explanation == "LLM wrote this."
+    # час/день тижня — тільки з даних (контракт майнера не зсунутий)
+    assert draft["trigger"] == {"kind": "time", "cron": _cron(CAND)}
 
 
 def main() -> None:

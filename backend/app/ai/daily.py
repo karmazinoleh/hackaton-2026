@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..models import DailySummary
 from ..humanize import device_name
+from ..prefs import use_llm_descriptions
 from .digest import build_digest
 from .schemas import DailySummaryText
 
@@ -18,7 +19,8 @@ def make_daily_summary(db: Session, llm, now: datetime) -> DailySummary:
         db.add(row)
         db.flush()
     row.digest = digest
-    if llm and llm.available:
+    # гейт налаштувань дому: вимкнено -> одразу детермінований шаблон (0 токенів)
+    if llm and llm.available and use_llm_descriptions(db):
         try:
             out: DailySummaryText = llm.generate_json(
                 "Smart home daily digest (JSON):\n" + str(digest) +

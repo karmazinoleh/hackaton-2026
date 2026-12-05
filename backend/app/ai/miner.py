@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from ..models import EventLog, HabitProposal, Rule
+from ..prefs import use_llm_descriptions
 from ..rules.validator import fill_action_defaults
 from ..humanize import actions_human
 from .schemas import HabitSuggestion
@@ -242,8 +243,11 @@ def _deterministic_draft(db: Session, cand: dict) -> dict:
 
 
 def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
-    """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback."""
-    if llm and llm.available:
+    """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback.
+
+    Гейт налаштувань дому (prefs.use_llm_descriptions): вимкнено -> одразу
+    детермінована гілка, 0 токенів."""
+    if llm and llm.available and use_llm_descriptions(db):
         try:
             dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
             when = {"weekday": "weekdays", "weekend": "weekends"}.get(

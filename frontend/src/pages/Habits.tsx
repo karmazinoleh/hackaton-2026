@@ -41,6 +41,9 @@ function cronShort(cron: string): string {
 export default function Habits() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const canAccept = can(me, 'module:rules', 'create_rule')
+  const isOwner = me?.role === 'owner'
+  const { data: settings, refetch: refetchSettings } = useQuery<{ llm_descriptions: boolean }>({
+    queryKey: ['settings'], queryFn: () => api.get('/settings') })
   const { data: proposals, refetch } = useQuery<Proposal[]>({
     queryKey: ['habits'], queryFn: () => api.get('/habits/proposals') })
   const { data: summaries, refetch: refetchSum } = useQuery<any>({
@@ -55,7 +58,7 @@ export default function Habits() {
     try {
       await fn()
       setNote('✓ ' + msg)
-      refetch(); refetchSum()
+      refetch(); refetchSum(); refetchSettings()
     } catch (e: any) {
       setNote('✗ ' + englishError(e?.data?.detail ?? e?.message, 'The operation failed.'))
     } finally { setBusy(false) }
@@ -79,6 +82,21 @@ export default function Habits() {
             'AI day completed: digest + habits + optimizer + calendar.')}>
           ⟲ RUN AI DAY
         </button>
+        <button
+          className={`btn ${settings?.llm_descriptions ? 'ghost' : 'is-active'}`}
+          style={{ fontSize: 11 }}
+          title={isOwner
+            ? 'LLM descriptions: explanations and daily summaries are written by the model (≈1 call per item). Deterministic: human-readable template text, 0 tokens.'
+            : 'Only the Owner can change this setting.'}
+          disabled={busy || !isOwner}
+          onClick={() => doIt(
+            () => api.put('/settings', { llm_descriptions: !settings?.llm_descriptions }),
+            settings?.llm_descriptions
+              ? 'LLM descriptions OFF → deterministic template text (0 tokens).'
+              : 'LLM descriptions ON → the model writes explanations.')}>
+          AI DESCRIPTIONS: {settings?.llm_descriptions ? '🤖 LLM' : '⌨️ DETERMINISTIC'}
+        </button>
+        {!isOwner && <span className="dim">owner only</span>}
         <span className="dim">Demo flow: history → AI day → proposals below</span>
       </div>
       {note && <div className={note.startsWith('✓') ? 'ok-note' : 'err-list'} style={{ marginBottom: 10 }}>{note}</div>}
@@ -127,6 +145,7 @@ export default function Habits() {
         <div className="row" style={{ marginBottom: 10 }}>
           <span className="badge">AI calls: {summaries.ai_stats.calls ?? 0}</span>
           <span className="badge">~{summaries.ai_stats.tokens_est ?? 0} tokens</span>
+          <span className="badge">descriptions: {summaries.llm_descriptions === false ? 'template (0 tokens)' : 'LLM'}</span>
           {summaries.ai_stats.available === false && (
             <span className="badge" style={{ color: 'var(--amber)' }}>AI offline → fallback</span>)}
         </div>

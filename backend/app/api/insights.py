@@ -91,7 +91,9 @@ def summaries(days: int = 7, request: Request = None, db=Depends(get_db)):
     rt = request.app.state.rt if request else None
     rows = (db.query(DailySummary).order_by(DailySummary.date.desc())
             .limit(days).all())
+    from ..prefs import use_llm_descriptions
     return {"days": [{"date": r.date, "text": r.summary_text} for r in rows],
+            "llm_descriptions": use_llm_descriptions(db),
             "ai_stats": rt.llm.stats() if rt else {}}
 
 
