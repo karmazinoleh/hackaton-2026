@@ -6,10 +6,12 @@
   2) перед активацією пишемо снапшот «відкатних» дій — deactivate повертає
      домів у стан «до настрою» детерміновано, без LLM.
 """
+from datetime import datetime
+
 from sqlalchemy.orm import Session
 
 from ..devices import REGISTRY
-from ..models import Device, Mood, MoodExecution, Room
+from ..models import Device, Mood, MoodExecution, Room, User
 from ..rules.validator import _check_params, validate_actions
 
 # слот -> тип девайса (розширюється новими файлами devices/, не кодом тут)
@@ -261,6 +263,49 @@ def _snapshot_actions(db: Session, device_ids: list[str]) -> list[dict]:
         for action, params in _undo_chain(row.type, st):
             out.append({"device": dev_id, "action": action, "params": params})
     return out
+
+
+# ---------- пропозиції ШІ (R11b): спільна валідація тіла настрою ----------
+
+def validate_mood_payload(db: Session, user: User, payload: dict,
+                          now: datetime) -> tuple[dict, list[str]]:
+    """Валідація тіла настрою СПІЛЬНИМ ядром (з чату/пропозиції ШІ/чернетки):
+    слоти + явні девайси, дії-наслідки через validator.validate_actions
+    (маніфести + RBAC користувача), розклад через scheduler.parse_schedule.
+    Повертає (нормалізований payload, errors). Нічого не пише в БД."""
+    from ..rules.validator import validate_actions
+    from .scheduler import parse_schedule
+    errors: list[str] = []
+    items = payload.get("items") or []
+    _, errs = validate_items(db, items)
+    errors.extend(errs)
+    actions = [dict(a) for a in (payload.get("actions") or [])]
+    for i, errs in enumerate(validate_actions(db, actions, user)):
+        errors.extend(f"actions[{i}]: {e}" for e in errs)
+    schedule, sc_errors = parse_schedule(payload.get("schedule"), now)
+    errors.extend(sc_errors)
+    normalized = {
+        "name": str(payload.get("name", "Настрій"))[:64],
+        "icon": str(payload.get("icon", "✨"))[:16],
+        "description": str(payload.get("description", ""))[:256],
+        "items": items,
+        "actions": actions,
+        "schedule": schedule,
+    }
+    return normalized, errors
+
+
+def create_mood_from_payload(db: Session, user, payload: dict,
+                             now: datetime, origin: str = "ai") -> "Mood":
+    """Створює настрій з ПЕРЕВІРЕНОГО payload (викликається з accept-пропозиції
+    та зі збереження чернетки — вже після validate_mood_payload)."""
+    m = Mood(name=payload["name"], icon=payload["icon"],
+             description=payload["description"], items=payload["items"],
+             actions=payload["actions"], schedule=payload["schedule"],
+             origin=origin, created_by=user.id, is_active=False, created=now)
+    db.add(m)
+    db.commit()
+    return m
 
 
 # ---------- активація / відкат ----------

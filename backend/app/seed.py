@@ -78,6 +78,36 @@ def seed_moods(db) -> None:
     db.commit()
 
 
+# R11b: другі девайси слотів у інших кімнатах — щоб явний вибір у настроях
+# мав сенс (дві кавоварки, дві колонки, два ТВ), а не «єдиний варіант».
+MOOD_SLOT_EXTRA_DEVICES = [
+    ("coffee_living", "Living Room", "coffee", "Кавоварка (вітальня)"),
+    ("speaker_bed", "Bedroom", "speaker", "Колонка (спальня)"),
+    ("tv_kitchen", "Kitchen", "tv", "Телевізор (кухня)"),
+]
+
+
+def seed_mood_devices(db) -> None:
+    """Ідемпотентно: додаткові девайси слотів настроїв у різних кімнатах
+    (R11b). Викликається з lifespan — працює і на існуючій БД."""
+    from .devices import REGISTRY
+    rooms = {r.name: r.id for r in db.query(Room).all()}
+    added = []
+    for dev_id, room_name, dtype, name in MOOD_SLOT_EXTRA_DEVICES:
+        if db.query(Device).get(dev_id):
+            continue
+        room_id = rooms.get(room_name)
+        if room_id is None:
+            continue
+        cfg = dict((REGISTRY[dtype].manifest.get("defaults", {}) or {}).get("config", {}))
+        inst = REGISTRY[dtype](dev_id, name, room_id, cfg, None)
+        db.add(Device(id=dev_id, room_id=room_id, type=dtype, name=name,
+                      config=cfg, state=inst.initial_state()))
+        added.append(dev_id)
+    if added:
+        db.commit()
+
+
 def seed_all(db) -> None:
     home = db.query(Home).first()
     if not home:

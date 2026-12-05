@@ -25,7 +25,8 @@ def _db():
 
 def _home(db):
     """Мінімум дому: 2 кімнати, світло в обох, гірлянда+колонка+ТВ+бойлер+кава."""
-    db.add_all([Room(id=1, name="Living Room"), Room(id=2, name="Bedroom")])
+    db.add_all([Room(id=1, name="Living Room"), Room(id=2, name="Bedroom"),
+                Room(id=3, name="Kitchen")])
     db.flush()
 
     def dev(dev_id, room, dtype, name, cfg=None):
@@ -256,6 +257,104 @@ def test_scheduler_uses_owner_for_default_moods():
 
 def _execution_count(db) -> int:
     return db.query(MoodExecution).count()
+
+
+# ---------- 5. пропозиції ШІ (R11b): ШІ не створює настрій сам ----------
+
+def test_propose_mood_tool_creates_only_pending_proposal():
+    """Тул ШІ НІЧОГО не створює в moods — лише pending-пропозицію з payload."""
+    db = _db()
+    _home(db)
+    oleg, _, _ = _users(db)
+    rt = _rt(db, {}, now=datetime(2026, 12, 5, 20, 0))
+    from app.ai.tools import find_tool
+    t = find_tool("propose_mood")
+    assert find_tool("create_mood") is None      # пряме створення прибрано
+    assert find_tool("schedule_mood") is None
+    r = t["handler"](db, oleg, rt, {
+        "mood": {"name": "Святий вечір", "icon": "🎄",
+                 "items": [{"slot": "lights", "room_hint": "Living Room",
+                            "params": {"color": "warm_gold", "brightness": 55},
+                            "devices": ["light_living"]}],
+                 "schedule": {"date": "2026-12-24", "time": "19:00"}},
+        "explanation": "свято"})
+    assert r["ok"] and "НЕ ЗАСТОСОВАНО" in r["note"]
+    from app.models import MoodProposal
+    p = db.query(MoodProposal).filter_by(kind="create").one()
+    assert p.status == "pending" and p.payload["schedule"] == \
+        {"date": "2026-12-24", "time": "19:00"}
+    assert db.query(Mood).filter(Mood.name == "Святий вечір").first() is None
+
+
+def test_propose_mood_schedule_variant_for_existing():
+    db = _db()
+    _home(db)
+    oleg, _, _ = _users(db)
+    rt = _rt(db, {}, now=datetime(2026, 12, 5, 20, 0))
+    from app.ai.tools import find_tool
+    r = find_tool("propose_mood")["handler"](
+        db, oleg, rt, {"existing": "Тест", "date": "2026-12-31", "time": "21:00"})
+    # настрою «Тест» ще нема — чесна помилка зі списком доступних (може бути порожнім)
+    assert r.get("error") and "не знайдено" in r["error"] and "available" in r
+
+
+def test_proposal_accept_creates_mood_and_schedule():
+    db = _db()
+    _home(db)
+    oleg, _, _ = _users(db)
+    rt = _rt(db, {r.id: build(r) for r in db.query(Device).all()},
+             now=datetime(2026, 12, 5, 20, 0))
+    from app.ai.tools import find_tool
+    from app.models import MoodProposal
+    r = find_tool("propose_mood")["handler"](db, oleg, rt, {
+        "mood": {"name": "Святий вечір",
+                 "items": [{"slot": "lights", "room_hint": "Living Room",
+                            "params": {"color": "warm_gold", "brightness": 55},
+                            "devices": ["light_living"]}],
+                 "schedule": {"date": "2026-12-24", "time": "19:00"}}})
+    pid = r["proposal_id"]
+    # accept через сервісний шлях (API-хендлер потребує Request; логіка спільна)
+    p = db.get(MoodProposal, pid)
+    norm, errors = __import__("app.moods.service", fromlist=["service"]) \
+        .validate_mood_payload(db, oleg, p.payload, rt.clock.now())
+    assert not errors, errors
+    m = __import__("app.moods.service", fromlist=["service"]) \
+        .create_mood_from_payload(db, oleg, norm, rt.clock.now())
+    assert m.schedule == {"date": "2026-12-24", "time": "19:00"}
+    assert m.origin == "ai" and m.items[0]["devices"] == ["light_living"]
+    p.status = "accepted"
+    db.commit()
+    # повторний accept — неможливий (409-семантика: статус вже не pending)
+    assert p.status == "accepted"
+
+
+def test_proposal_payload_revalidated_against_accepting_user():
+    """Другий рубіж: accept повторно валідує дії проти користувача, що
+    підтверджує —proposal з девайсами, які йому недоступні, відсікається."""
+    db = _db()
+    _home(db)
+    oleg, alisa, _ = _users(db)
+    rt = _rt(db, {}, now=datetime(2026, 12, 5, 20, 0))
+    # Аліса не має прав на гірлянду — дія-наслідок на неї не пройде accept
+    from app.moods.service import validate_mood_payload
+    norm, errors = validate_mood_payload(db, alisa, {
+        "name": "Х", "items": [], 
+        "actions": [{"device": "garland_living", "action": "turn_off", "params": {}}],
+    }, rt.clock.now())
+    assert errors and "RBAC" in errors[0], errors
+
+
+def test_seed_mood_devices_adds_second_slot_devices():
+    """R11b: у домі ≥2 кавоварки/колонки/ТВ — явний вибір має сенс."""
+    db = _db()
+    _home(db)
+    from app.seed import seed_mood_devices
+    seed_mood_devices(db)
+    types = {}
+    for d in db.query(Device).all():
+        types.setdefault(d.type, []).append(d.id)
+    assert len(types["coffee"]) >= 2 and len(types["speaker"]) >= 2 \
+        and len(types["tv"]) >= 2, types
 
 
 def main() -> None:

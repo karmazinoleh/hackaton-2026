@@ -27,6 +27,12 @@ type Mood = {
   schedule?: { date: string; time: string; last_fired?: string } | null
   origin: string; created_by: number | null; is_active: boolean
 }
+type MoodProposal = {
+  id: number; user_id: number; kind: 'create' | 'schedule'; name: string
+  explanation: string; status: string; created: string
+  payload: { items?: MoodItem[]; icon?: string; description?: string
+             schedule?: { date: string; time: string } | null }
+}
 
 const errText = (e: any): string => {
   const d = e?.data?.detail
@@ -130,6 +136,10 @@ export default function Moods() {
   const [busy, setBusy] = useState(false)
 
   const { data: moods } = useQuery({ queryKey: ['moods'], queryFn: () => api.get('/moods') })
+  // пропозиції ШІ (R11b): ШІ не створює настрій сам — чекає підтвердження тут
+  const { data: proposals } = useQuery({
+    queryKey: ['mood-proposals'], queryFn: () => api.get('/moods/proposals'),
+  })
   // своя пара ключів: ключ ['rooms'] у Dashboard має queryFn без return
   // (дані undefined) — не додаємось до «отруєного» кешу react-query
   const { data: rooms } = useQuery({
@@ -171,6 +181,19 @@ export default function Moods() {
       logFeed(`${m.data.is_active ? '🟢' : '⚪'} ${m.data.icon} «${m.data.name}» ` +
               `${m.data.is_active ? `увімкнено (${m.data.status ?? 'ok'})` : 'вимкнено'} — ${m.data.by || 'розклад'}`)
       qc.invalidateQueries({ queryKey: ['moods'] })
+    }
+    if (m.type === 'mood_proposal_ready') {
+      logFeed(`🤖 пропозиція ШІ: «${m.data.name}» (${m.data.kind}) — чекає підтвердження`)
+      qc.invalidateQueries({ queryKey: ['mood-proposals'] })
+    }
+    if (m.type === 'mood_proposal_accepted') {
+      logFeed(`✅ пропозицію прийнято: «${m.data.name}» — ${m.data.by}`)
+      qc.invalidateQueries({ queryKey: ['mood-proposals'] })
+      qc.invalidateQueries({ queryKey: ['moods'] })
+    }
+    if (m.type === 'mood_proposal_rejected') {
+      logFeed(`✖ пропозицію відхилено: «${m.data.name}» — ${m.data.by}`)
+      qc.invalidateQueries({ queryKey: ['mood-proposals'] })
     }
     if (m.type === 'mood_created') {
       logFeed(`➕ створено «${m.data.name}» — ${m.data.by}`)
@@ -236,6 +259,29 @@ export default function Moods() {
       await api.del(`/moods/${m.id}/schedule`)
       logFeed(`🕒✕ розклад знято: «${m.name}»`)
       qc.invalidateQueries({ queryKey: ['moods'] })
+    } catch (e: any) { setError(errText(e)) }
+    setBusy(false)
+  }
+
+  /* ---------- пропозиції ШІ (R11b) ---------- */
+
+  const acceptProposal = async (p: MoodProposal) => {
+    setBusy(true); setError('')
+    try {
+      await api.post(`/moods/proposals/${p.id}/accept`)
+      logFeed(`✅ пропозицію прийнято: «${p.name}»`)
+      qc.invalidateQueries({ queryKey: ['mood-proposals'] })
+      qc.invalidateQueries({ queryKey: ['moods'] })
+    } catch (e: any) { setError(errText(e)) }
+    setBusy(false)
+  }
+
+  const rejectProposal = async (p: MoodProposal) => {
+    setBusy(true); setError('')
+    try {
+      await api.post(`/moods/proposals/${p.id}/reject`)
+      logFeed(`✖ пропозицію відхилено: «${p.name}»`)
+      qc.invalidateQueries({ queryKey: ['mood-proposals'] })
     } catch (e: any) { setError(errText(e)) }
     setBusy(false)
   }
@@ -344,6 +390,55 @@ export default function Moods() {
         </div>
         {error && <div className="pg-error" style={{ marginTop: 8, padding: '6px 10px' }}>{error}</div>}
       </div>
+
+      {/* ---------- пропозиції ШІ: Підтвердити / Відхилити ---------- */}
+      {(proposals as MoodProposal[])?.length > 0 && (
+        <div className="card" style={{ marginBottom: 12, borderColor: '#7c6' }}>
+          <b>🤖 Пропозиції ШІ (чікають вашого підтвердження)</b>
+          <div className="dim" style={{ marginTop: 2 }}>
+            ШІ нічого не створює і не планує сам — лише пропонує. «Підтвердити»
+            = настрій зʼявиться (або отримає розклад) через спільний валідатор.
+          </div>
+          {(proposals as MoodProposal[]).map((p) => {
+            // kind=create: payload = нормалізований настрій {name, icon, items, schedule}
+            // kind=schedule: payload = {mood_id, schedule}
+            const it: MoodItem[] = p.kind === 'create'
+              ? (p.payload?.items ?? [])
+              : []
+            const sched = p.payload?.schedule
+            const icon = p.kind === 'create' ? (p.payload?.icon ?? '✨') : '🕒'
+            const desc = p.kind === 'create' ? p.payload?.description : undefined
+            return (
+              <div key={p.id} className="prompt" style={{ marginTop: 8 }}>
+                <div className="row">
+                  <span className="mood-icon">{icon}</span>
+                  <b>{p.name}</b>
+                  <span className="badge">{p.kind === 'create' ? 'новий настрій' : 'розклад для існуючого'}</span>
+                  {sched && <span className="chip">🕒 {sched.date} {sched.time}</span>}
+                </div>
+                {desc && <div className="dim">{desc}</div>}
+                <div className="row chips" style={{ marginTop: 6 }}>
+                  {it.map((x, i) => (
+                    <span className="chip" key={i}>
+                      {SLOT_ICON[x.slot] ?? '•'} {itemText(x)}
+                      {x.devices?.length ? ` [${x.devices.map(devName).join(', ')}]` : ''}
+                    </span>
+                  ))}
+                </div>
+                {p.explanation && <div className="dim" style={{ marginTop: 4 }}>{p.explanation}</div>}
+                <div className="row" style={{ marginTop: 6 }}>
+                  <button className="btn" disabled={busy} onClick={() => acceptProposal(p)}>
+                    ✅ Підтвердити
+                  </button>
+                  <button className="btn ghost" disabled={busy} onClick={() => rejectProposal(p)}>
+                    ✖ Відхилити
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       {/* ---------- галерея ---------- */}
       <div className="moods" style={{ marginBottom: 12 }}>

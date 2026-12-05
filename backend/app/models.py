@@ -323,6 +323,23 @@ class MoodExecution(Base):
     skipped: Mapped[list] = mapped_column(JSON, default=list)   # + errors[] чому пропущено
 
 
+class MoodProposal(Base):
+    """Пропозиція ШІ щодо настрою (R11b): ШІ НІКОЛИ не створює настрій і не
+    ставить розклад сам — лише зберігає proposal, а користувач підтверджує
+    в UI (Підтвердити/Відхилити), як у Mode Builder (rule_proposals).
+    kind: create (payload = тіло POST /api/moods) | schedule ({mood_id, schedule}).
+    """
+    __tablename__ = "mood_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(16))            # create | schedule
+    name: Mapped[str] = mapped_column(String(64))
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+    payload: Mapped[dict] = mapped_column(JSON)              # валідований зміст
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+
+
 # ---------- стан симулятора ----------
 
 class SimState(Base):

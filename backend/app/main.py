@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
             seed_mod.seed_all(db)
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
         seed_mod.seed_moods(db)     # ідемпотентно: 5 дефолтних настроїв (A6)
+        seed_mod.seed_mood_devices(db)  # ідемпотентно: другі девайси слотів (R11b)
     finally:
         db.close()
     rt = Runtime()

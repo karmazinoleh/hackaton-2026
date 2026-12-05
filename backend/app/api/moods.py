@@ -14,7 +14,7 @@ from ..ai.schemas import MoodDraft
 from ..db import get_db
 from ..moods import scheduler, service
 from ..moods import ai as moods_ai
-from ..models import Mood, MoodExecution, User
+from ..models import Mood, MoodExecution, MoodProposal, User
 from ..security.deps import get_current_user, require_perm
 
 router = APIRouter(prefix="/api/moods", tags=["moods"])
@@ -113,6 +113,99 @@ def list_moods(user: User = Depends(get_current_user), db: Session = Depends(get
 def active_mood(db: Session = Depends(get_db)):
     m = db.query(Mood).filter(Mood.is_active.is_(True)).first()
     return _mood_public(m) if m else None
+
+
+# ---------- пропозиції ШІ (R11b): ШІ не створює настрій сам ----------
+# ВАЖЛИВО: маршрути /proposals оголошені ДО /{mood_id}, щоб не з'їдались.
+
+def _proposal_public(p: MoodProposal) -> dict:
+    return {"id": p.id, "user_id": p.user_id, "kind": p.kind, "name": p.name,
+            "explanation": p.explanation, "payload": p.payload,
+            "status": p.status, "created": p.created}
+
+
+@router.get("/proposals")
+def list_mood_proposals(user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    rows = (db.query(MoodProposal).filter(MoodProposal.status == "pending")
+            .order_by(MoodProposal.id.desc()).limit(20).all())
+    return [_proposal_public(p) for p in rows]
+
+
+@router.post("/proposals/{pid}/accept")
+def accept_mood_proposal(pid: int, request: Request,
+                         user: User = Depends(require_perm("module:moods", "control")),
+                         db: Session = Depends(get_db)):
+    """Підтвердження пропозиції ШІ — єдина точка, де ШІ-настрій/розклад стає
+    реальністю. Повторна валідація проти КОРИСТУВАЧА, ЩО ПІДТВЕРДЖУЄ
+    (другий рубіж RBAC, як у Mode Builder)."""
+    rt = request.app.state.rt
+    p = db.get(MoodProposal, pid)
+    if not p:
+        raise HTTPException(404, "proposal not found")
+    if p.status != "pending":
+        raise HTTPException(409, f"пропозиція вже {p.status}")
+    if user.role != "owner" and p.user_id != user.id:
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' не автор "
+                                 f"пропозиції «{p.name}»")
+
+    if p.kind == "schedule":
+        mood = db.get(Mood, p.payload.get("mood_id"))
+        if not mood:
+            raise HTTPException(404, "настрій пропозиції вже не існує")
+        if mood.is_active:
+            raise HTTPException(409, "настрій уже активний — спершу вимкніть його")
+        schedule, errors = scheduler.parse_schedule(
+            p.payload.get("schedule"), rt.clock.now())
+        if errors:
+            raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
+        mood.schedule = schedule
+        db.commit()
+        _broadcast_schedule(rt, mood)
+        p.status = "accepted"
+        db.commit()
+        rt.hub.broadcast_sync("mood_proposal_accepted", {
+            "id": pid, "name": p.name, "kind": p.kind, "by": user.display_name,
+            "mood_id": mood.id})
+        return {"ok": True, "kind": "schedule", "mood_id": mood.id,
+                "schedule": schedule}
+
+    # kind == create: знову через спільне ядро (могли змінитися девайси/права)
+    norm, errors = service.validate_mood_payload(db, user, p.payload,
+                                                 rt.clock.now())
+    if errors:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
+    m = service.create_mood_from_payload(db, user, norm, rt.clock.now(),
+                                         origin="ai")
+    p.status = "accepted"
+    db.commit()
+    rt.hub.broadcast_sync("mood_created", {"id": m.id, "name": m.name,
+                                            "by": user.display_name})
+    rt.hub.broadcast_sync("mood_proposal_accepted", {
+        "id": pid, "name": p.name, "kind": p.kind, "by": user.display_name,
+        "mood_id": m.id})
+    if norm["schedule"]:
+        _broadcast_schedule(rt, m)
+    return {"ok": True, "kind": "create", "mood_id": m.id}
+
+
+@router.post("/proposals/{pid}/reject")
+def reject_mood_proposal(pid: int, request: Request,
+                         user: User = Depends(require_perm("module:moods", "control")),
+                         db: Session = Depends(get_db)):
+    p = db.get(MoodProposal, pid)
+    if not p:
+        raise HTTPException(404, "proposal not found")
+    if p.status != "pending":
+        raise HTTPException(409, f"пропозиція вже {p.status}")
+    if user.role != "owner" and p.user_id != user.id:
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' не автор "
+                                 f"пропозиції «{p.name}»")
+    p.status = "rejected"
+    db.commit()
+    request.app.state.rt.hub.broadcast_sync("mood_proposal_rejected", {
+        "id": pid, "name": p.name, "by": user.display_name})
+    return {"ok": True}
 
 
 @router.get("/{mood_id}")
