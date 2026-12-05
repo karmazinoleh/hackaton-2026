@@ -219,6 +219,31 @@ def _det_confidence(cand: dict) -> float:
     return round(min(0.95, 0.55 + 0.08 * cand["streak"]), 2)
 
 
+# Фіксований стиль пояснень звича (R14 UX, за вибором власника): усі картки
+# звучать однаково. LLM дає лише observation/routine, кінцеве речення
+# компонує детермінована компоновка нижче — стиль не залежить від моделі.
+STYLE_TAIL = ("This looks like {routine}, so we suggest automating it to save "
+              "you a tap. You can adjust or disable this anytime.")
+
+
+def _det_observation(db: Session, cand: dict) -> str:
+    """«Що помітили» з самих даних — фолбек, коли модель не дала частини."""
+    acts = actions_human(db, cand["sequence"])
+    when = {"weekday": "on weekdays", "weekend": "on weekends"}.get(
+        cand["day_class"], "every day")
+    return (f"{acts} has been happening at {cand['approx_time']} {when}, "
+            f"for the past {cand['streak']} days")
+
+
+def _styled_explanation(db: Session, cand: dict,
+                        observation: str = "", routine: str = "") -> str:
+    obs = (observation or "").strip().rstrip(".").strip()
+    r = (routine or "").strip() or "a regular routine"
+    if not obs:
+        obs = _det_observation(db, cand)
+    return f"We noticed that {obs}. " + STYLE_TAIL.format(routine=r)
+
+
 def _fallback_explanation(db: Session, cand: dict) -> str:
     # R14: людські назви (display name з БД + лейбл дії), не сирі id
     acts = actions_human(db, cand["sequence"])
@@ -255,11 +280,20 @@ def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
             sug: HabitSuggestion = llm.generate_json(
                 f"The smart home detected a recurring resident action: {dev_list} "
                 f"at {cand['approx_time']} ({when}), for {cand['streak']} consecutive days. "
-                "Write a brief, friendly explanation in English and propose an automation rule. "
+                "Fill in the parts of a FIXED-STYLE habit explanation so every card "
+                "sounds the same. "
+                "observation: ONE short sentence about what you noticed, in human "
+                "device names, mentioning when and for how long, NO trailing period "
+                '- e.g. "the bathroom, kitchen, and living room lights, along with '
+                'the TV plug, have been turned off at 23:00 on both weekdays and '
+                'weekends, for the past 3 days". '
+                'routine: a short noun phrase like "a regular bedtime routine". '
+                "Then propose an automation rule. "
                 f"The trigger must be exactly: {{\"kind\": \"time\", "
                 f"\"cron\": \"{_cron(cand)}\"}}. "
                 f"Actions must come only from this list: {cand['sequence']}. "
-                'JSON: {"explanation":"...","confidence":0.8,'
+                'JSON: {"observation":"...","routine":"...","explanation":"...",'
+                '"confidence":0.8,'
                 '"rule":{"name":"...","type":"mandatory|dynamic",'
                 '"trigger":{"kind":"time","cron":"..."},'
                 '"actions":[{"device":"...","action":"...","params":{}}],'
@@ -268,7 +302,10 @@ def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
             rule_draft = sug.rule.model_dump()
             # час і день тижня — тільки з даних, LLM їх не зсуває
             rule_draft["trigger"] = {"kind": "time", "cron": _cron(cand)}
-            return sug.explanation, sug.confidence, rule_draft
+            # фіксований стиль: частини моделі -> один шаблон (без частин — з даних)
+            explanation = _styled_explanation(db, cand, sug.observation, sug.routine)
+            rule_draft["explanation"] = explanation
+            return explanation, sug.confidence, rule_draft
         except Exception:
             pass    # LLM офлайн / повернув сміття -> детермінований fallback
     return (_fallback_explanation(db, cand), _det_confidence(cand),

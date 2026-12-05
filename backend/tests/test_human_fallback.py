@@ -133,19 +133,57 @@ def test_llm_descriptions_gate_on_uses_llm():
         def generate_json(self, prompt, schema):
             self.calls += 1
             return HabitSuggestion(
-                explanation="LLM wrote this.",
+                explanation="ignored",
                 confidence=0.9,
+                observation="the bathroom and kitchen lights have been turned off "
+                            "at 23:00, for the past 3 days",
+                routine="a regular bedtime routine",
                 rule={"name": "LLM rule", "type": "dynamic",
                       "trigger": {"kind": "time", "cron": "0 23 * * *"},
                       "actions": [{"device": s["device"], "action": s["action"],
                                    "params": {}} for s in CAND["sequence"]],
-                      "context_guard": None, "explanation": "LLM wrote this."})
+                      "context_guard": None, "explanation": "ignored"})
 
     llm = _LLM()
     explanation, _, draft = _compose(llm, CAND, db)
-    assert llm.calls == 1 and explanation == "LLM wrote this."
+    assert llm.calls == 1
+    # ФІКСОВАНИЙ СТИЛЬ: фінальне речення збирає майнер, не модель
+    assert explanation == ("We noticed that the bathroom and kitchen lights have "
+                           "been turned off at 23:00, for the past 3 days. "
+                           "This looks like a regular bedtime routine, so we "
+                           "suggest automating it to save you a tap. "
+                           "You can adjust or disable this anytime.")
+    # той самий текст іде в чернетку правила (побачить /rules після accept)
+    assert draft["explanation"] == explanation
     # час/день тижня — тільки з даних (контракт майнера не зсунутий)
     assert draft["trigger"] == {"kind": "time", "cron": _cron(CAND)}
+
+
+def test_llm_explanation_style_survives_missing_parts():
+    """Модель дала не всі частини -> стиль не ламається: observation добираємо
+    з даних (людські назви), routine — загальний. Хвіст речення однаковий."""
+    db = _db()
+    set_llm_descriptions(db, True)
+
+    class _LLM:
+        available = True
+
+        def generate_json(self, prompt, schema):
+            return HabitSuggestion(
+                confidence=0.8,
+                rule={"name": "R", "type": "dynamic",
+                      "trigger": {"kind": "time", "cron": _cron(CAND)},
+                      "actions": [{"device": s["device"], "action": s["action"],
+                                   "params": {}} for s in CAND["sequence"]],
+                      "context_guard": None, "explanation": ""})
+
+    explanation, _, draft = _compose(_LLM(), CAND, db)
+    assert explanation.startswith("We noticed that ")
+    assert "Bathroom Light" in explanation and RAW not in explanation
+    assert explanation.endswith(
+        "This looks like a regular routine, so we suggest automating it to "
+        "save you a tap. You can adjust or disable this anytime.")
+    assert draft["explanation"] == explanation
 
 
 def main() -> None:
