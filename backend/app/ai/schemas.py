@@ -50,3 +50,17 @@ class ChatTurn(BaseModel):
 class CalendarProposalOut(BaseModel):
     explanation: str
     rule: RuleDraft
+
+
+class MealProposalOut(BaseModel):
+    """Пропозиція страви від кухаря холодильника (time_of_day ставить
+    детерміновано за слотом доби — не довіряємо це моделі)."""
+    title: str
+    ingredients: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    explanation: str = ""
+    uses_expiring_soon: bool = False
+
+
+class MealsOut(BaseModel):
+    meals: list[MealProposalOut] = Field(default_factory=list)

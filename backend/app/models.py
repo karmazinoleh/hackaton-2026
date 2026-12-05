@@ -265,6 +265,50 @@ class CalendarProposal(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
 
 
+# ---------- Розумний холодильник (A6): каталог QR-продуктів, інвентар, страви ----------
+
+class FoodItem(Base):
+    """Каталог продуктів: QR-код (сканер холодильника) -> ім'я/категорія/термін.
+    Термін придатності конкретного екземпляра рахується від дати скану:
+    expires_at = added_at + shelf_life_days."""
+    __tablename__ = "food_items"
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)  # 'smarthome:food:milk'
+    name: Mapped[str] = mapped_column(String(64))
+    category: Mapped[str] = mapped_column(String(16))   # dairy|meat|fish|eggs|veg|fruit|grain|bakery|...
+    shelf_life_days: Mapped[int] = mapped_column(Integer)
+
+
+class FridgeInventory(Base):
+    """Один запис = продукт у холодильнику (після QR-скану).
+    status: active -> consumed (з'їли) | discarded (викинули) | expired (минув термін)."""
+    __tablename__ = "fridge_inventory"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(48), index=True)
+    food_code: Mapped[str] = mapped_column(String(64), index=True)
+    qty: Mapped[float] = mapped_column(Float, default=1.0)
+    added_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+
+
+class MealProposal(Base):
+    """Пропозиція страви від AI-кухаря (source='llm') або детермінованого
+    фолбеку (source='draft' — працює завжди, навіть без LLM).
+    Одна пропозиція на слот доби: breakfast | lunch | dinner | snack."""
+    __tablename__ = "meal_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(48), index=True)
+    slot_date: Mapped[str] = mapped_column(String(10), index=True)   # '2026-12-05'
+    time_of_day: Mapped[str] = mapped_column(String(16), index=True)
+    title: Mapped[str] = mapped_column(String(128))
+    ingredients: Mapped[list] = mapped_column(JSON, default=list)
+    missing: Mapped[list] = mapped_column(JSON, default=list)        # чого не вистачає (підказка для покупок)
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+    uses_expiring_soon: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(8), default="draft")  # llm | draft
+    created: Mapped[datetime] = mapped_column(DateTime)
+
+
 # ---------- стан симулятора ----------
 
 class SimState(Base):

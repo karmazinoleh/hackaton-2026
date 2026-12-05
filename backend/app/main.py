@@ -1,4 +1,5 @@
 """FastAPI entrypoint: lifespan (БД+seed+Runtime), WebSocket, роутери."""
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,7 +7,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
-from .api import auth, chat, devices, economy, insights, rules, sim
+from .api import auth, chat, devices, economy, fridge, insights, rules, sim
 from .config import settings
 from .db import SessionLocal, engine
 from .jobs import Jobs
@@ -25,11 +26,13 @@ async def lifespan(app: FastAPI):
         if db.query(User).first() is None:
             seed_mod.seed_all(db)
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
+        seed_mod.seed_food(db)      # ідемпотентно: каталог QR-продуктів (A6)
     finally:
         db.close()
     rt = Runtime()
     rt.jobs = Jobs(rt)
     rt.start()
+    rt.hub.bind_loop(asyncio.get_running_loop())   # WS-пуш з threadpool-потоків
     app.state.rt = rt
     yield
     rt.persist_clock()
@@ -67,3 +70,4 @@ app.include_router(chat.router)
 app.include_router(insights.router)
 app.include_router(sim.router)
 app.include_router(economy.router)
+app.include_router(fridge.router)

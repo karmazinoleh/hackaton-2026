@@ -5,8 +5,8 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Permission, ProviderPlan,
-                     Room, Rule, Tariff, User)
+from .models import (Base, CalendarEvent, Device, FridgeInventory, FoodItem, Home,
+                     Permission, ProviderPlan, Room, Rule, Tariff, User)
 
 
 # ---------- Економіка (E1): демо-плани постачання ----------
@@ -50,6 +50,13 @@ def seed_economy(db) -> None:
     db.commit()
 
 
+def seed_food(db) -> None:
+    """Ідемпотентно: каталог продуктів для QR-сканера холодильника.
+    Викликається з lifespan навіть на існуючій БД (сирець — app/fridge.py)."""
+    from .fridge import seed_food as _seed_food
+    _seed_food(db)
+
+
 def seed_all(db) -> None:
     home = db.query(Home).first()
     if not home:
@@ -69,6 +76,7 @@ def seed_all(db) -> None:
             ("device:boiler_bath", ["control", "read"]),
             ("device:coffee_kitchen", ["control", "read"]),
             ("device:light_living", ["control", "read"]),
+            ("device:fridge_kitchen", ["control", "read"]),     # холодильник (A6)
             ("module:rules", ["read", "create_rule"]),
         ]:
             db.add(Permission(user_id=alisa.id, resource=res, actions=acts))
@@ -139,6 +147,30 @@ def seed_all(db) -> None:
     add_device("garage_hall", "hall", "garage_door", "Гаражні двері")
     add_device("humidity_bed", "bed", "humidity_sensor", "Вологість (спальня)")
     add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (спальня)")
+
+    # ---------- A6: розумний холодильник ----------
+    add_device("fridge_kitchen", "kitchen", "smart_fridge", "Розумний холодильник")
+
+    # стартовий інвентар: частина вже «полежала» — для демо термінів/AI-кухаря
+    if db.query(FridgeInventory).count() == 0:
+        seed_food(db)   # каталог потрібен одразу (терміни рахуються від сіду)
+        now = datetime.now()
+        # (код, днів тому поклали, qty)
+        for code, age_days, qty in [
+            ("smarthome:food:eggs", 1, 6), ("smarthome:food:milk", 1, 2),
+            ("smarthome:food:cheese", 3, 1), ("smarthome:food:yogurt", 2, 3),
+            ("smarthome:food:berries", 2, 1),          # термін мине за ~1 день!
+            ("smarthome:food:chicken", 0, 2),          # м'ясо: 3 доби
+            ("smarthome:food:tomato", 1, 4), ("smarthome:food:bread", 1, 1),
+            ("smarthome:food:pasta", 1, 1), ("smarthome:food:oatmeal", 10, 1),
+        ]:
+            food = db.query(FoodItem).get(code)
+            if not food:
+                continue
+            added = now - timedelta(days=age_days)
+            db.add(FridgeInventory(device_id="fridge_kitchen", food_code=code,
+                                   qty=qty, added_at=added, status="active",
+                                   expires_at=added + timedelta(days=food.shelf_life_days)))
 
     # ---------- тарифи ----------
     if not db.query(Tariff).first():

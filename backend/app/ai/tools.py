@@ -129,6 +129,71 @@ def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
     return {"events": [{"title": e.title, "starts_at": str(e.starts_at)} for e in events]}
 
 
+@tool("fridge_inventory",
+      "Що зараз у холодильнику: продукти з кількістю та днями до кінця терміну "
+      "(потребує права read на холодильник)",
+      '{"device_id":"fridge_kitchen"}')
+def t_fridge_inventory(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "read"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
+                          f"до холодильника {row.id}"}
+    from ..fridge import inventory
+    items = inventory(db, row.id, rt.clock.now())
+    return {"items": [{"name": i["name"], "qty": i["qty"],
+                       "days_left": i["days_left"],
+                       "expires_soon": i["expires_soon"],
+                       "status": i["status"]} for i in items],
+            "expiring_soon": [i["name"] for i in items if i["expires_soon"]]}
+
+
+@tool("fridge_scan",
+      "Зафіксувати, що продукт поклали в холодильник (QR-скан фізичного "
+      "сканера; потребує права control)",
+      '{"device_id":"fridge_kitchen","code":"smarthome:food:milk","qty":1}')
+def t_fridge_scan(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "control"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не може "
+                          f"поповнювати {row.id}"}
+    from ..fridge import scan_item
+    try:
+        item = scan_item(db, row.id, args.get("code", ""),
+                         args.get("qty", 1), rt.clock.now())
+    except KeyError:
+        return {"error": f"Невідомий QR-код: '{args.get('code')}'"}
+    return {"ok": True, "item": item}
+
+
+@tool("fridge_meals",
+      "Поточні пропозиції страв від AI-кухаря холодильника на цей час доби "
+      "(без генерування нових; потребує права read)",
+      '{"device_id":"fridge_kitchen"}')
+def t_fridge_meals(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "read"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
+                          f"до холодильника {row.id}"}
+    from .fridge_chef import SLOT_LABELS, get_meals, slot_for
+    now = rt.clock.now()
+    slot = slot_for(now)
+    meals = get_meals(db, row.id, now, slot)
+    return {"slot": slot, "slot_label": SLOT_LABELS[slot],
+            "meals": [{"title": m["title"], "ingredients": m["ingredients"],
+                       "explanation": m["explanation"],
+                       "uses_expiring_soon": m["uses_expiring_soon"]}
+                      for m in meals]}
+
+
 def _slug(name: str) -> str:
     import re as _re
     s = _re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "rule"
