@@ -5,7 +5,9 @@ from pydantic import BaseModel, Field
 
 
 class ArbiterOption(BaseModel):
-    value: Literal["execute", "skip", "delay"]
+    # str, не Literal: живі моделі іноді пропонують option 'ask_user' або
+    # власні варіанти — рушій відфільтрує невідомі (engine._arbitrate)
+    value: str
     label: str = ""
 
 

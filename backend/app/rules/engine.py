@@ -337,7 +337,9 @@ class RulesEngine:
                     {"signals": snap["signals"], "calendar": snap["calendar"]})
                 decision, reason = res.decision, res.reason
                 reasoning = res.reasoning or res.reason
-                options = [o.value for o in res.options] if res.options else None
+                # невідомі варіанти (модель іноді пропонує ask_user як option)
+                options = [o.value for o in (res.options or [])
+                           if o.value in PROMPT_LABELS] or None
                 decided_by = "ai"
             except Exception:
                 decision = "ask_user"
