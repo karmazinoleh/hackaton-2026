@@ -158,13 +158,6 @@ export default function Reports() {
           <span style={{ color: 'var(--green)' }}>→ system saved {w?.saved_pln ?? 0} PLN
             ({w?.saved_kwh ?? 0} kWh)</span>
         </div>
-        <div className="rp-row">
-          <span className="dim">Week over week:</span>
-          <PxBar v={w?.week_over_week?.kwh_prev} v2={w?.week_over_week?.kwh_now} />
-          <span className="dim">
-            {w?.week_over_week?.kwh_prev ?? 0} → {w?.week_over_week?.kwh_now ?? 0} kWh
-          </span>
-        </div>
         {w?.peak && (
           <div className="rp-row">
             <span className="dim">Peak hour:</span>
@@ -621,20 +614,6 @@ function ProfileBars({ hours, bands, peakHour }:
         outline</span> — peak hour of the day.
       </div>
     </div>
-  )
-}
-
-// піксель-бар порівняння: попередній тиждень сірим, поточний зеленим/червоним
-function PxBar({ v, v2 }: { v?: number; v2?: number }) {
-  const max = Math.max(v ?? 0, v2 ?? 0, 0.001)
-  const cells = (x?: number) => Math.round(((x ?? 0) / max) * 14)
-  return (
-    <span className="pxbar" title={`${v ?? 0} → ${v2 ?? 0} kWh`}>
-      {Array.from({ length: cells(v) }, (_, i) => <i key={'a' + i} />)}
-      <i style={{ border: 'none', width: 6 }} />
-      {Array.from({ length: cells(v2) }, (_, i) =>
-        <i key={'b' + i} className={((v2 ?? 0) <= (v ?? 0)) ? 'f' : 'f neg'} />)}
-    </span>
   )
 }
 
