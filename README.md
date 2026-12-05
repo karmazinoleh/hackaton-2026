@@ -90,7 +90,7 @@ cd frontend && npm run dev           # http://localhost:5173 (proxies /api and /
 ```
 
 **First boot automatically seeds a demo home:** 3 users with different access
-rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 26 devices,
+rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 38 devices,
 day/night electricity tariffs, 5 rules — each demonstrating one feature (boiler
 safety at 85°C, window→heater off, weekday daytime savings with the AI
 arbiter, evening lights with a pre-check question, and a calendar-override for
@@ -128,7 +128,7 @@ polluted the database):
 ```
 
 It stops the backend, deletes the demo database, starts a fresh one (seed:
-5 rooms / 26 devices / 5 seed rules), fast-forwards 3 days of history so the
+5 rooms / 38 devices / 5 seed rules), fast-forwards 3 days of history so the
 optimizer plans appear honestly (its own rules + `savings_log` entries), moves
 the virtual clock to a demo-friendly evening time (~17:30, so the 19:00 lights
 rule and its pre-check are easy to show), and runs the runbook smoke checks.
