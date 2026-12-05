@@ -36,8 +36,18 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 - `BaseDevice` (ABC): `initial_state()`, `apply_action(action, params, now)`, `tick(now, minutes, ambient)`, клас-атрибути `type/display/sensitive/manifest`.
 - `@register("boiler")` → `REGISTRY`; `manifests()` віддає JSON для UI/валідатора/LLM.
 - **Маніфест — єдине джерело правди для трьох споживачів**: `rules/validator.py` (дія/параметри існують), фронтенд (кнопки карток), `ai/tools.py` (що дозволено LLM).
-- Реалізовані типи: `boiler`, `heater`, `light` (колір, палітра `set_color`), `smart_plug`, `coffee` (`brew.drink`: espresso/cappuccino/latte/cacao/tea), `washer`, `speaker`, `tv` (медіа — для настроїв дому, `devices/media.py`), `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor`, `temp_sensor`, `energy_meter`, `water_meter`.
+- Реалізовані типи: `boiler`, `heater`, `light` (колір, палітра `set_color`), `smart_plug`, `coffee` (`brew.drink`: espresso/cappuccino/latte/cacao/tea), `washer`, `speaker`, `tv` (медіа — для настроїв дому, `devices/media.py`), `smart_lock` (sensitive, granular `unlock`), `motion_sensor`, `presence_sensor`, `window_sensor` («розумне вікно»: датчик + привід open/close), `temp_sensor`, `energy_meter`, `water_meter`, `smart_fridge` (QR-інвентар+AI-кухар, див. FEATURES A8) та ін. — 27 типів.
 - Новий тип = один файл у `devices/` (скіл **create-device**).
+- **Інваріант покриття (A9)**: кожен тип має `actions` (керування) і/або
+  `settings` (калібрування/фічі) — «сліпих» девайсів нема (тест
+  `tests/test_devices.py::test_every_type_is_manageable`).
+- Маніфест може містити секцію **`settings`** — налаштовувані ключі config
+  (той самий формат полів, що actions): валідуються `validate_config_updates`,
+  змінюються `PATCH /api/devices/{id}/config` (RBAC `control`, live-застосування
+  екземпляру рушія, EventLog `kind=config`), скидаються `POST .../reset-config`.
+  Девелоперські фічі: авто-закриття вікон/гаража, авто-замикання дверей,
+  калібрування сенсорів/лічильників, reset лічильників, ручний trigger
+  датчика руху і mark_home/away присутності.
 
 ### Маніфест (Boiler)
 
@@ -106,7 +116,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
    Відповідь зберігається одразу, застосовується о T; без відповіді — `on_no_answer`
    (дефолт execute). У `fast` пре-чеки не створюються.
 4. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
-5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
+5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed + **reasoning/inputs/tokens_est/cost_usd** — N2 Decision Trace) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
 6. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
 7. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
 8. Спрацювання learning-правила (guard.source=learning) пише `context_snapshots`;
@@ -126,14 +136,19 @@ POST /api/experimental/generate/text
 - Дискавері URL для діагностики: `opencode service status`.
 - **Structured outputs поверх текстового API**: `generate_json(prompt, PydanticModel)` → витяг JSON (`_extract_json`, знімає ```-fence) → `model_validate` → 1 авто-retry з текстом помилки. Схеми — `app/ai/schemas.py` (`ArbitrationDecision`, `HabitSuggestion`, `ChatTurn`, `DailySummaryText`, `CalendarProposalOut`, `RuleDraft`, `MoodDraft`).
 - Лічильник `calls/tokens_est/errors`; cooldown 5 хв після першої помилки (`available=False`) — усі модулі мають детермінований fallback (арбітр → ask_user; майнер → шаблонна чернетка; чат → «AI офлайн»).
-- Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик). Під час `fast` промотування — скип LLM-задач.
+- Фонові задачі за віртуальним часом (`app/jobs.py`): 03:00 оптимізатор (без LLM), 12:00 календар (LLM polish), 23:00 дайджест+підсумок+майнер (1 виклик), 07/12/18:00 AI-кухар холодильника (LLM, fallback-рецепти), кожні 10 хв — sweep термінів продуктів (детермінований). Під час `fast` промотування — скип LLM-задач.
 
 ## 8. RBAC (`app/security/`)
 
 - Модель: рядки `permissions(user_id, resource, actions[])`. Ресурси: `device:<id>` · `room:<id>` (покриває девайси кімнати) · `module:rules` · `module:finance` · `module:moods` · `*`. Дії: `control` · `read` · `create_rule` · `unlock` · `*`. Default deny; Owner має `('*','*')`.
 - **Три рубежі**: (1) API-dep `require_perm` (403 до бізнес-логіки); (2) валідатор правил (не впустить правило з девайсами поза правами автора); (3) чат: system-prompt містить лише дозволені девайси/дії, а кожен tool-handler перевіряє право ще раз — галюцинація виклику забороненого інструмента відбивається бекендом, модель чесно пояснює відмову.
-- Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня).
+- Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня) · **Typical User** (пресет `full`: усі кімнати + всі модулі, але **без `module:sim`** — інтерфейс без фіч симуляції; issue #50). Симуляція (`/api/sim/*` мутації, чат-тули `sim_*`) — під правом `module:sim control`; власник має його через маску, іншим видається сторінкою Access.
 - Auth демо: заголовок `X-User-Id` (перемикач у шапці UI). Задача E3 — замінити на токени.
+- **R12, сесії (`security/tokens.py`)**: bearer-сесії мають тип — `admin`
+  (демо-оператор, attach до будь-якого акаунта) · `password` (профіль з
+  логіном) · `key` (вхід за ключем доступу, **прив'язана** до профілю: attach
+  → 403, селектор у UI приховано). TTL 12 год реального часу + revocation
+  list. Нові профілі — owner-only через Access (CRUD + ключі, див. FEATURES R12).
 
 ## 9. Оптимізатор (`app/optimizer/`)
 
@@ -150,6 +165,7 @@ POST /api/experimental/generate/text
 ```mermaid
 erDiagram
     USER ||--o{ PERMISSION : granted
+    USER ||--o{ ACCESS_KEY : issued
     USER ||--o{ RULE : creates
     USER ||--o{ CHAT_MESSAGE : writes
     ROOM ||--o{ DEVICE : contains
@@ -166,7 +182,8 @@ erDiagram
 
 | Таблиця | Ключові поля | Призначення |
 |---|---|---|
-| `users` | name, display_name, role(owner/member/guest) | мешканці |
+| `users` | name, display_name, role(owner/member/guest), login?, password_hash? (R12: профілі з входом паролем) | мешканці |
+| `access_keys` (R12) | user_id, key_hash, key_hint, revoked_at | ключі доступу: показ один раз, у БД лише хеш; ревокація з Access |
 | `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
 | `homes`, `rooms` | name | один дім, 5 кімнат |
 | `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
@@ -175,7 +192,7 @@ erDiagram
 | `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
 | `rules` | type, origin, created_by, trigger/conditions/actions/context_guard[JSON], on_mismatch, validity, priority, is_active | правила = ДАНІ |
 | `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed/precheck), detail | доказ детермінізму |
-| `arbitration_requests` | expected, observed, decision, decided_by, status | робота арбітра |
+| `arbitration_requests` | expected, observed, decision, decided_by, status, **reasoning, inputs, tokens_est, cost_usd** (N2 Decision Trace) | робота арбітра + повний слід рішення для картки «Чому AI так вирішив?» (reasoning пишеться і на fallback; inputs — снапшот сигналів+календаря; tokens — дельта лічильника llm.py) |
 | `quick_prompts` | question, options, answer, status(pending/answered/consumed), fire_at | «в один клік»; fire_at = пре-чек, відповідь застосовується о T |
 | `context_snapshots` | ts, rule_id, observed | «пам'ять» dynamic-правила: контекст у момент спрацювання (learning + аудит) |
 | `habit_proposals` | pattern, explanation, confidence, suggested_rule, status, accepted_as | звича-пропозиції |
@@ -193,11 +210,17 @@ erDiagram
 
 | Метод, шлях | Право | Призначення |
 |---|---|---|
-| GET /auth/users, /auth/me | — | список користувачів, свої права |
+| GET /auth/users, /auth/me | — | список користувачів, свої права (+ session_kind) |
+| POST /auth/login | — | вхід: admin / логін+пароль профілю / ключ доступу (R12) |
+| POST /auth/users, DELETE /auth/users/{id} | owner | створення/видалення профілів (R12; ключ — в одній відповіді) |
+| GET /auth/keys, POST /auth/keys/revoke | owner | список ключів і ревокація одним кліком (R12) |
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
-| GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
+| GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан (+config+settings) |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
+| PATCH /devices/{id}/config, POST /devices/{id}/reset-config | device:id control | кастомізація фіч девайса (A7) |
+| GET /fridge/{id}/catalog, /inventory, /meals | device:id read | холодильник: каталог QR, інвентар з термінами, страви слоту |
+| POST /fridge/{id}/scan, /remove, /meals/generate | device:id control | ingestion для фізичного QR-сканера / AI-кухар (A6) |
 | GET/POST/PATCH/DELETE /rules, POST /rules/validate, POST /rules/{id}/learn-guard, GET /rules/{id}/executions | module:rules create_rule | правила (PATCH/DELETE/learn-guard теж під RBAC) |
 | GET /moods, /moods/{id}, /moods/active, /moods/{id}/executions; POST/PUT/DELETE /moods, POST /moods/{id}/activate, /moods/deactivate, POST /moods/generate | module:moods control (перегляд — усім) | настрої: композиції світла+музики+напоїв+фільмів одним кліком |
 | GET/POST /chat/history, /chat/message | — | чат (RBAC-фільтровані tools); history повертає tool_calls |

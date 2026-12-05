@@ -55,6 +55,7 @@ export const api = {
   get: (p: string) => req('GET', p),
   post: (p: string, b?: unknown) => req('POST', p, b ?? {}),
   patch: (p: string, b?: unknown) => req('PATCH', p, b ?? {}),
+  put: (p: string, b?: unknown) => req('PUT', p, b ?? {}),
   del: (p: string) => req('DELETE', p),
 }
 
@@ -81,11 +82,15 @@ export interface MeDto {
   id: number
   display_name: string
   role: string
+  // R12: тип сесії — admin | password | key (key = вхід за ключем доступу,
+  // прив'язана до профілю: селектор користувачів приховано, attach → 403)
+  session_kind?: 'admin' | 'password' | 'key' | null
   permissions: {
     grants: { resource: string; actions: string[] }[]
     finance: boolean
     rules: boolean
     moods: boolean
+    sim: boolean
   }
 }
 

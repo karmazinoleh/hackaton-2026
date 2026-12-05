@@ -13,10 +13,17 @@ Proves the core guarantees of the architecture in ~1 minute:
   B7  boiler thermal physics (clock paused: exactly N minutes of boost @2000 W)
   B8  live LLM harness: chat -> OpenCode API -> tool call -> device state (--llm)
 
+  --contract  портабельні чорні контракт-тести (R3 / issue #19): 7 сценаріїв
+              SPEC §12 (детермінізм time-правила, телеметрія+cooldown,
+              валідатор, RBAC-матриця, фізика, пре-чек T-5, арбітр з офлайн
+              fallback) — сам піднімає демо-бекенд на чистій tmp-БД без LLM;
+              --base-url = прогін проти зовнішнього сервера (реімплементація).
+
 Usage:
     cd backend
     .venv/bin/python scripts/benchmark.py            # fast, no LLM tokens
     .venv/bin/python scripts/benchmark.py --llm      # + live chat check (1 LLM call)
+    .venv/bin/python scripts/benchmark.py --contract  # контракт-світ (self-hosted)
 
 NOTE: the suite advances the virtual clock to the next weekday 10:02 and
 briefly switches the boiler to boost. Run it on a fresh demo database:
@@ -28,6 +35,7 @@ import argparse
 import datetime as dt
 import sys
 import time
+from pathlib import Path
 
 import httpx
 
@@ -55,12 +63,26 @@ def wait_for(c: httpx.Client, target: dt.datetime, tries: int = 150) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base-url", default="http://localhost:8000")
+    ap.add_argument("--base-url", default=None,
+                    help="target backend (default: http://localhost:8000; "
+                         "with --contract: self-host unless given)")
     ap.add_argument("--llm", action="store_true",
                     help="include the live LLM chat check (costs 1 OpenCode API call)")
+    ap.add_argument("--contract", action="store_true",
+                    help="run the portable black-box contract suite "
+                         "(tests/test_contract_api.py) instead of B1-B7")
     args = ap.parse_args()
 
-    c = httpx.Client(base_url=args.base_url, timeout=90,
+    if args.contract:
+        # Портабельний контракт-світ: сам піднімає демо-бекенд на чистій БД
+        # (без зовнішнього сервера і LLM-ключів); --base-url вказує, якщо
+        # звіряємося з уже запущеною реімплементацією.
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from tests.test_contract_api import run_suite
+        sys.exit(run_suite(base_url=args.base_url))
+
+    base_url = args.base_url or "http://localhost:8000"
+    c = httpx.Client(base_url=base_url, timeout=90,
                      headers={"X-User-Id": "1"})
 
     def uid(u: int) -> None:

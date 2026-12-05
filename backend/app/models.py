@@ -20,6 +20,25 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(64))
     display_name: Mapped[str] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(16), default="member")  # owner | member | guest
+    # R12: профіль може мати власний логін для входу паролем (у сид-юзерів — None,
+    # вони «підключаються» з admin-сесії через attach, як і раніше).
+    login: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+
+class AccessKey(Base):
+    """R12: унікальний ключ доступу до профілю (вхід без пароля і без логіна).
+
+    У БД зберігається ЛИШЕ хеш — сам ключ показують власнику один раз при
+    створенні ( або ротації ). key_hint — останні 4 символи для списку в UI.
+    """
+    __tablename__ = "access_keys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    key_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    key_hint: Mapped[str] = mapped_column(String(8), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Permission(Base):
@@ -152,6 +171,15 @@ class ArbitrationRequest(Base):
     reason: Mapped[str] = mapped_column(String(512), default="")
     decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+    # Decision Trace Inspector (N2): reasoning пишеться і на fallback
+    # (детермінований текст), inputs — снапшот сигналів на момент арбітражу
+    # (правило, сенсори зі свіжістю, календар дня); cost_usd — оцінна вартість.
+    reasoning: Mapped[str] = mapped_column(String(2048), default="")
+    inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # R15: скільки estimated-токенів коштувало це рішення (дельта llm.tokens_est;
+    # fallback/пре-чек без LLM = 0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class QuickPrompt(Base):
@@ -195,6 +223,7 @@ class HabitProposal(Base):
     source_days: Mapped[list] = mapped_column(JSON, default=list)  # ISO-даті поспіль (streak)
     suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени LLM-складання
     accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
     pattern_key: Mapped[str | None] = mapped_column(String(160), index=True,
                                                     nullable=True)  # клас|бакет|послідовність
@@ -248,6 +277,7 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(16))       # user | assistant
     content: Mapped[str] = mapped_column(String(4096))
     tool_calls: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: сумарні токени LLM-ходів відповіді
 
 
 class RuleProposal(Base):
@@ -267,6 +297,7 @@ class RuleProposal(Base):
     explanation: Mapped[str] = mapped_column(String(512), default="")
     operations: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени ходу чату-джерела (0: атрибуція на ході)
 
 
 class CalendarEvent(Base):
@@ -282,9 +313,11 @@ class CalendarProposal(Base):
     __tablename__ = "calendar_proposals"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_id: Mapped[int] = mapped_column(Integer, ForeignKey("calendar_events.id"))
+    created: Mapped[datetime] = mapped_column(DateTime, index=True)  # R15: момент пропозиції (для періоду)
     explanation: Mapped[str] = mapped_column(String(512))
     proposed_rule: Mapped[dict] = mapped_column(JSON)   # правило-оверайд на конкретну дату
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени LLM-пояснення
 
 
 # ---------- Настрої (moods) ----------
@@ -304,6 +337,7 @@ class Mood(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created: Mapped[datetime] = mapped_column(DateTime)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени генерації чернетки (для origin='ai')
     # снапшот станів ДО активації як список «відкатних» дій — для deactivate
     snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
@@ -318,6 +352,50 @@ class MoodExecution(Base):
     status: Mapped[str] = mapped_column(String(16))    # executed | partial | restored
     applied: Mapped[list] = mapped_column(JSON, default=list)   # [{device, action, params}]
     skipped: Mapped[list] = mapped_column(JSON, default=list)   # + errors[] чому пропущено
+
+
+# ---------- Розумний холодильник (A6): каталог QR-продуктів, інвентар, страви ----------
+
+class FoodItem(Base):
+    """Каталог продуктів: QR-код (сканер холодильника) -> ім'я/категорія/термін.
+    Термін придатності конкретного екземпляра рахується від дати скану:
+    expires_at = added_at + shelf_life_days."""
+    __tablename__ = "food_items"
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)  # 'smarthome:food:milk'
+    name: Mapped[str] = mapped_column(String(64))
+    category: Mapped[str] = mapped_column(String(16))   # dairy|meat|fish|eggs|veg|fruit|grain|bakery|...
+    shelf_life_days: Mapped[int] = mapped_column(Integer)
+
+
+class FridgeInventory(Base):
+    """Один запис = продукт у холодильнику (після QR-скану).
+    status: active -> consumed (з'їли) | discarded (викинули) | expired (минув термін)."""
+    __tablename__ = "fridge_inventory"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(48), index=True)
+    food_code: Mapped[str] = mapped_column(String(64), index=True)
+    qty: Mapped[float] = mapped_column(Float, default=1.0)
+    added_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+
+
+class MealProposal(Base):
+    """Пропозиція страви від AI-кухаря (source='llm') або детермінованого
+    фолбеку (source='draft' — працює завжди, навіть без LLM).
+    Одна пропозиція на слот доби: breakfast | lunch | dinner | snack."""
+    __tablename__ = "meal_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(48), index=True)
+    slot_date: Mapped[str] = mapped_column(String(10), index=True)   # '2026-12-05'
+    time_of_day: Mapped[str] = mapped_column(String(16), index=True)
+    title: Mapped[str] = mapped_column(String(128))
+    ingredients: Mapped[list] = mapped_column(JSON, default=list)
+    missing: Mapped[list] = mapped_column(JSON, default=list)        # чого не вистачає (підказка для покупок)
+    explanation: Mapped[str] = mapped_column(String(512), default="")
+    uses_expiring_soon: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(8), default="draft")  # llm | draft
+    created: Mapped[datetime] = mapped_column(DateTime)
 
 
 # ---------- стан симулятора ----------

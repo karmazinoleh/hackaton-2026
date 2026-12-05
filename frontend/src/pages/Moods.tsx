@@ -221,7 +221,7 @@ export default function Moods() {
     if (!gen?.draft) return
     setBusy(true); setError('')
     try {
-      await api.post('/moods', { ...gen.draft, origin: 'ai' })
+      await api.post('/moods', { ...gen.draft, origin: 'ai', tokens: gen.tokens ?? 0 })
       logFeed(`➕ Saved AI mood “${englishText(gen.draft.name)}”`)
       setGen(null); setPrompt('')
       qc.invalidateQueries({ queryKey: ['moods'] })
