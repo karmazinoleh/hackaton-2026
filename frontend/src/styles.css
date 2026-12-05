@@ -193,19 +193,28 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .home-module .cnt { color: var(--dim); font-size: 12px; }
 
 /* ── План квартири ───────────────────────────────────────────── */
-.plan-wrap { position: relative; display: inline-block; max-width: 100%; }
+.plan-wrap { position: relative; display: block; max-width: 100%; }
 .plan-wrap svg.plan { display: block; background: var(--bg);
-  border: 2px solid var(--line); max-width: 100%; height: auto; }
+  border: 2px solid var(--line); width: 100%; height: auto; }
 .plan-room rect.room-body { fill: var(--bg-2); stroke: var(--line); stroke-width: 2;
   cursor: pointer; }
 .plan-room:hover rect.room-body { stroke: var(--green); fill: #141b28; }
-.plan-room text.room-label { fill: var(--dim); font-size: 11px;
+.plan-room text.room-label { fill: var(--dim); font-size: 12px;
   font-family: inherit; pointer-events: none; }
 .plan-room:hover text.room-label { fill: var(--text); }
 .plan-room text.room-count { fill: var(--dim); font-size: 10px;
   font-family: inherit; pointer-events: none; }
 .plan-dev { cursor: pointer; }
+.plan-dev path { transition: stroke 0.1s; }
 .plan-dev:hover path { stroke: var(--text); stroke-width: 0.5; }
+.plan-tip { position: absolute; z-index: 25; width: 230px; background: var(--card);
+  border: 2px solid var(--line); padding: 8px 10px; pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.plan-tip .tip-head { display: flex; align-items: center; gap: 7px;
+  font-size: 13px; }
+.plan-tip .tip-type { color: var(--dim); font-size: 11px; margin: 2px 0 3px; }
+.plan-tip .tip-state { font-size: 12.5px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
 .plan-legend { display: flex; gap: 14px; margin-top: 10px; color: var(--dim);
   font-size: 12.5px; flex-wrap: wrap; align-items: center; }
 .plan-legend .sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px;

@@ -4,20 +4,13 @@ import { useQuery } from '@tanstack/react-query'
 import { api, roomEn } from '../api/client'
 import { useRooms } from '../api/live'
 import { DeviceCard, deviceIsOn } from '../components/DeviceCard'
+import { TYPE_LABELS } from '../api/labels'
 import { Pix } from '../pix'
 
 // ── ПАНЕЛЬ ДЕВАЙСІВ (FE2) ─────────────────────────────────────────
 // Всі девайси одним списком: фільтри кімната/тип/стан. Картки —
 // маніфест-дрівен (A3); дії без права — disabled з підказкою (RBAC-демо).
 
-const TYPE_LABELS: Record<string, string> = {
-  boiler: 'Boiler', heater: 'Heater', light: 'Light', smart_plug: 'Smart plug',
-  coffee: 'Coffee maker', washer: 'Washer', speaker: 'Speaker', tv: 'TV',
-  smart_lock: 'Smart lock', motion_sensor: 'Motion sensor',
-  presence_sensor: 'Presence sensor', window_sensor: 'Window sensor',
-  temp_sensor: 'Temperature sensor', energy_meter: 'Energy meter',
-  water_meter: 'Water meter', battery: 'Battery',
-}
 
 export default function Devices() {
   const { data, isLoading } = useRooms()
