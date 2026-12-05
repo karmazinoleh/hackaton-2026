@@ -80,6 +80,9 @@ a:hover { color: var(--green); }
 
 /* ── верхній бар ─────────────────────────────────────────────── */
 .topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  /* над modal-backdrop (50): навігація видима і клікабельна при відкритому
+     редакторі правил */
+  position: relative; z-index: 60;
   border: 2px solid var(--line); background: var(--card); padding: 8px 12px; }
 .topbar h1 { font-size: 15px; margin: 0 8px 0 0; letter-spacing: 1px;
   display: flex; align-items: center; gap: 8px; }
@@ -91,7 +94,8 @@ a:hover { color: var(--green); }
   border: 1px solid var(--line); }
 
 /* ── навігація ───────────────────────────────────────────────── */
-.nav { display: flex; gap: 4px; margin: 10px 0 14px; flex-wrap: wrap; }
+.nav { display: flex; gap: 4px; margin: 10px 0 14px; flex-wrap: wrap;
+  position: relative; z-index: 60; }  /* теж над модалками */
 .nav a { display: flex; align-items: center; gap: 6px; color: var(--dim);
   border: 2px solid var(--line); padding: 5px 12px; font-size: 13px;
   background: var(--card); }
@@ -117,6 +121,8 @@ button, .btn { background: var(--bg-2); color: var(--text); border: 2px solid va
 button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .btn { background: var(--blue); color: #fff; border-color: var(--blue); }
 .btn.ghost { background: var(--bg-2); color: var(--text); border-color: var(--line); }
+/* активний перемикач (READY-BY): синя заливка */
+.btn.is-active { background: var(--blue); color: #fff; border-color: var(--blue); }
 .btn:disabled, button:disabled { opacity: 0.45; cursor: default; }
 .logout { background: none; color: var(--dim); border: 2px solid var(--line);
   padding: 4px 10px; cursor: pointer; font-size: 13px; font-family: inherit; border-radius: 0; }
@@ -161,6 +167,7 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .act-btn.sensitive { border-color: var(--amber); color: var(--amber); }
 .act-btn.no-perm { opacity: 0.4; }
 .target-in { width: 58px; }
+.heat-hint { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
 
 /* ── Home-хаб ────────────────────────────────────────────────── */
 .home-hero { margin: 26px 0 18px; }
@@ -355,6 +362,8 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 .devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .dev { background: var(--bg-2); border: 1px solid var(--line); padding: 8px 10px; }
+.dev.devlink { cursor: pointer; }
+.dev.devlink:hover { border-color: var(--green); }
 .dev .name { font-size: 13px; color: var(--dim); }
 .dev .val { font-size: 15px; margin: 2px 0; }
 .dev button { margin: 2px 4px 0 0; font-size: 12px; padding: 3px 8px;
@@ -504,3 +513,11 @@ select, textarea {
 }
 input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus,
 select:focus, textarea:focus { outline: none; border-color: var(--blue); }
+
+/* ---- device page (events + planned work chart) ---- */
+.devcard.devlink { cursor: pointer; }
+.devcard.devlink:hover { border-color: var(--green); }
+.devcard-actions-wrap { cursor: default; }
+.dp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 980px) { .dp-grid { grid-template-columns: 1fr; } }
+.dp-rule:hover { border-color: var(--green); }

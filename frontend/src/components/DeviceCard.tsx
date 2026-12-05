@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api, can, DeviceDto, MeDto } from '../api/client'
-import { actionLabel, valueLabel } from '../api/labels'
+import { actionLabel, valueLabel, ACTION_HINTS } from '../api/labels'
 import { Pix, pixForType } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -120,7 +121,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       rows.push(
         <button key={name} disabled={disabled}
           className={`act-btn${active ? ' is-active' : ''}${need !== 'control' ? ' sensitive' : ''}${!allowed ? ' no-perm' : ''}`}
-          title={allowed ? '' : `Permission required: ${need}`}
+          title={ACTION_HINTS[name] ?? (allowed ? '' : `Permission required: ${need}`)}
           onClick={() => run(name, {})}>
           {actionLabel(name)}
         </button>)
@@ -173,8 +174,21 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       return []   // bool/string-параметри в маніфестах девайсів поки не зустрічаються
     })
 
+    // дії-дефолти (ui_readonly): показуємо поточне значення читабельним чипом,
+    // редагування — через правила/чат (зміна дефолту не гріє девайс)
+    if ((spec as any)?.ui_readonly) {
+      const stateKey = name.replace(/^set_/, '') + '_c'
+      const cur = s[stateKey] ?? s[keys[0]]
+      rows.push(
+        <span key={name} className="tag" style={{ cursor: 'help' }}
+              title={ACTION_HINTS[name] ?? ''}>
+          {actionLabel(name)}: {valueLabel(cur)}
+        </span>)
+      continue
+    }
+
     rows.push(
-      <span key={name} className="act-row">
+      <span key={name} className="act-row" title={ACTION_HINTS[name] ?? ''}>
         {!compact && <span className="act-lbl">{actionLabel(name)}:</span>}
         {controls}
       </span>)
@@ -191,8 +205,11 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
 export function DeviceCard({ dev, roomId, me }:
   { dev: DeviceDto; roomId?: number; me?: MeDto }) {
   const on = deviceIsOn(dev)
+  const nav = useNavigate()
   return (
-    <div className={`devcard${on ? ' is-on' : ''}`}>
+    <div className={`devcard devlink${on ? ' is-on' : ''}`}
+         title="Open device page: events and planned work"
+         onClick={() => nav(`/devices/${dev.id}`)}>
       <div className="devcard-head">
         <Pix name={pixForType(dev.type)} state={on ? 'on' : 'off'} size={18} />
       <b title={dev.id}>{englishText(dev.name)}</b>
@@ -200,7 +217,9 @@ export function DeviceCard({ dev, roomId, me }:
       <div className="devcard-state">
         <span className={on ? 'on' : 'off'}>{deviceStateText(dev)}</span>
       </div>
-      <DeviceActions dev={dev} roomId={roomId} me={me} />
+      <div className="devcard-actions-wrap" onClick={(e) => e.stopPropagation()}>
+        <DeviceActions dev={dev} roomId={roomId} me={me} />
+      </div>
     </div>
   )
 }

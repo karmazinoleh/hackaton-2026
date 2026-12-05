@@ -44,6 +44,22 @@ export const PARAM_LABELS: Record<string, string> = {
   volume: 'Volume', track: 'Track', title: 'Title',
 }
 
+// підказки «що робить дія» — термо-дефолти E2 плутають користувачів
+export const ACTION_HINTS: Record<string, string> = {
+  set_target: 'Working target — the device heats toward this temperature right now',
+  set_standby_target:
+    'Standby target — resting temperature kept between uses (overnight eco). Changing it does NOT start heating; rules return here after use',
+  set_usage_target:
+    'Usage target — temperature wanted at the demand moment (e.g. a shower). AI rules raise the working target to this before demand, then return to standby',
+  set_mode: 'Operating mode: eco (slow/cheap), boost (fast), off',
+  turn_on: 'Power on', turn_off: 'Power off',
+  brew: 'Brew a drink', start_wash: 'Start a wash cycle',
+  lock: 'Lock the door', unlock: 'Unlock the door (needs unlock permission)',
+  charge: 'Charge the battery (cheap window)',
+  discharge: 'Discharge the battery into the evening peak',
+  idle: 'Do nothing (idle)',
+}
+
 export function actionLabel(name: string): string {
   return ACTION_LABELS[name] ?? name
 }

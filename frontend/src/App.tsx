@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Component as ReactComponent, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, attachUser, currentToken, logout, MeDto } from './api/client'
@@ -10,6 +10,7 @@ import Home from './pages/Home'
 import Plan from './pages/Plan'
 import Room from './pages/Room'
 import Devices from './pages/Devices'
+import DevicePage from './pages/DevicePage'
 import Sim from './pages/Sim'
 import Rules from './pages/Rules'
 import Habits from './pages/Habits'
@@ -24,6 +25,32 @@ import Login from './pages/Login'
 import Stub from './pages/Stub'
 
 // FE0 app shell: router, pixel-terminal navigation, and global notices.
+// + device detail page route (/devices/:id): logged events + planned work chart.
+
+// Error boundary навколо сторінок: падіння рендера однієї сторінки більше
+// не прибирає топбар/навігацію (раніше креш роуту = порожній екран).
+class RouteBoundary extends ReactComponent<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="card" style={{ borderColor: 'var(--red)' }}>
+          <b style={{ color: 'var(--red)' }}>✗ This page failed to render.</b>
+          <div className="dim" style={{ marginTop: 6 }}>
+            {String(this.state.error?.message ?? this.state.error)}
+          </div>
+          <button className="btn ghost" style={{ marginTop: 10 }}
+                  onClick={() => this.setState({ error: null })}>Try again</button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(!!currentToken())
@@ -98,35 +125,26 @@ function Shell() {
         <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 
-      <div className="nav">
-        {tabs.filter((t) => t.if !== false).map((t) => (
-          <NavLink key={t.to} to={t.to} end={t.to === '/'}
-            className={({ isActive }) => (isActive ? 'active' : '')}>
-            <Pix name={t.icon} state="text" size={14} className="pix" />
-            {t.label}
-          </NavLink>
-        ))}
-      </div>
-
-      <GlobalBanners />
-
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/plan" element={<Plan />} />
-        <Route path="/rooms/:id" element={<Room />} />
-        <Route path="/devices" element={<Devices />} />
-        <Route path="/rules" element={<Rules />} />
-        <Route path="/habits" element={<Habits />} />
-        <Route path="/moods" element={<Moods />} />
-        <Route path="/chat" element={<Chat />} />
-        <Route path="/sim" element={<Sim />} />
-        <Route path="/reports" element={<Reports />} />
-        <Route path="/access" element={<Access />} />
-        <Route path="/calendar" element={<Calendar />} />
-        <Route path="/playground" element={<PlannerPlayground />} />
-        <Route path="/precheck" element={<PrecheckTest />} />
-        <Route path="*" element={<Stub tab="?" owner="—" />} />
-      </Routes>
+      <RouteBoundary>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/plan" element={<Plan />} />
+          <Route path="/rooms/:id" element={<Room />} />
+          <Route path="/devices" element={<Devices />} />
+          <Route path="/devices/:id" element={<DevicePage />} />
+          <Route path="/rules" element={<Rules />} />
+          <Route path="/habits" element={<Habits />} />
+          <Route path="/moods" element={<Moods />} />
+          <Route path="/chat" element={<Chat />} />
+          <Route path="/sim" element={<Sim />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/access" element={<Access />} />
+          <Route path="/calendar" element={<Calendar />} />
+          <Route path="/playground" element={<PlannerPlayground />} />
+          <Route path="/precheck" element={<PrecheckTest />} />
+          <Route path="*" element={<Stub tab="?" owner="—" />} />
+        </Routes>
+      </RouteBoundary>
 
       <div className="dev-tools">
         dev: <a href="/playground">Planner sandbox</a> ·{' '}
