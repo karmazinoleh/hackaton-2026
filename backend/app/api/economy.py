@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..economy.benchmark import benchmark
-from ..economy.core import check_slots_cover, slots_from_tariffs
-from ..models import EventLog, ProviderPlan, Tariff, User
+from ..economy.core import check_slots_cover, slots_from_tariffs, switch_provider_plan
+from ..models import EventLog, ProviderPlan, User
 from ..optimizer.planner import (DEMAND_TARGET_C, run_all_planners,
                                  simulate_slots)
 from ..security.deps import require_perm
@@ -55,17 +55,8 @@ def switch_plan(body: SwitchIn, request: Request,
     if errors:
         raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
 
-    prev = db.query(ProviderPlan).filter(ProviderPlan.is_current).first()
-    prev_name = prev.name if prev else None
-
-    # перезаписуєємо ЛИШЕ kwh-тарифи слотами плану (liters не чіпаємо)
-    for t in db.query(Tariff).filter(Tariff.kind == "kwh").all():
-        db.delete(t)
-    for s in plan.slots:
-        db.add(Tariff(kind="kwh", starts_min=s["starts_min"],
-                      ends_min=s["ends_min"], price=s["price_pln_kwh"]))
-    for p in db.query(ProviderPlan).all():
-        p.is_current = (p.id == plan.id)
+    # спільне ядро з chat/MCP-тулом (без дублювання семантики перемикання)
+    prev_name = switch_provider_plan(db, plan)
 
     now = request.app.state.rt.clock.now()
     db.add(EventLog(ts=now, device_id="energy_meter_main", kind="action",
