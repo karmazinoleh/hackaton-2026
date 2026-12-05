@@ -626,7 +626,11 @@ function DayBars({ days }: { days: DayDto[] }) {
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
         {days.map((d, i) => {
-          const hAct = h(d.cost_pln), hSav = h(d.saved_pln)
+          // заощадження оптимізатора — переносення навантаження на дешеві
+          // години (0.2–0.5 PLN/день проти витрат 36–115 PLN): у масштабі
+          // графика це частка пікселя, тож непорожньому saved — мін. 3px
+          const hAct = h(d.cost_pln)
+          const hSav = d.saved_pln > 0 ? Math.max(h(d.saved_pln), 3) : 0
           const noData = d.kwh === 0 && d.cost_pln === 0 && d.saved_pln === 0
           return (
             <g key={d.date}>
@@ -640,7 +644,11 @@ function DayBars({ days }: { days: DayDto[] }) {
                 ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={10} textAnchor="middle"
                         fill="var(--dim)">—</text>
                 : <text x={x(i) + bw / 2} y={AXIS - hAct - hSav - 4} fontSize={10}
-                        textAnchor="middle" fill="var(--text)">{d.cost_pln.toFixed(0)} PLN</text>}
+                        textAnchor="middle" fill="var(--text)">
+                    {d.cost_pln.toFixed(0)} PLN{d.saved_pln > 0
+                      ? <tspan fill="var(--green)"> · +{d.saved_pln.toFixed(2)} saved</tspan>
+                      : null}
+                  </text>}
               <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={10} textAnchor="middle"
                     fill="var(--dim)">{d.date.slice(5)} · {d.kwh.toFixed(1)} kWh</text>
             </g>
