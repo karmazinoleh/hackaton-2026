@@ -108,11 +108,11 @@ class ClimateHeater(ThermalDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "mode": {"type": "enum", "values": ["eco", "boost", "off"]},
-            "target_c": {"type": "number", "min": 16, "max": 28},
-            "temp_c": {"type": "number", "readonly": True},
-            "power_w": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Mode"},
+            "target_c": {"type": "number", "min": 16, "max": 28, "label": "Target temperature"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
+            "power_w": {"type": "number", "readonly": True, "label": "Current power"},
         },
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},

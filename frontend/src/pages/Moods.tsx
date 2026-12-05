@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import { actionHuman, deviceEntries } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -104,6 +105,7 @@ export default function Moods() {
   const { data: manifests } = useQuery({
     queryKey: ['manifests'], queryFn: () => api.get('/devices/manifests'),
   })
+  const devices = useMemo(() => deviceEntries(rooms), [rooms])
 
   const colors: string[] = manifests?.light?.state?.color?.values ?? ['warm_gold']
   const drinks: string[] =
@@ -302,8 +304,7 @@ export default function Moods() {
               <span className="dim">applied ({result.applied.length}):</span>
               {result.applied.map((a: any, i: number) => (
                 <div className="logline" key={i}>
-                  <span className="on">✓</span> {a.device}.{a.action}
-                  <span className="dim"> {JSON.stringify(a.params)}</span>
+                  <span className="on">✓</span> {actionHuman(devices, a)}
                 </div>
               ))}
             </div>
@@ -313,7 +314,7 @@ export default function Moods() {
               <span className="dim">skipped ({result.skipped.length}):</span>
               {result.skipped.map((s: any, i: number) => (
                 <div className="logline" key={i}>
-                  <span className="st-skipped">✗</span> {s.device}.{s.action}
+                  <span className="st-skipped">✗</span> {actionHuman(devices, s)}
                   <span className="dim"> — {englishError(s.errors?.[0], 'Action skipped due to validation or permissions.')}</span>
                 </div>
               ))}

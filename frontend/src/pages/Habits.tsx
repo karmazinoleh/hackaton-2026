@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
+import { useRooms } from '../api/live'
+import { actionsHuman, deviceEntries, DeviceEntry } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -45,6 +47,8 @@ export default function Habits() {
     queryKey: ['habit-summaries'], queryFn: () => api.get('/habits/summaries') })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const { data: snap } = useRooms()
+  const devices: DeviceEntry[] = useMemo(() => deviceEntries(snap), [snap])
 
   const doIt = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true); setNote(null)
@@ -89,7 +93,8 @@ export default function Habits() {
         </div>
       )}
       <div className="habit-grid" style={{ marginBottom: 18 }}>
-        {pending.map((p) => <HabitCard key={p.id} p={p} canAccept={canAccept}
+        {pending.map((p) => <HabitCard key={p.id} p={p} devices={devices}
+          canAccept={canAccept}
           busy={busy}
           onAccept={(as_type) => doIt(
             () => api.post(`/habits/proposals/${p.id}/accept`, { as_type }),
@@ -110,7 +115,7 @@ export default function Habits() {
                 {p.accepted_as && <span className="tag">{p.accepted_as}</span>}
               </div>
               <div className="habit-seq">
-                {(p.pattern?.sequence ?? []).map((s) => `${s.device}.${s.action}`).join(' → ')}
+                {actionsHuman(devices, p.pattern?.sequence ?? [])}
               </div>
             </div>
           ))}
@@ -140,8 +145,8 @@ export default function Habits() {
   )
 }
 
-function HabitCard({ p, canAccept, busy, onAccept, onReject }:
-  { p: Proposal; canAccept: boolean; busy: boolean
+function HabitCard({ p, devices, canAccept, busy, onAccept, onReject }:
+  { p: Proposal; devices: DeviceEntry[]; canAccept: boolean; busy: boolean
     onAccept: (t: 'mandatory' | 'dynamic') => void; onReject: () => void }) {
   const filled = Math.round((p.confidence ?? 0) * 10)
   return (
@@ -156,7 +161,7 @@ function HabitCard({ p, canAccept, busy, onAccept, onReject }:
           <i key={i} className={i < filled ? 'f' : ''} />))}
       </div>
       <div className="habit-seq">
-        {(p.pattern?.sequence ?? []).map((s) => `${s.device}.${s.action}`).join(' → ')}
+        {actionsHuman(devices, p.pattern?.sequence ?? [])}
       </div>
        <div style={{ fontSize: 13, margin: '6px 0' }}>
          {englishError(p.explanation, 'A recurring pattern was detected.')}
