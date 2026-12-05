@@ -470,6 +470,12 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .days { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip.on { border-color: var(--blue); color: var(--text); background: #1c2b47; }
 .modal-actions { display: flex; gap: 8px; margin-top: 6px; }
+
+/* Нативний <dialog> з класом .modal (спільний RuleEditorDialog):
+   сам вигляд — як у div-модалки вище, бекдроп — через ::backdrop. */
+dialog.modal { position: fixed; inset: 0; margin: auto; color: var(--text);
+  max-width: none; max-height: 86vh; z-index: 50; }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.65); }
 .op-outcome { font-size: 15px; }
 .op-outcome b { color: var(--green); }
 .btn.tiny { padding: 3px 10px; font-size: 12.5px; }
