@@ -89,7 +89,7 @@ export default function Reports() {
         {(w?.behavior ?? []).length > 0 && (<>
           <div className="sub-h" style={{ margin: '12px 0 4px' }}>DEVICE USAGE</div>
           <DevBars rows={w.behavior} />
-          <table className="rp-table">
+          <div className="tbl"><table className="rp-table">
             <thead><tr><th>Device</th><th>This week</th><th>Last week</th><th>Δ</th></tr></thead>
             <tbody>
               {w.behavior.map((r: any) => (
@@ -104,7 +104,7 @@ export default function Reports() {
                   </td>
                 </tr>))}
             </tbody>
-          </table>
+          </table></div>
         </>)}
         {(w?.forgotten_devices ?? []).length > 0 && (<>
           <div className="sub-h" style={{ margin: '12px 0 4px' }}>FORGOTTEN DEVICES</div>
@@ -127,7 +127,7 @@ export default function Reports() {
           </div>
         )}
         {(b?.ranking ?? []).length > 0 && <BenchBars rows={b.ranking} />}
-        <table className="rp-table">
+        <div className="tbl"><table className="rp-table">
           <thead><tr>
             <th>Plan</th><th>Provider</th><th>Energy</th><th>Monthly fee</th>
             <th>Total</th><th>Δ vs current</th><th>Monthly estimate</th><th></th>
@@ -148,7 +148,7 @@ export default function Reports() {
                 <td>{!e.is_current && <SwitchBtn planId={e.plan_id} name={e.name} />}</td>
               </tr>))}
           </tbody>
-        </table>
+        </table></div>
         <div className="rp-row" style={{ marginTop: 10 }}>
           <span className="dim">Switching plans immediately recalculates optimizer
             windows (boiler/battery/washer) — POST /economy/switch</span>

@@ -68,6 +68,8 @@ function Shell() {
   const { data: sim } = useSim()
   const { totalW } = useLive()
   const [theme, setTheme] = useState<Theme>(currentTheme())
+  // R5: на вузьких екранах nav (11 табів) ховається за бургером.
+  const [menuOpen, setMenuOpen] = useState(false)
 
   const flipTheme = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
@@ -96,15 +98,15 @@ function Shell() {
       <div className="topbar">
         <h1>
           <Pix name="home" state="on" size={18} />
-          AMBIENT <span className="logo-sub">//</span> SMART HOME
+          AMBIENT <span className="logo-ext">// SMART HOME</span>
         </h1>
         <span className="clock dim">{sim ? String(sim.now).slice(5, 16) : '…'}</span>
-        <span className="badge">×{sim?.speed ?? '—'}</span>
+        <span className="badge hide-sm">×{sim?.speed ?? '—'}</span>
         <span className={`badge${totalW ? ' watts' : ''}`}
           title="Current net power draw of the whole home: the sum of all device loads minus any battery discharge.">
           <span className="form-text">load</span> {totalW != null ? Math.round(totalW) + ' W' : '— W'}
         </span>
-        <span className="badge">
+        <span className="badge hide-sm">
           LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
         </span>
         <button className="logout" title="Toggle theme"
@@ -113,6 +115,9 @@ function Shell() {
             ? <><Pix name="sun" state="warn" size={13} /> Light</>
             : <><Pix name="mood" state="blue" size={13} /> Dark</>}
         </button>
+        <button className="burger" title="Menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((v) => !v)}>☰</button>
         <div className="spacer" />
         <span className="dim">
           {me ? `${englishText(me.display_name)} (${englishRole(me.role)})` : '…'}
@@ -125,9 +130,10 @@ function Shell() {
         <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 
-      <div className="nav">
+      <div className={`nav${menuOpen ? ' open' : ''}`}>
         {tabs.filter((t) => t.if !== false).map((t) => (
           <NavLink key={t.to} to={t.to} end={t.to === '/'}
+            onClick={() => setMenuOpen(false)}
             className={({ isActive }) => (isActive ? 'active' : '')}>
             <Pix name={t.icon} state="text" size={14} className="pix" />
             {t.label}
