@@ -280,7 +280,7 @@ export default function Reports() {
         <div className="tbl"><div className="tbl"><table className="rp-table">
           <thead><tr>
             <th>Plan</th><th>Provider</th><th>Energy</th><th>Monthly fee</th>
-            <th>Total</th><th>Δ vs current</th><th>Monthly estimate</th><th></th>
+            <th>Total</th><th>Δ vs current</th><th>Δ / month if switched</th><th></th>
           </tr></thead>
           <tbody>
             {(b?.ranking ?? []).map((e: any) => (
@@ -643,13 +643,13 @@ function PxBar({ v, v2 }: { v?: number; v2?: number }) {
 type DayDto = { date: string; kwh: number; cost_pln: number; saved_pln: number }
 
 /** Денні бари: акцентний низ = факт, зелений верх = заощадження оптимізатора
- * (повна бара = baseline «без системи»). Y-вісь з цінами (PLN) + сітка —
- * щоб висота бар читалась; лейбл над барою дворядковий (ціна /
- * заощадження), кожен рядок короткий і не залазить на сусідні стовпчики.
+ * (повна бара = baseline «без системи»). Y-вісь з цінами (PLN) + сітка.
+ * Лейбли не перекриваються принципово: над барою — один короткий рядок
+ * «75 PLN», деталі (kWh, +saved) — під віссю, де завжди порожньо.
  * Ширина бари адаптивна: на 30 днів (MONTH) фіксовані 64px не влазять
  * у viewBox 960 — щільний режим (вузькі бари, лейбли коротші). */
 function DayBars({ days }: { days: DayDto[] }) {
-  const W = 960, H = 160, PB = 30, PT = 38, LABEL = 48
+  const W = 960, H = 172, PB = 44, PT = 30, LABEL = 48
   const AXIS = H - PB
   const plotH = AXIS - PT
   const maxVal = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
@@ -702,33 +702,25 @@ function DayBars({ days }: { days: DayDto[] }) {
                     fill="var(--accent)" opacity={0.8} />
               <line x1={x(i)} x2={x(i) + bw} y1={AXIS} y2={AXIS}
                     stroke="var(--line)" strokeWidth={1} />
-              {/* дворядковий лейбл над своєю барою: кожен рядок ≤ 11
-                  символів — не залазить на сусідні стовпчики */}
+              {/* над барою — ОДИН короткий рядок «75 PLN» (~40px, половина
+                  20px при зазорі до сусідньої бари 40px — не залазить);
+                  деталі (kWh, +saved) — під віссю, де завжди порожньо */}
               {noData
                 ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={fs} textAnchor="middle"
                         fill="var(--dim)">—</text>
-                : narrow
-                  ? <text x={x(i) + bw / 2} y={barTop - 5} fontSize={fs}
-                          textAnchor="middle" fill="var(--text)">
-                      {d.cost_pln.toFixed(0)}
-                    </text>
-                  : <>
-                      <text x={x(i) + bw / 2} y={barTop - 15} fontSize={fs}
-                            textAnchor="middle" fill="var(--text)">
-                        {d.cost_pln.toFixed(0)} PLN
-                      </text>
-                      {d.saved_pln > 0 && (
-                        <text x={x(i) + bw / 2} y={barTop - 4} fontSize={fs}
-                              textAnchor="middle" fill="var(--green)">
-                          +{d.saved_pln.toFixed(2)} saved
-                        </text>
-                      )}
-                    </>}
+                : <text x={x(i) + bw / 2} y={barTop - 5} fontSize={fs}
+                        textAnchor="middle" fill="var(--text)">
+                    {d.cost_pln.toFixed(0)} PLN
+                  </text>}
               <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={fs} textAnchor="middle"
                     fill="var(--dim)">{d.date.slice(5)}</text>
               {!narrow && (
                 <text x={x(i) + bw / 2} y={AXIS + 25} fontSize={fs} textAnchor="middle"
                       fill="var(--dim)">{d.kwh.toFixed(1)} kWh</text>
+              )}
+              {!narrow && d.saved_pln > 0 && (
+                <text x={x(i) + bw / 2} y={AXIS + 36} fontSize={fs} textAnchor="middle"
+                      fill="var(--green)">+{d.saved_pln.toFixed(2)} saved</text>
               )}
             </g>
           )
