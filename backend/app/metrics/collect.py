@@ -63,6 +63,17 @@ def weekly_report(db: Session, now: datetime) -> dict:
         for f in (d.digest or {}).get("forgotten_devices", []):
             forgotten.append({"date": d.date, **f})
 
+    # по-денний розріз для бар-графіків у Reports: kWh/вартість факту
+    # + те, що оптимізатор заощадив саме цього дня (baseline дня = факт + saved)
+    days = []
+    for i in range(7):
+        d0 = start + timedelta(days=i)
+        d1 = d0 + timedelta(days=1)
+        tot = daily_totals(db, d0, d1)
+        saved_day = round(sum(s.saved_pln for s in savings if d0 <= s.ts < d1), 2)
+        days.append({"date": d0.date().isoformat(), "kwh": tot["kwh"],
+                     "cost_pln": tot["cost_pln"], "saved_pln": saved_day})
+
     return {
         "period": {"from": start.date().isoformat(), "to": end.date().isoformat()},
         "actual": actual, "baseline_cost_pln": baseline_cost,
@@ -71,4 +82,5 @@ def weekly_report(db: Session, now: datetime) -> dict:
                             "why": s.explanation} for s in savings],
         "behavior": behavior[:8], "forgotten_devices": forgotten,
         "week_over_week": {"kwh_prev": prev_week["kwh"], "kwh_now": actual["kwh"]},
+        "days": days,
     }
