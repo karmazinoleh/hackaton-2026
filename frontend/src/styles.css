@@ -116,8 +116,8 @@ a:hover { color: var(--green); }
 /* ── картки/кнопки/поля (спільна база) ───────────────────────── */
 .card { background: var(--card); border: 2px solid var(--line); padding: 12px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-select, input[type="text"], input:not([type]), input[type="number"],
-input[type="password"], input[type="time"] {
+select,
+input:not([type="checkbox"]):not([type="range"]):not([type="button"]):not([type="submit"]) {
   background: var(--bg-2); color: var(--text); border: 2px solid var(--line);
   padding: 5px 8px; font-family: inherit; font-size: 13px; border-radius: 0; }
 select:focus, input:focus { outline: none; border-color: var(--blue); }

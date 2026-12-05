@@ -39,6 +39,12 @@ class AccessKey(Base):
     key_hint: Mapped[str] = mapped_column(String(8), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # N3 (#32): вікно дії у ВІРТУАЛЬНОМУ часі (демо живе у віртуальному годиннику).
+    # None = ключ постійний (R12-поведінка). Після valid_until ключ анулюється
+    # сам (expired_at, хвилинний sweep у jobs.py), його key-сесії вмирають.
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Permission(Base):
