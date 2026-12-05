@@ -267,7 +267,7 @@ def _deterministic_draft(db: Session, cand: dict) -> dict:
     }
 
 
-def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
+def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict, int]:
     """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback.
 
     Гейт налаштувань дому (prefs.use_llm_descriptions): вимкнено -> одразу
@@ -277,6 +277,7 @@ def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
             dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
             when = {"weekday": "weekdays", "weekend": "weekends"}.get(
                 cand["day_class"], "weekdays and weekends")
+            before = llm.tokens_est
             sug: HabitSuggestion = llm.generate_json(
                 f"The smart home detected a recurring resident action: {dev_list} "
                 f"at {cand['approx_time']} ({when}), for {cand['streak']} consecutive days. "
@@ -305,11 +306,12 @@ def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
             # фіксований стиль: частини моделі -> один шаблон (без частин — з даних)
             explanation = _styled_explanation(db, cand, sug.observation, sug.routine)
             rule_draft["explanation"] = explanation
-            return explanation, sug.confidence, rule_draft
+            return explanation, sug.confidence, rule_draft, \
+                llm.tokens_est - before   # R15: ціна складання пропозиції
         except Exception:
             pass    # LLM офлайн / повернув сміття -> детермінований fallback
     return (_fallback_explanation(db, cand), _det_confidence(cand),
-            _deterministic_draft(db, cand))
+            _deterministic_draft(db, cand), 0)
 
 
 def _refresh_pending(p: HabitProposal, cand: dict) -> None:
@@ -340,14 +342,14 @@ def run_daily_mining(db: Session, llm, now: datetime) -> list[int]:
             if existing.status == "rejected" and existing.rejected_at is not None:
                 if now - existing.rejected_at < timedelta(days=REJECT_COOLDOWN_DAYS):
                     continue    # кулдаун: не нагадуємо N діб
-        explanation, confidence, rule_draft = _compose(llm, cand, db)
+        explanation, confidence, rule_draft, tokens = _compose(llm, cand, db)
         if existing and existing.status == "rejected":
             confidence = min(confidence, 0.5)   # повторна спроба після відхилення
         rule_draft["actions"] = fill_action_defaults(db, rule_draft.get("actions", []))
         p = HabitProposal(
             created=now, pattern=cand, explanation=explanation, confidence=confidence,
             source_days=cand["days"], suggested_rule=rule_draft, status="pending",
-            pattern_key=cand["pattern_key"], day_class=cand["day_class"])
+            pattern_key=cand["pattern_key"], day_class=cand["day_class"], tokens=tokens)
         db.add(p)
         db.flush()
         created.append(p.id)

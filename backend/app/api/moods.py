@@ -38,6 +38,7 @@ class MoodIn(BaseModel):
     description: str = ""
     items: list[MoodItemIn] = []
     origin: str = "user"          # user | ai (дефолтні створює тільки сид)
+    tokens: int = 0               # R15: токени генерації (повертає /moods/generate)
 
 
 class GenerateIn(BaseModel):
@@ -95,7 +96,8 @@ def create_mood(body: MoodIn, request: Request,
     origin = body.origin if body.origin in ("user", "ai") else "user"
     m = Mood(name=body.name, icon=body.icon or "✨", description=body.description,
              items=items, origin=origin, created_by=user.id, is_active=False,
-             created=request.app.state.rt.clock.now())
+             created=request.app.state.rt.clock.now(),
+             tokens=body.tokens if origin == "ai" else 0)
     db.add(m)
     db.commit()
     return {"ok": True, "id": m.id}
@@ -159,11 +161,13 @@ async def generate_mood(body: GenerateIn, request: Request,
     if not rt.llm.available:
         return moods_ai.fallback(body.prompt)
     try:
+        before = rt.llm.tokens_est
         draft: MoodDraft = await asyncio.to_thread(
             rt.llm.generate_json, prompt, MoodDraft)
+        tokens = rt.llm.tokens_est - before   # R15: ціна генерації (фронт передає у POST /moods)
     except Exception:
         return moods_ai.fallback(body.prompt)
     ok, errors, warnings = moods_ai.validate_draft(db, draft)
     return {"source": "ai", "ok": ok, "errors": errors, "warnings": warnings,
             "draft": moods_ai.draft_to_payload(draft),
-            "explanation": draft.explanation}
+            "explanation": draft.explanation, "tokens": tokens}

@@ -170,6 +170,25 @@ def savings_summary(request: Request,
                         "explanation": r.explanation} for r in recent]}
 
 
+@router.get("/reports/ai-decisions")
+def ai_decisions(request: Request, days: int = 7, type: str | None = None,
+                 user: User = Depends(require_perm("module:ai", "read")),
+                 db=Depends(get_db)):
+    """R15: лічильник рішень ШІ + журнал усіх рішень за період.
+
+    Окремий perm module:ai (не finance): прозорість ШІ відкрита мешканцю
+    (Аліса 200), гість — 403. Токени — per-рішення (дельта llm.tokens_est)."""
+    if days < 1 or days > 30:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                  "errors": ["days must be between 1 and 30"]})
+    if type is not None and type not in ("arbitrator", "proposal", "generation"):
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                  "errors": ["type must be one of: "
+                                             "arbitrator, proposal, generation"]})
+    from ..ai.decisions import collect
+    return collect(db, request.app.state.rt.clock.now(), days=days, kind=type)
+
+
 # ---------- календар ----------
 
 @router.get("/calendar/events")

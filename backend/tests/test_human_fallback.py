@@ -114,7 +114,7 @@ def test_llm_descriptions_gate_off_forces_deterministic():
     assert use_llm_descriptions(db) is True          # дефолт — LLM дозволено
     set_llm_descriptions(db, False)
     assert use_llm_descriptions(db) is False
-    explanation, confidence, draft = _compose(_LLMOn(), CAND, db)
+    explanation, confidence, draft, tokens = _compose(_LLMOn(), CAND, db)
     # детермінована гілка: людські назви, сирий id не просочується
     assert "Bathroom Light → Turn off" in explanation
     assert RAW not in explanation
@@ -128,6 +128,7 @@ def test_llm_descriptions_gate_on_uses_llm():
 
     class _LLM:
         available = True
+        tokens_est = 5000
         calls = 0
 
         def generate_json(self, prompt, schema):
@@ -145,7 +146,7 @@ def test_llm_descriptions_gate_on_uses_llm():
                       "context_guard": None, "explanation": "ignored"})
 
     llm = _LLM()
-    explanation, _, draft = _compose(llm, CAND, db)
+    explanation, _, draft, tokens = _compose(llm, CAND, db)
     assert llm.calls == 1
     # ФІКСОВАНИЙ СТИЛЬ: фінальне речення збирає майнер, не модель
     assert explanation == ("We noticed that the bathroom and kitchen lights have "
@@ -167,6 +168,7 @@ def test_llm_explanation_style_survives_missing_parts():
 
     class _LLM:
         available = True
+        tokens_est = 5000
 
         def generate_json(self, prompt, schema):
             return HabitSuggestion(
@@ -177,7 +179,7 @@ def test_llm_explanation_style_survives_missing_parts():
                                    "params": {}} for s in CAND["sequence"]],
                       "context_guard": None, "explanation": ""})
 
-    explanation, _, draft = _compose(_LLM(), CAND, db)
+    explanation, _, draft, tokens = _compose(_LLM(), CAND, db)
     assert explanation.startswith("We noticed that ")
     assert "Bathroom Light" in explanation and RAW not in explanation
     assert explanation.endswith(

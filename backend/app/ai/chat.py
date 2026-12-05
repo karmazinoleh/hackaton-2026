@@ -137,9 +137,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
 
     tool_log: list[dict] = []
     reply = "…"
+    tokens = 0   # R15: сумарна ціна всіх LLM-ходів цієї відповіді
     for step in range(3):
         try:
+            before = rt.llm.tokens_est
             turn: ChatTurn = await asyncio.to_thread(rt.llm.generate_json, prompt, ChatTurn)
+            tokens += rt.llm.tokens_est - before
         except Exception as e:
             import logging
             logging.getLogger("ai.chat").exception("chat LLM call failed")
@@ -172,11 +175,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
             continue
         reply = turn.reply or "Done."
         break
-    _save(db, user, rt, reply, tool_log)
+    _save(db, user, rt, reply, tool_log, tokens)
     return {"reply": reply, "tool_log": tool_log}
 
 
-def _save(db: Session, user: User, rt, reply: str, tool_log: list) -> None:
+def _save(db: Session, user: User, rt, reply: str, tool_log: list,
+          tokens: int = 0) -> None:
     db.add(ChatMessage(user_id=user.id, ts=rt.clock.now(), role="assistant",
-                       content=reply, tool_calls=tool_log))
+                       content=reply, tool_calls=tool_log, tokens=tokens))
     db.commit()
