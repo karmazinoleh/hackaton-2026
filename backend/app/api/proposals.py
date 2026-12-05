@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/proposals", tags=["proposals"])
 def _serialize(p: RuleProposal) -> dict:
     return {"id": p.id, "user_id": p.user_id, "kind": p.kind, "name": p.name,
             "explanation": p.explanation, "operations": p.operations,
-            "status": p.status, "created": p.created}
+            "meta": p.meta, "status": p.status, "created": p.created}
 
 
 def _require_rules_perm(db, user: User) -> None:
@@ -45,6 +45,8 @@ def list_pending(user: User = Depends(get_current_user), db=Depends(get_db)):
 class AcceptIn(BaseModel):
     # необовʼязковий відредагований пакет з модалки; без поля — як запропонував ШІ
     operations: list[dict] | None = None
+    # R7 календар: модалка може відредагувати чернетку події (title/дати/час)
+    meta: dict | None = None
 
 
 @router.post("/{pid}/accept")
@@ -64,15 +66,25 @@ def accept(pid: int, body: AcceptIn, request: Request,
         raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
 
     rt = request.app.state.rt
-    res = apply_operations(db, rt, user, p.name, norm)
+    # R7: пропозиції з календаря компілюються в правила origin='calendar'
+    origin = "calendar" if p.kind == "calendar" else "mode"
+    res = apply_operations(db, rt, user, p.name, norm, origin=origin)
+    if body.meta is not None and isinstance(body.meta, dict):
+        p.meta = {**(p.meta or {}), **body.meta}
     p.status = "accepted"
+    # R7: подія з'являється в місяць-гріді лише при accept (див. planner)
+    event = None
+    if p.kind == "calendar":
+        from ..calendar.planner import finish_accept
+        event = finish_accept(db, rt, p)
     db.commit()
     rt.hub.broadcast_sync("proposal_accepted",
                           {"id": pid, "name": p.name, "by": user.display_name,
+                           "kind": p.kind,
                            "created": len(res["created"]),
                            "updated": len(res["updated"]),
                            "mode_id": res["mode_id"]})
-    return {"ok": True, **res}
+    return {"ok": True, **res, "event": event}
 
 
 @router.post("/{pid}/reject")

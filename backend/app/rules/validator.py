@@ -106,17 +106,39 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         if guard.get("source") not in (None, "manual", "learned", "learning"):
             errors.append("context_guard.source must be manual, learned, or learning")
 
-    # validity: одноразове правило на конкретну дату (календар, чат, режими).
-    # Див. SPEC §6 — {"date": "YYYY-MM-DD"}; рушій тихо ігнорує інші дати.
+    # validity (SPEC §6, розширено R7): {"date": "YYYY-MM-DD"} — одноразове
+    # правило на конкретну дату; {"date_from": "...", "date_to": "..."} —
+    # подія-діапазон (відпустка 10–17 грудня = ОДНЕ правило). Взаємно
+    # ексклюзивні; рушій (engine._valid_today) ігнорує дати поза діапазоном.
     v = rule.get("validity")
     if v:
-        if not isinstance(v, dict) or not v.get("date"):
-            errors.append("validity must be {'date':'YYYY-MM-DD'} or omitted")
+        if not isinstance(v, dict):
+            errors.append("validity must be {'date':'YYYY-MM-DD'} or "
+                          "{'date_from':'...','date_to':'...'} or omitted")
         else:
-            try:
-                datetime.strptime(str(v["date"]), "%Y-%m-%d")
-            except ValueError:
-                errors.append("validity.date is invalid; expected YYYY-MM-DD")
+            has_date, has_range = bool(v.get("date")), bool(v.get("date_from") or v.get("date_to"))
+            if has_date and has_range:
+                errors.append("validity cannot combine 'date' with 'date_from'/'date_to'")
+            elif has_date:
+                try:
+                    datetime.strptime(str(v["date"]), "%Y-%m-%d")
+                except ValueError:
+                    errors.append("validity.date is invalid; expected YYYY-MM-DD")
+            elif has_range:
+                for key in ("date_from", "date_to"):
+                    if not v.get(key):
+                        errors.append(f"validity.{key} is required when using a date range")
+                        continue
+                    try:
+                        datetime.strptime(str(v[key]), "%Y-%m-%d")
+                    except ValueError:
+                        errors.append(f"validity.{key} is invalid; expected YYYY-MM-DD")
+                if v.get("date_from") and v.get("date_to") and \
+                        str(v["date_from"]) > str(v["date_to"]):
+                    errors.append("validity.date_from must not be after validity.date_to")
+            else:
+                errors.append("validity must be {'date':'YYYY-MM-DD'} or "
+                              "{'date_from':'...','date_to':'...'} or omitted")
 
     # дії + RBAC автора
     if not rule.get("actions"):

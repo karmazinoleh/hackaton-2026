@@ -116,7 +116,8 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
     "on_no_answer": "execute"             // нема відповіді до T: execute | skip | arbitrate
   },
   "on_mismatch": "arbitrate",            // arbitrate | skip
-  "validity": {"date": "2026-12-04"},    // calendar-оверайди на конкретну дату
+  "validity": {"date": "2026-12-04"},    // одноразове; АБО {"date_from": "...",
+  // "date_to": "..."} — подія-діапазон (R7: відпустка 10–17 = одне правило)
   "priority": 10, "is_active": true
 }
 ```
@@ -124,7 +125,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 ### Потік виконання (усі кроки без LLM, крім останнього)
 
 1. Кожна віртуальна хвилина: time-тригери через `croniter`, телеметрія-тригери з cooldown 10 хв.
-2. `validity.date` не збігається → тихо ігнорується (одноразові правила).
+2. `validity` не покриває сьогодні (одноразова дата або діапазон `date_from..date_to`, R7) → тихо ігнорується.
 3. **Пре-чек (T−5, тільки dynamic з time-тригером і непорожнім guard):** за
    `pre_check_min` хв до спрацювання guard звіряється з сенсорами; розбіжність →
    `quick_prompts` з `fire_at` + питання в чаті (`rule_executions.status=precheck`).
@@ -173,7 +174,32 @@ POST /api/experimental/generate/text
 
 ## 10. Календар (`app/calendar/`)
 
-`sync_ics` читає `backend/demo/mock_calendar.ics` (сумісно з Google/Apple експортом) у `calendar_events`; job 12:00 для подій без пропозицій створює `calendar_proposals` (детермінована чернетка правила-оверайда на дату події + LLM-пояснення). Прийняття → валідатор → правило `origin='calendar'` з `validity.date`.
+**R7 — головний інструмент планування.** Чат і календар — два входи до ОДНОГО
+proposal-ядра (`rule_proposals`, валідатор, модалка Підтвердити/Скасувати/
+Редагувати — спільний ProposalModal на фронті).
+
+- **Describe-first** (`POST /api/calendar/describe {description}`): одне поле
+  «що за подія» → 1–2 LLM-виклики (схема `CalendarDescribeOut`: подія + пак
+  operations у контракті propose_mode) → `RuleProposal(kind='calendar',
+  meta.event=...)` → WS `proposal_ready`. Fallback при AI-офлайн або двічі
+  невалідному паку — **порожня заготовка** → модалка в ручному режимі
+  («що має статися» з маніфестів + час/дата, без LLM: `POST /calendar/manual`).
+- **Прийняття** — через спільний `POST /api/proposals/{id}/accept` (з
+  відредагованим паком і meta): правила компілюються з `origin='calendar'`
+  (валідатор + RBAC автора на кожну дію), і ЛИШЕ при accept створюється
+  `CalendarEvent(source='user')` з meta пропозиції (reject не лишає сліду в гріді).
+- **Діапазони**: `validity {date_from, date_to}` — одна подія-діапазон = одне
+  правило (рушій `engine._valid_today` пропускає дні поза діапазоном).
+- **Рекурентність**: день тижня в cron (5-те поле), без validity; UI-чіп «Repeat».
+- **Місяць-грід** (`GET /api/calendar/grid?month=`): події всіх джерел
+  (ics/mock/user) з розгортанням діапазонів по днях + оверайди дня (активні
+  правила з validity, що перетинає місяць).
+- **Legacy .ics-шлях** лишився: `sync_ics` читає `backend/demo/mock_calendar.ics`
+  (сумісно з Google/Apple експортом) у `calendar_events` (source=ics); job 12:00
+  для подій на найближчі 24 год створює `calendar_proposals` (детермінована
+  чернетка правила-оверайда на дату події + LLM-пояснення), accept → правило
+  `origin='calendar'` з `validity.date`. RBAC accept/reject —
+  `module:rules create_rule`.
 
 ## 11. Схема БД (SQLite, `app/models.py`)
 
@@ -216,8 +242,8 @@ erDiagram
 | `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
 | `optimizer_plans` | window_start/end, expected_saving_pln, status, explanation | вікна оптимізатора |
 | `chat_messages` | user_id, role, content, tool_calls | чат |
-| `rule_proposals` | user_id, kind(mode/update), name, operations[JSON], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2): пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
-| `calendar_events`, `calendar_proposals` | title/starts_at; proposed_rule, status | .ics + пропозиції |
+| `rule_proposals` | user_id, kind(mode/update/calendar), name, operations[JSON], meta[JSON: event-чернетка R7], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2) і з календаря (R7): один proposal-хаб, пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
+| `calendar_events`, `calendar_proposals` | title/starts_at (source: ics | mock | **user** — R7); proposed_rule, status | .ics + події, створені з UI-календаря, + пропозиції |
 | `moods` | name, icon, items[JSON-слоти], origin(default/user/ai), created_by, is_active, snapshot | настрої дому (див. MOODS_PLAN.md) |
 | `mood_executions` | ts, mood_id, status(executed/partial/restored), applied/skipped[JSON] | доказ активацій/відкатів настроїв |
 | `sim_state` | key/value | персист віртуального часу |
@@ -249,7 +275,10 @@ erDiagram
 | GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
 | POST /habits/run-daily | — | форс-прогін AI-задач дня |
 | GET /savings, GET /reports/weekly | module:finance read | **ізольований модуль** |
-| GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | — | календар |
+| GET /calendar/grid?month=YYYY-MM | — | R7 місяць-грід: події всіх джерел + оверайди дня одним запитом |
+| POST /calendar/describe {description} | module:rules create_rule | R7 describe-first: опис → ШІ → RuleProposal(kind=calendar) (fallback — порожня заготовка) |
+| POST /calendar/manual {title} | module:rules create_rule | R7 ручна порожня заготовка (без LLM) |
+| GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | мутації: module:rules create_rule | календар (.ics + user-події) |
 | GET /sim/time, POST /sim/speed, /sim/skip, /sim/generate_history, /sim/scenario/stay_home, /sim/scenario/leave_early | — | Time Machine |
 | WS /ws | — | snapshot + події дому |
 

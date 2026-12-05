@@ -145,7 +145,8 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
       '[{"op":"create","rule":{"name":"...","type":"mandatory",'
       '"trigger":{"kind":"time","cron":"M H * * DOW"},'
       '"actions":[{"device":"...","action":"...","params":{}}],'
-       '"validity":{"date":"YYYY-MM-DD"} or omitted,'
+       '"validity":{"date":"YYYY-MM-DD"} or {"date_from":"YYYY-MM-DD",'
+       '"date_to":"YYYY-MM-DD"} or omitted,'
       '"explanation":"..."},'
        '"outcome":{"ready_at":"HH:MM","goal":"Hot water ready for the shower"}}, '
       '{"op":"update","rule_id":"...","changes":{"trigger":{...},'
@@ -157,7 +158,9 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
        "is REQUIRED. "
        "Cron field 5 is the weekday (1-5 Mon–Fri, 6 Sat, 0/7 Sun, * every day). "
        "Recurring schedules use the weekday in cron and omit validity; a one-time "
-       "date-specific rule uses validity={'date':...}.",
+       "date-specific rule uses validity={'date':...}; a multi-day event such as a "
+       "vacation uses ONE rule with validity={'date_from':...,'date_to':...} — "
+       "never split a date range into per-day rules.",
       '{"name":"...","explanation":"...","operations":[...]}')
 def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
     from ..rules.proposals import validate_operations
@@ -570,8 +573,8 @@ def t_switch_plan(db: Session, user: User, rt, args: dict) -> dict:
 # ---------- Пропозиції режимів (E2) ----------
 
 @tool("pending_proposals",
-      "Your pending mode/rule proposals from the chat, awaiting review — decide with "
-      "proposal_decide.", "{}")
+      "Your pending mode/rule/calendar proposals (chat or the home calendar), "
+      "awaiting review — decide with proposal_decide.", "{}")
 def t_pending_proposals(db: Session, user: User, rt, args: dict) -> dict:
     rows = (db.query(RuleProposal)
             .filter(RuleProposal.user_id == user.id, RuleProposal.status == "pending")
@@ -607,16 +610,22 @@ def t_proposal_decide(db: Session, user: User, rt, args: dict) -> dict:
     ok, errors, norm = validate_operations(db, user, p.operations)
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors}
-    res = apply_operations(db, rt, user, p.name, norm)
+    origin = "calendar" if p.kind == "calendar" else "mode"
+    res = apply_operations(db, rt, user, p.name, norm, origin=origin)
     p.status = "accepted"
+    event = None
+    if p.kind == "calendar":
+        from ..calendar.planner import finish_accept
+        event = finish_accept(db, rt, p)
     db.commit()
     rt.hub.broadcast_sync("proposal_accepted",
                           {"id": p.id, "name": p.name, "by": user.display_name,
+                           "kind": p.kind,
                            "created": len(res["created"]),
                            "updated": len(res["updated"]),
                            "mode_id": res["mode_id"]})
     return {"ok": True, "created": res["created"], "updated": res["updated"],
-            "mode_id": res["mode_id"]}
+            "mode_id": res["mode_id"], "event": event}
 
 
 # ---------- Керування правилами ----------
