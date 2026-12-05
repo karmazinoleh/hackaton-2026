@@ -60,6 +60,26 @@ class Device(Base):
     state: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class DeviceType(Base):
+    """Імпортований тип девайса через JSON-маніфест (N5, issue #44): той самий
+    формат, що ClassVar manifest у плагінах. Валідація детермінована
+    (devices/manifest_schema.py), фізика — generic (перемикач/сенсор, чесно
+    вказано у physics). Таблиця належить КОРИСТУВАЧУ: сід її не чіпає,
+    типи переживають рестарти і реєструються у REGISTRY на старті
+    (registry.load_imported → generic-клас з ClassVar-маніфестом)."""
+    __tablename__ = "device_types"
+    type_id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    display: Mapped[str] = mapped_column(String(64))
+    icon: Mapped[str] = mapped_column(String(16), default="🔌")
+    physics: Mapped[str] = mapped_column(String(32), default="generic_switch")
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    manifest: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(16), default="import")  # import | llm
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"),
+                                                    nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 # ---------- Телеметрія ----------
 
 class EventLog(Base):

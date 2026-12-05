@@ -10,6 +10,7 @@ import { api, can, DeviceDto, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
 import { useHomeWs } from '../api/ws'
 import { DeviceActions, deviceIsOn } from '../components/DeviceCard'
+import { MoveDeviceSelect } from '../components/DeviceCatalog'
 import { actionHuman, deviceEntries, deviceName, valueLabel } from '../api/labels'
 import { Pix, pixForType } from '../pix'
 import { englishError, englishOptimizerText, englishText } from '../i18n'
@@ -139,6 +140,8 @@ export default function DevicePage() {
   // живі точкові оновлення стану — перечитати події девайса
   useHomeWs((m) => {
     if (m.type === 'device_state' && (m.data as any)?.id === deviceId) refetch()
+    // фізичний переїзд (N5): події/правила девайса живуть у новій кімнаті
+    if (m.type === 'device_moved' && (m.data as any)?.id === deviceId) refetch()
   })
 
   // дата для графіка: now від бекенду + зсув
@@ -221,6 +224,14 @@ export default function DevicePage() {
         </div>
         <div style={{ marginTop: 8 }}>
           <DeviceActions dev={devDto} roomId={devRoomId(rooms, deviceId)} me={me} />
+        </div>
+        {/* N5 (#44 comment): фізично перенесли девайс → застосунок показує
+            його в новій кімнаті (EventLog kind=move, WS device_moved) */}
+        <div className="row" style={{ marginTop: 10, borderTop: '1px solid var(--line)',
+                                      paddingTop: 8 }}>
+          <span className="dim" style={{ fontSize: 12 }}>RELOCATION:</span>
+          <MoveDeviceSelect deviceId={deviceId} currentRoomId={devRoomId(rooms, deviceId)}
+                            rooms={rooms?.rooms} me={me} />
         </div>
       </div>
 

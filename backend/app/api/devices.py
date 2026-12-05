@@ -3,11 +3,102 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ..db import get_db
 from ..devices import manifests, REGISTRY
 from ..devices.base import validate_config_updates
-from ..models import Device, EventLog, User
+from ..devices.inventory import (InventoryError, create_device, engine_attach,
+                                  engine_detach, move_device, remove_device)
+from ..models import Device, EventLog, Room, User
 from ..security.deps import get_current_user
 from ..security.rbac import can_run_action, has_perm
 
 router = APIRouter(prefix="/api", tags=["devices"])
+
+
+def _inv_error(e: InventoryError):
+    if e.errors:
+        return HTTPException(e.status, {"error": "VALIDATION_FAILED", "errors": e.errors})
+    return HTTPException(e.status, e.message)
+
+
+@router.post("/devices")
+def device_create(body: dict, request: Request,
+                  user: User = Depends(get_current_user), db=Depends(get_db)):
+    """N5 рівень 1 «підключення»: вибрав тип з каталогу → назва → кімната.
+    RBAC: control на цільову кімнату (гість без права → 403). Девайс одразу
+    живий: інстанс у рушії, EventLog kind=create, WS device_added."""
+    rt = request.app.state.rt
+    room = db.get(Room, body.get("room_id"))
+    if room is None:
+        raise HTTPException(404, f"room {body.get('room_id')} does not exist")
+    if not has_perm(db, user.id, f"room:{room.id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                  f"permission 'control' for room {room.id}.")
+    try:
+        row = create_device(db, str(body.get("type") or ""),
+                            str(body.get("name") or ""),
+                            room.id, rt.clock.now(), source="user")
+    except InventoryError as e:
+        raise _inv_error(e)
+    engine_attach(rt.engine, row)
+    rt.hub.broadcast_sync("device_added", {"id": row.id, "name": row.name,
+                                           "type": row.type, "room_id": row.room_id,
+                                           "by": user.display_name})
+    return {"ok": True, "id": row.id, "name": row.name, "type": row.type,
+            "room_id": row.room_id}
+
+
+@router.post("/devices/{device_id}/move")
+def device_move(device_id: str, body: dict, request: Request,
+                user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Фізичне переміщення девайса (коментар #44): «переніс удома» →
+    застосунок одразу показує його в новій кімнаті. Два рубежі RBAC:
+    control на девайс І control на цільову кімнату."""
+    rt = request.app.state.rt
+    to_room = body.get("room_id")
+    if to_room is None:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                   "errors": ["room_id: target room is required"]})
+    dev = db.query(Device).get(device_id)
+    if dev is not None and not has_perm(db, user.id, f"device:{device_id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                  f"permission 'control' for '{device_id}'.")
+    target = db.get(Room, to_room)
+    if target is None:
+        raise HTTPException(404, f"room {to_room} does not exist")
+    if not has_perm(db, user.id, f"room:{target.id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                  f"permission 'control' for room {target.id}.")
+    try:
+        row, old_room = move_device(db, device_id, target, rt.clock.now(),
+                                    source="user")
+    except InventoryError as e:
+        raise _inv_error(e)
+    inst = rt.engine.devices.get(device_id)
+    if inst is not None:
+        inst.room_id = row.room_id
+    rt.hub.broadcast_sync("device_moved", {"id": device_id, "name": row.name,
+                                           "from_room": old_room,
+                                           "to_room": row.room_id,
+                                           "by": user.display_name})
+    return {"ok": True, "id": device_id, "room_id": row.room_id}
+
+
+@router.delete("/devices/{device_id}")
+def device_delete(device_id: str, request: Request,
+                  user: User = Depends(get_current_user), db=Depends(get_db)):
+    """Відключити девайс від дому. RBAC: owner або control на девайс;
+    активні правила, що посилаються на нього, блокують видалення (409)."""
+    rt = request.app.state.rt
+    if user.role != "owner" and \
+            not has_perm(db, user.id, f"device:{device_id}", "control"):
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' cannot remove "
+                                  f"'{device_id}'.")
+    try:
+        row = remove_device(db, device_id, rt.clock.now(), source="user")
+    except InventoryError as e:
+        raise _inv_error(e)
+    engine_detach(rt.engine, device_id)
+    rt.hub.broadcast_sync("device_removed", {"id": device_id, "name": row.name,
+                                            "by": user.display_name})
+    return {"ok": True, "id": device_id}
 
 
 @router.get("/rooms")

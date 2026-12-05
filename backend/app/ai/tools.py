@@ -62,6 +62,50 @@ def t_control(db: Session, user: User, rt, args: dict) -> dict:
     return {"ok": True, "state": res}
 
 
+@tool("move_device",
+      "Track a physical relocation: the user says they MOVED a device to another "
+      "room (e.g. 'I moved the heater to the bedroom'); update the home so the "
+      "device shows in that room. Requires control permission on both the device "
+      "and the target room. Find ids with list_devices; the room is its name or id.",
+      '{"device_id":"heater_living","room":"Bedroom"}')
+def t_move_device(db: Session, user: User, rt, args: dict) -> dict:
+    from ..devices.inventory import InventoryError, move_device
+    from ..models import Device as Dev, Room
+    row = db.query(Dev).get(args.get("device_id"))
+    if not row:
+        return {"error": "device not found"}
+    if not has_perm(db, user.id, f"device:{row.id}", "control"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot move {row.id}."}
+    ref = args.get("room")
+    room = None
+    if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+        room = db.get(Room, int(ref))
+    if room is None:
+        name = str(ref or "").strip().lower()
+        rooms = db.query(Room).all()
+        room = next((r for r in rooms if r.name.lower() == name), None) \
+            or next((r for r in rooms if name in r.name.lower()), None)
+    if room is None:
+        return {"error": f"room '{ref}' not found",
+                "rooms": [r.name for r in db.query(Room).all()]}
+    if not has_perm(db, user.id, f"room:{room.id}", "control"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          f"permission 'control' for room {room.name}."}
+    try:
+        row, old_room = move_device(db, row.id, room, rt.clock.now(), source="user")
+    except InventoryError as e:
+        return {"error": e.message}
+    inst = rt.engine.devices.get(row.id)
+    if inst is not None:
+        inst.room_id = row.room_id
+    rt.hub.broadcast_sync("device_moved", {"id": row.id, "name": row.name,
+                                           "from_room": old_room,
+                                           "to_room": row.room_id,
+                                           "by": user.display_name})
+    return {"ok": True, "device": row.name, "now_in_room": room.name,
+            "note": "The app now shows the device in its new room."}
+
+
 @tool("create_rule",
       "Create an automation rule. Once created, it runs deterministically without AI. Format: "
       '{"rule":{"name":"...","type":"mandatory|dynamic",'

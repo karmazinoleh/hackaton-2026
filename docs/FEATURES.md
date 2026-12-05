@@ -647,3 +647,61 @@ Turn off at 23:00 every day, for 3 consecutive days.»; підсумки: «Devi
 on: Living Room Light, TV Outlet»; accept → правило origin=habit з людськими
 name/explanation.
 
+
+### N5. Імпорт/підключення девайсів: каталог + імпорт типу через JSON-маніфест (P1; issue #44)
+
+«Розумний дім», у який можна підключати СВОЇ девайси без коду — рушій/валідатор/
+чат/правила працюють з новими типами **без жодних змін** (усі йдуть через
+REGISTRY + manifest, як і вбудовані плагіни).
+
+**Три рівні механізму:**
+1. **Каталог** — `GET /api/device-types`: усі типи REGISTRY (вбудовані +
+   імпортовані) з кількістю підключених інстансів. Підключити девайс =
+   `POST /api/devices {type, name, room_id}` (RBAC: `control` на кімнату;
+   девайс одразу живий: інстанс у рушії, EventLog `kind=create`, WS
+   `device_added`).
+2. **Імпорт типу через JSON-маніфест** — `POST /api/device-types/import`
+   (owner): формат = `ClassVar manifest` плагінів. Валідація ДЕТЕРМІНОВАНА
+   (`app/devices/manifest_schema.py`, свідомо окрема від ai/schemas): форма
+   полів · дублікат type_id (вбудовані + імпортовані) · **посилання
+   actions→state** (`set_<field>` пише лише в існуюче поле state, тип
+   параметра = тип поля) · telemetry/defaults.config посилаються на наявні
+   ключі. Невалідний → 422 `VALIDATION_FAILED` + errors[] людською мовою.
+   Тип зберігається в `device_types` (БД) → `registry.make_dynamic_class`
+   генерує клас з ClassVar-маніфестом → усі споживачі бачать його одразу.
+   Фізика — чесна generic-заглушка (`app/devices/generic.py`):
+   `generic_switch` (power/power_w = watts_on|standby_w + set_<field>) або
+   `generic_sensor` (статичні значення) — і маніфест це прямо говорить.
+   `DELETE /api/device-types/{id}` — лише імпортовані, лише без інстансів.
+3. **LLM-помічник** — `POST /api/device-types/generate {description}`
+   (owner): «опиши пристрій своїми словами» → `llm.generate_json(DeviceTypeDraft)`
+   → ЧЕРНЕТКА (не зберігається!) → фронт показує превью → підтвердження
+   йде через той самий `/import`. LLM офлайн → 503 `LLM_UNAVAILABLE` +
+   `fallback:"manual"` — ручна JSON-форма працює повністю (правило №1).
+
+**Фізичне переміщення (коментар #44):** «переніс девайс у іншу кімнату» →
+`POST /api/devices/{id}/move {room_id}` (RBAC: control на девайс І на цільову
+кімнату; EventLog `kind=move` з from/to; WS `device_moved`; живий інстанс
+рушія оновлює room_id) + чат-тул `move_device` («I moved the heater to the
+bedroom» → той самий шлях). Відключення: `DELETE /api/devices/{id}` (owner
+або control; активні правила, що посилаються на девайс, блокують видалення 409).
+
+**Фронт:** `components/DeviceCatalog.tsx` — `AddDeviceModal` (тип → назва →
+кімната), `ImportTypeModal` (таби Describe (AI) / JSON manifest + upload
+.json), `MoveDeviceSelect` на сторінці девайса; WS-події `device_added /
+device_moved / device_removed / device_type_imported / device_type_removed`
+інвалідують кеші без refetch-кнопок.
+
+**Сид/персистентність:** `device_types` — дані користувача, сід її не чіпає;
+`load_imported(db)` у lifespan (до старту рушія) → типи переживають рестарти,
+вбудовані типи ніколи не перетираються.
+
+**AC (перевірено живим смоуком, LLM офлайн):**
+- валідний маніфест → тип у каталозі, девайс додається в кімнату, керується
+  через `POST /devices/{id}/action` (`turn_on` → `power_w`), правило на нього
+  проходить `/api/rules/validate` (галюцинована дія `grill` відсікається);
+- невалідний маніфест → 422 `VALIDATION_FAILED` з переліком полів; дублікат
+  `type_id` → «already exists»; гість → 403 на import і на move;
+- LLM офлайн → 503 + fallback:manual, ручний JSON-імпорт працює повністю;
+- рестарт бекенда (без rm БД) → імпортований тип і його девайс на місці,
+  керування працює; `rm smarthome.db` → чистий старт, сід не ламаєється.

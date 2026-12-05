@@ -8,8 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
 from . import mcp_server as mcp_mod
-from .api import (auth, chat, devices, economy, fridge, insights, moods,
-                  proposals, reports, rules, sim)
+from .api import (auth, chat, device_types, devices, economy, fridge, insights,
+                  moods, proposals, reports, rules, sim)
 from .api import settings as settings_api
 from .api import device_insights
 from .config import settings
@@ -33,6 +33,10 @@ async def lifespan(app: FastAPI):
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
         seed_mod.seed_food(db)      # ідемпотентно: каталог QR-продуктів (A6)
         seed_mod.seed_moods(db)     # ідемпотентно: 5 дефолтних настроїв (A6)
+        # N5: імпортовані типи девайсів КОРИСТУВАЧА -> REGISTRY до старту рушія
+        # (таблиця device_types сидом не перетирається — типи переживають рестарти)
+        from .devices.registry import load_imported
+        load_imported(db)
     finally:
         db.close()
     rt = Runtime()
@@ -72,6 +76,7 @@ async def ws_endpoint(ws: WebSocket):
 
 app.include_router(auth.router)
 app.include_router(devices.router)
+app.include_router(device_types.router)
 app.include_router(device_insights.router)
 app.include_router(rules.router)
 app.include_router(chat.router)
