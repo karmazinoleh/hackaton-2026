@@ -122,11 +122,15 @@ function Shell() {
         <span className="dim">
           {me ? `${englishText(me.display_name)} (${englishRole(me.role)})` : '…'}
         </span>
-        <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
-          {(users ?? []).map((u: any) => (
-            <option key={u.id} value={u.id}>{englishText(u.display_name)}</option>
-          ))}
-        </select>
+        {/* R12: key-сесія прив'язана до профілю — селектор користувачів приховано,
+            а спроба attach на боці API все одно повертає 403 */}
+        {me?.session_kind !== 'key' && (
+          <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
+            {(users ?? []).map((u: any) => (
+              <option key={u.id} value={u.id}>{englishText(u.display_name)}</option>
+            ))}
+          </select>
+        )}
         <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 

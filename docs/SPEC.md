@@ -134,6 +134,11 @@ POST /api/experimental/generate/text
 - **Три рубежі**: (1) API-dep `require_perm` (403 до бізнес-логіки); (2) валідатор правил (не впустить правило з девайсами поза правами автора); (3) чат: system-prompt містить лише дозволені девайси/дії, а кожен tool-handler перевіряє право ще раз — галюцинація виклику забороненого інструмента відбивається бекендом, модель чесно пояснює відмову.
 - Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня).
 - Auth демо: заголовок `X-User-Id` (перемикач у шапці UI). Задача E3 — замінити на токени.
+- **R12, сесії (`security/tokens.py`)**: bearer-сесії мають тип — `admin`
+  (демо-оператор, attach до будь-якого акаунта) · `password` (профіль з
+  логіном) · `key` (вхід за ключем доступу, **прив'язана** до профілю: attach
+  → 403, селектор у UI приховано). TTL 12 год реального часу + revocation
+  list. Нові профілі — owner-only через Access (CRUD + ключі, див. FEATURES R12).
 
 ## 9. Оптимізатор (`app/optimizer/`)
 
@@ -150,6 +155,7 @@ POST /api/experimental/generate/text
 ```mermaid
 erDiagram
     USER ||--o{ PERMISSION : granted
+    USER ||--o{ ACCESS_KEY : issued
     USER ||--o{ RULE : creates
     USER ||--o{ CHAT_MESSAGE : writes
     ROOM ||--o{ DEVICE : contains
@@ -166,7 +172,8 @@ erDiagram
 
 | Таблиця | Ключові поля | Призначення |
 |---|---|---|
-| `users` | name, display_name, role(owner/member/guest) | мешканці |
+| `users` | name, display_name, role(owner/member/guest), login?, password_hash? (R12: профілі з входом паролем) | мешканці |
+| `access_keys` (R12) | user_id, key_hash, key_hint, revoked_at | ключі доступу: показ один раз, у БД лише хеш; ревокація з Access |
 | `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
 | `homes`, `rooms` | name | один дім, 5 кімнат |
 | `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
@@ -193,7 +200,10 @@ erDiagram
 
 | Метод, шлях | Право | Призначення |
 |---|---|---|
-| GET /auth/users, /auth/me | — | список користувачів, свої права |
+| GET /auth/users, /auth/me | — | список користувачів, свої права (+ session_kind) |
+| POST /auth/login | — | вхід: admin / логін+пароль профілю / ключ доступу (R12) |
+| POST /auth/users, DELETE /auth/users/{id} | owner | створення/видалення профілів (R12; ключ — в одній відповіді) |
+| GET /auth/keys, POST /auth/keys/revoke | owner | список ключів і ревокація одним кліком (R12) |
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан |
