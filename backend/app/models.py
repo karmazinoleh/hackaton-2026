@@ -20,6 +20,25 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(64))
     display_name: Mapped[str] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(16), default="member")  # owner | member | guest
+    # R12: профіль може мати власний логін для входу паролем (у сид-юзерів — None,
+    # вони «підключаються» з admin-сесії через attach, як і раніше).
+    login: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+
+class AccessKey(Base):
+    """R12: унікальний ключ доступу до профілю (вхід без пароля і без логіна).
+
+    У БД зберігається ЛИШЕ хеш — сам ключ показують власнику один раз при
+    створенні ( або ротації ). key_hint — останні 4 символи для списку в UI.
+    """
+    __tablename__ = "access_keys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    key_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    key_hint: Mapped[str] = mapped_column(String(8), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Permission(Base):

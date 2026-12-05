@@ -379,6 +379,19 @@ def seed_all(db) -> None:
     db.commit()
 
 
+def ensure_r12_columns(engine) -> None:
+    """R12: додати нові колонки users у СТАРІ демо-БД (create_all не додає
+    колонки до існуючих таблиць). Ідемпотентно — дивиться PRAGMA table_info."""
+    from sqlalchemy import text
+    from .models import User
+    wanted = {"login": "VARCHAR(64)", "password_hash": "VARCHAR(256)"}
+    with engine.begin() as conn:
+        existing = [row[1] for row in conn.execute(text("PRAGMA table_info(users)"))]
+        for col, ddl in wanted.items():
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
+
+
 def localize_legacy_demo_data(db) -> None:
     """Translate built-in demo records in databases created by older versions.
 
