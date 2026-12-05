@@ -1,0 +1,57 @@
+# Повний lock робочого демо-оточення (знято pip freeze з перевіреного .venv).
+#
+# Встановлення (єдиний відтворюваний шлях, див. коментар у requirements.txt):
+#     python3.12 -m venv .venv
+#     .venv/bin/pip install --no-deps -r requirements.lock
+#
+# ЧОМУ --no-deps: прямі піни requirements.txt свідомо «не узгоджені» з
+# метаданими залежностей — mcp 1.30 декларує pydantic>=2.11, а
+# sse-starlette 3.7 тягне starlette 1.x (ламає fastapi 0.115 — інцидент
+# 2026-12-05, пін starlette 0.41.3). Сучасний pip-резолвер відмовляється
+# ставити такий набір (ResolutionImpossible), хоча фактично він працює.
+# Тому CI (і всі нові машини) ставлять точний снимок робочого оточення
+# без резолвера.
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+croniter==6.0.0
+cryptography==51.0.1
+fastapi==0.115.6
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.18.0
+httptools==0.9.0
+httpx==0.28.1
+httpx-sse==0.4.3
+icalendar==6.1.0
+idna==3.21
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+mcp==1.30.0
+opentelemetry-api==1.46.1
+pycparser==3.12
+pydantic==2.10.4
+pydantic-settings==2.7.0
+pydantic_core==2.27.2
+PyJWT==2.15.1
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+python-multipart==0.0.34
+pytz==2026.6
+PyYAML==6.0.4
+referencing==0.37.0
+rpds-py==2026.9.1
+SQLAlchemy==2.0.36
+sse-starlette==3.7.1
+starlette==0.41.3
+truststore==0.10.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvicorn==0.34.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.4

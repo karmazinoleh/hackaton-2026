@@ -1,0 +1,13 @@
+# Never bake secrets or local state into the image
+.env
+*.db
+smarthome.db
+
+# Local Python artifacts
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Not needed inside the container
+tests/
