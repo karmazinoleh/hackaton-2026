@@ -78,12 +78,14 @@ export default function Habits() {
             ▶ GENERATE 3 DAYS OF HISTORY
           </button>
         )}
-        <button className="btn" disabled={busy}
-          onClick={() => doIt(() => api.post('/habits/run-daily', {}),
-            'AI day completed: digest + habits + optimizer + calendar.')}>
-          ⟲ RUN AI DAY
-        </button>
-        <span className="dim">Demo flow: history → AI day → proposals below</span>
+        {canSim && (
+          <button className="btn" disabled={busy}
+            onClick={() => doIt(() => api.post('/habits/run-daily', {}),
+              'AI day completed: digest + habits + optimizer + calendar.')}>
+            ⟲ RUN AI DAY
+          </button>
+        )}
+        {canSim && <span className="dim">Demo flow: history → AI day → proposals below</span>}
       </div>
       {note && <div className={note.startsWith('✓') ? 'ok-note' : 'err-list'} style={{ marginBottom: 10 }}>{note}</div>}
 
