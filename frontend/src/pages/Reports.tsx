@@ -609,14 +609,21 @@ function PxBar({ v, v2 }: { v?: number; v2?: number }) {
 
 type DayDto = { date: string; kwh: number; cost_pln: number; saved_pln: number }
 
-/** 7 денних барів: сірий верх = baseline «без системи» (факт + заощадження
- * оптимізатора), акцентний низ = факт. Довжина бари — вартість, PLN. */
+/** Денні бари: сірий верх = baseline «без системи» (факт + заощадження
+ * оптимізатора), акцентний низ = факт. Довжина бари — вартість, PLN.
+ * Ширина бари адаптивна: на 30 днів (MONTH) фіксовані 64px не влазять
+ * у viewBox 960 — щільний режим (вузькі бари, лейбли коротші). */
 function DayBars({ days }: { days: DayDto[] }) {
   const W = 960, H = 130, AXIS = 96
+  const gap = 8
+  const bw = Math.min(64, (W - gap * (days.length + 1)) / Math.max(days.length, 1))
+  const narrow = bw < 48          // 30 днів: лейбли без деталей, шрифт менший
+  const total = days.length * bw + (days.length + 1) * gap
+  const x0 = (W - total) / 2 + gap
+  const x = (i: number) => x0 + i * (bw + gap)
   const max = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
-  const bw = 64, gap = (W - days.length * bw) / (days.length + 1)
-  const x = (i: number) => gap + i * (bw + gap)
   const h = (v: number) => (v / max) * 72
+  const fs = narrow ? 8.5 : 10
   return (
     <div style={{ marginTop: 10 }}>
       <div className="rp-row dim" style={{ fontSize: 11 }}>
@@ -628,7 +635,7 @@ function DayBars({ days }: { days: DayDto[] }) {
         {days.map((d, i) => {
           // заощадження оптимізатора — переносення навантаження на дешеві
           // години (0.2–0.5 PLN/день проти витрат 36–115 PLN): у масштабі
-          // графика це частка пікселя, тож непорожньому saved — мін. 3px
+          // графіка це частка пікселя, тож непорожньому saved — мін. 3px
           const hAct = h(d.cost_pln)
           const hSav = d.saved_pln > 0 ? Math.max(h(d.saved_pln), 3) : 0
           const noData = d.kwh === 0 && d.cost_pln === 0 && d.saved_pln === 0
@@ -641,16 +648,18 @@ function DayBars({ days }: { days: DayDto[] }) {
               <line x1={x(i)} x2={x(i) + bw} y1={AXIS} y2={AXIS}
                     stroke="var(--line)" strokeWidth={1} />
               {noData
-                ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={10} textAnchor="middle"
+                ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={fs} textAnchor="middle"
                         fill="var(--dim)">—</text>
-                : <text x={x(i) + bw / 2} y={AXIS - hAct - hSav - 4} fontSize={10}
+                : <text x={x(i) + bw / 2} y={AXIS - hAct - hSav - 4} fontSize={fs}
                         textAnchor="middle" fill="var(--text)">
-                    {d.cost_pln.toFixed(0)} PLN{d.saved_pln > 0
+                    {d.cost_pln.toFixed(0)} PLN{!narrow && d.saved_pln > 0
                       ? <tspan fill="var(--green)"> · +{d.saved_pln.toFixed(2)} saved</tspan>
                       : null}
                   </text>}
-              <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={10} textAnchor="middle"
-                    fill="var(--dim)">{d.date.slice(5)} · {d.kwh.toFixed(1)} kWh</text>
+              <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={fs} textAnchor="middle"
+                    fill="var(--dim)">
+                {narrow ? d.date.slice(5) : `${d.date.slice(5)} · ${d.kwh.toFixed(1)} kWh`}
+              </text>
             </g>
           )
         })}
