@@ -116,8 +116,8 @@ a:hover { color: var(--green); }
 /* ── картки/кнопки/поля (спільна база) ───────────────────────── */
 .card { background: var(--card); border: 2px solid var(--line); padding: 12px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-select, input[type="text"], input:not([type]), input[type="number"],
-input[type="password"], input[type="time"] {
+select,
+input:not([type="checkbox"]):not([type="range"]):not([type="button"]):not([type="submit"]) {
   background: var(--bg-2); color: var(--text); border: 2px solid var(--line);
   padding: 5px 8px; font-family: inherit; font-size: 13px; border-radius: 0; }
 select:focus, input:focus { outline: none; border-color: var(--blue); }
@@ -503,6 +503,11 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .days { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip.on { border-color: var(--blue); color: var(--text); background: #1c2b47; }
 .modal-actions { display: flex; gap: 8px; margin-top: 6px; }
+/* Нативний <dialog> з класом .modal (спільний RuleEditorDialog):
+   сам вигляд — як у div-модалки вище, бекдроп — через ::backdrop. */
+dialog.modal { position: fixed; inset: 0; margin: auto; color: var(--text);
+  max-width: none; max-height: 86vh; z-index: 50; }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.65); }
 .op-outcome { font-size: calc(15px * var(--hw-scale)); }
 .op-outcome b { color: var(--green); }
 /* issue #49: чіп «🔥 Heat to …°C» — у 1.5× */

@@ -905,3 +905,69 @@ device_moved / device_removed / device_type_imported / device_type_removed`
 - LLM офлайн → 503 + fallback:manual, ручний JSON-імпорт працює повністю;
 - рестарт бекенда (без rm БД) → імпортований тип і його девайс на місці,
   керування працює; `rm smarthome.db` → чистий старт, сід не ламаєється.
+---
+
+### N3. Гостьовий QR-ключ із таймером самознищення (розвиток R12, P1) — issue #32
+
+**Мета:** друг приходить полити квіти / клінінг / няня — власник у Access
+створює профіль із **вікном дії** («дійсний лише сьогодні 14:00–17:00»), людина
+заходить за QR/ключем в один клік, а після вікна ключ **самознищується**:
+анулюється сам, його сесія вмирає. Соціальна корисність + бізнес-потенціал.
+
+**Рішення:**
+- Вікно — у **віртуальному** часі (`rt.clock.now()`): демо живе у віртуальному
+  годиннику, тож вікно теж віртуальне (узгоджено в issue). `valid_from/
+  valid_until` — naive datetimes; обидва одразу або жодного (без вікна =
+  постійний ключ R12, поведінка не змінюється).
+- Вхід чесний і в дві сторони: **до вікна** — «This access key is not active
+  yet — it becomes valid at …»; **після вікна** — «This access key has
+  expired — it was valid until …» («ключ прострочений» за AC).
+- **Самознищення** — хвилинний детермінований sweep у `jobs.py::_key_sweep`
+  (у fast — кожні 10 хв: 43k тіків 30-денного skip не прощають
+  кожнохвилинний DB-sweep, CI-поріг тесту), тож sim skip / generate_history
+  чесно гинуть ключі: `expired_at = valid_until` (ТОЧНА межа вікна, не час
+  sweep-а) → `tokens.revoke_by_key_id()` (усі живі key-сесії вмирають) →
+  WS `key_expired {keys:[…]}`. Чистий алгоритм —
+  `security/keys.py::expire_due_keys(db, now)` (ідемпотентний).
+- **Смерть сесії**: наступний запит key-сесії → 401 → `client.ts` повертає
+  на логін (існуючий шлях); проактивно LiveProvider ловить `key_expired` і
+  для власної key-сесії одразу clearToken+reload. Швидкий TTL 12 год
+  реального часу не змінено (це інтерактивна сесія, а не домен).
+- **Журнал рішень R15**: самознищення = запис типу `system`
+  (`subtype=key_expired`, decided_by=`system`, tokens=0): profile, вікно,
+  key_hint, outcome «key annulled (window over)…». Ручний Revoke у журнал НЕ
+  пишемо (узгоджено: це не рішення AI).
+- **QR**: одноразова картка ключа рендерить QR (`qrcode.react`, SVG, офлайн)
+  + Copy як фолбек. У БД, як і раніше, лише хеш.
+
+**Backend:**
+- `models.py`: `AccessKey.valid_from/valid_until/expired_at`;
+  `seed.py::ensure_n3_columns` (ідемпотентне лікування старих БД) у lifespan.
+- `api/auth.py`: `UserCreate.valid_from/valid_until` (ISO «YYYY-MM-DDTHH:MM»)
+  + `parse_valid_window` (422 VALIDATION_FAILED людською); `login()` звіряє
+  вікно з віртуальним часом; `GET /auth/keys` віддає `valid_from/valid_until/
+  expired_at/status(scheduled|active|expired|revoked)/seconds_left` відносно
+  віртуального now; revoke пише `revoked_at` у віртуальному часі.
+- `jobs.py`: sweep щохвилини (і в fast); WS-подія `key_expired`.
+- `ai/decisions.py`: тип `system` у TYPES; `/reports/ai-decisions` приймає
+  `type=system`.
+
+**Frontend (EN-тексти, pixel-terminal):**
+- `Access.tsx`: чекбокс «Time-limited key» + date/from/until (дата дефолтом
+  = сьогодні за віртуальним часом); колонка Validity з каундауном
+  (CountLeft: база = WS tick sim.now, інтерполяція реальними секундами);
+  бейджі SCHEDULED / ACTIVE · ⏳ / EXPIRED · self-destructed / REVOKED;
+  QR на одноразовій картці; демо-сценарій у блоці внизу сторінки.
+- `live.tsx`: `key_expired` → invalidate `['keys']` + смерть власної сесії.
+- `Reports.tsx`: чіп SYSTEM + лейбл/колір у журналі рішень.
+
+**Тести:** `backend/tests/test_n3_key_window.py` — 13 тестів: валідація вікна
+(обидва поля/порядок/формат), вхід у вікні/до/після, статуси payload з
+каундауном, чистий sweep (ідемпотентність, скипи scheduled/permanent/revoked),
+Jobs.on_minute у fast, запис у журнал рішень. Уся решта suite зелена (149).
+
+**Смоук-кейс (демо):** Access → CREATE PROFILE «Cleaner» (guest) з вікном
+сьогодні now+30 → now+90 → QR/ключ → вихід → Login (Access key) → у профілі
+→ Owner: ACCESS KEYS показує ⏳ каундаун → /sim skip 120 хв → сесія гостя
+померла (на логіні), рядок ключа «EXPIRED · self-destructed», повторний вхід
+→ «has expired», у /reports → AI decisions → SYSTEM — запис самознищення.

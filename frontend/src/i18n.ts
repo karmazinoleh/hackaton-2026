@@ -93,6 +93,24 @@ export function englishError(value: unknown, fallback: string): string {
   return /[\u0400-\u04FF]/.test(text) ? fallback : text
 }
 
+// Розгортання помилки API у людський текст: string detail (401/403/404) ·
+// VALIDATION_FAILED {detail:{errors[]}} (конвенція проєкту) ·
+// pydantic 422 {detail:[{msg}]} · {errors[]} старого шейпу.
+export function apiErrorText(e: unknown, fallback: string): string {
+  const d = (e as any)?.data
+  const detail = d?.detail
+  const errors = Array.isArray(detail)
+    ? detail.map((x: any) => x?.msg ?? String(x)).join('; ')
+    : Array.isArray(detail?.errors)
+      ? detail.errors.join('; ')
+      : Array.isArray(d?.errors)
+        ? d.errors.join('; ')
+        : null
+  if (errors) return englishError(errors, fallback)
+  if (typeof detail === 'string') return englishError(detail, fallback)
+  return fallback
+}
+
 export function englishPrompt(value: unknown): string {
   if (typeof value !== 'string') return String(value ?? '')
   const precheck = value.match(/^Правило «(.+)» спрацює о ([\d:]+)\. Типовий контекст \((.*)\) не збігається з поточним \((.*)\)\. Виконати все одно\?$/)
