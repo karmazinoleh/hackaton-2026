@@ -101,7 +101,7 @@ class LLMClient:
             except (ValidationError, ValueError) as e:
                 last_err = e
                 p = (prompt + "\n\nYOUR PREVIOUS RESPONSE WAS INVALID JSON: "
-                     f"{_extract_json(text)[:400]}\nERROR: {e}\n"
+                     f"{str(_extract_json(text))[:400]}\nERROR: {e}\n"
                      "Return ONLY corrected valid JSON, with no explanation.")
         raise last_err
 

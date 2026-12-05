@@ -72,9 +72,21 @@ class RulesEngine:
             db.close()
 
     def _valid_today(self, rule: Rule, now: datetime) -> bool:
+        # SPEC §6 (розширено R7): {"date": "YYYY-MM-DD"} — одноразове правило
+        # на конкретну дату; {"date_from": ..., "date_to": ...} — подія-діапазон
+        # (одна відпустка = одне правило). Без validity — безстрокове.
         v = rule.validity or {}
         d = v.get("date")
-        return (not d) or d == now.date().isoformat()
+        if d:
+            return d == now.date().isoformat()
+        dfrom, dto = v.get("date_from"), v.get("date_to")
+        if dfrom or dto:
+            today = now.date().isoformat()
+            if dfrom and today < str(dfrom):
+                return False
+            if dto and today > str(dto):
+                return False
+        return True
 
     # ---------- спрацювання ----------
     async def _fire(self, db: Session, rule: Rule, now: datetime, fast: bool) -> None:

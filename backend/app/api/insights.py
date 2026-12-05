@@ -3,13 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ..db import get_db
-from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
-                       Rule, SavingsLog, User)
+from ..models import (DailySummary, HabitProposal, Rule, SavingsLog, User)
 from ..metrics.collect import weekly_report
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
 from ..security.rbac import has_perm
-
 router = APIRouter(prefix="/api", tags=["insights"])
 
 
@@ -134,52 +132,5 @@ def weekly(request: Request,
 
 
 # ---------- календар ----------
-
-@router.get("/calendar/events")
-def calendar_events(db=Depends(get_db)):
-    rows = db.query(CalendarEvent).order_by(CalendarEvent.starts_at).limit(30).all()
-    return [{"id": e.id, "title": e.title, "starts_at": e.starts_at,
-             "ends_at": e.ends_at} for e in rows]
-
-
-@router.get("/calendar/proposals")
-def calendar_proposals(db=Depends(get_db)):
-    rows = (db.query(CalendarProposal)
-            .order_by(CalendarProposal.id.desc()).limit(20).all())
-    return [{"id": p.id, "explanation": p.explanation, "proposed_rule": p.proposed_rule,
-             "status": p.status, "event_id": p.event_id} for p in rows]
-
-
-@router.post("/calendar/proposals/{pid}/accept")
-def accept_calendar(pid: int, request: Request,
-                    user: User = Depends(get_current_user), db=Depends(get_db)):
-    p = db.get(CalendarProposal, pid)
-    if not p or p.status != "pending":
-        raise HTTPException(404, "proposal not pending")
-    from ..rules.validator import fill_action_defaults
-    draft = dict(p.proposed_rule)
-    draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
-    ok, errors = validate_rule(db, draft, user)
-    if not ok:
-        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
-    import re, time
-    rid = re.sub(r"[^a-z0-9]+", "_", draft["name"].lower()).strip("_")[:40] or "cal"
-    rule = Rule(id=f"cal_{rid}_{int(time.time() * 1000) % 100000}",
-                name=draft["name"], type=draft.get("type", "dynamic"),
-                origin="calendar", created_by=user.id,
-                trigger=draft.get("trigger", {}), conditions=[],
-                actions=draft.get("actions", []), context_guard=None,
-                validity=draft.get("validity"), explanation=draft.get("explanation", ""))
-    db.add(rule)
-    p.status = "accepted"
-    db.commit()
-    return {"ok": True, "rule_id": rule.id}
-
-
-@router.post("/calendar/proposals/{pid}/reject")
-def reject_calendar(pid: int, db=Depends(get_db)):
-    p = db.get(CalendarProposal, pid)
-    if p:
-        p.status = "rejected"
-        db.commit()
-    return {"ok": True}
+# R7: календарні ендпоінти (грід, describe-first, manual, accept/reject)
+# переїхали в app/api/calendar.py — там і місяць-грід, і явний RBAC мутацій.

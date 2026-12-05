@@ -267,6 +267,10 @@ class RuleProposal(Base):
     explanation: Mapped[str] = mapped_column(String(512), default="")
     operations: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    # R7 календар: чернетка події, з якої створена пропозиція ({"event": {
+    #   "title": ..., "date"/"date_from"/"date_to": "YYYY-MM-DD", "time": "HH:MM"}}).
+    # CalendarEvent(source='user') створюється лише при accept пропозиції.
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class CalendarEvent(Base):
@@ -275,7 +279,7 @@ class CalendarEvent(Base):
     title: Mapped[str] = mapped_column(String(256))
     starts_at: Mapped[datetime] = mapped_column(DateTime)
     ends_at: Mapped[datetime] = mapped_column(DateTime)
-    source: Mapped[str] = mapped_column(String(16), default="ics")  # ics | mock
+    source: Mapped[str] = mapped_column(String(16), default="ics")  # ics | mock | user
 
 
 class CalendarProposal(Base):
