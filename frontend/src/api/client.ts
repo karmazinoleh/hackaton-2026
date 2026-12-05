@@ -86,6 +86,7 @@ export interface MeDto {
     finance: boolean
     rules: boolean
     moods: boolean
+    sim: boolean
   }
 }
 

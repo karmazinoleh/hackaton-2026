@@ -41,6 +41,8 @@ function cronShort(cron: string): string {
 export default function Habits() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const canAccept = can(me, 'module:rules', 'create_rule')
+  // issue #50: генерація історії — фіча симуляції (промотування часу)
+  const canSim = !!me?.permissions.sim
   const { data: proposals, refetch } = useQuery<Proposal[]>({
     queryKey: ['habits'], queryFn: () => api.get('/habits/proposals') })
   const { data: summaries, refetch: refetchSum } = useQuery<any>({
@@ -69,11 +71,13 @@ export default function Habits() {
       <div className="sec-title">══════ <b>HABIT MINER</b> ══════</div>
 
       <div className="rule-ctrl" style={{ marginBottom: 12 }}>
-        <button className="btn" disabled={busy}
-          onClick={() => doIt(() => api.post('/sim/generate_history', { days: 3 }),
-            'Generated 3 days of history (LLM jobs skipped).')}>
-          ▶ GENERATE 3 DAYS OF HISTORY
-        </button>
+        {canSim && (
+          <button className="btn" disabled={busy}
+            onClick={() => doIt(() => api.post('/sim/generate_history', { days: 3 }),
+              'Generated 3 days of history (LLM jobs skipped).')}>
+            ▶ GENERATE 3 DAYS OF HISTORY
+          </button>
+        )}
         <button className="btn" disabled={busy}
           onClick={() => doIt(() => api.post('/habits/run-daily', {}),
             'AI day completed: digest + habits + optimizer + calendar.')}>

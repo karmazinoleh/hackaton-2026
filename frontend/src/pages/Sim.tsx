@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { api } from '../api/client'
+import { useQuery } from '@tanstack/react-query'
+import { api, MeDto } from '../api/client'
 import { useSim } from '../api/live'
 
 // ── TIME MACHINE (FE0: переїхала з Dashboard у окрему сторінку) ──
@@ -7,8 +8,26 @@ import { useSim } from '../api/live'
 // leave_early). Під час fast-промотування LLM-задачі скипаються.
 
 export default function Sim() {
+  const { data: me } = useQuery<MeDto>({
+    queryKey: ['me'], queryFn: () => api.get('/auth/me'),
+  })
   const { data: sim, refetch } = useSim()
   const [busy, setBusy] = useState(false)
+
+  // issue #50: симуляція — фіча демо, без права module:sim сторінка недоступна
+  // (бекенд і так відповідає 403 на кожну мутацію часу).
+  if (me && !me.permissions.sim) {
+    return (
+      <div>
+        <div className="sec-title">══════ <b>TIME MACHINE</b> ══════</div>
+        <div className="card dim">
+          Time Machine is a demo/simulation feature and is not available for
+          your profile. Ask the home Owner to grant the “Simulation &amp; demo
+          controls” module on the Access page.
+        </div>
+      </div>
+    )
+  }
 
   const post = async (path: string, body: unknown = {}) => {
     setBusy(true)

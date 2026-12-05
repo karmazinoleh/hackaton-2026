@@ -34,7 +34,7 @@ def test_seed_grants_mirror_presets():
     from app.seed import seed_all
     db = _db()
     seed_all(db)
-    for uid, role in ((1, "owner"), (2, "member"), (3, "guest")):
+    for uid, role in ((1, "owner"), (2, "member"), (3, "guest"), (4, "full")):
         expected = {res: acts for res, acts in ROLE_PRESETS[role]}
         assert _grants(db, uid) == expected, f"seed != пресет для id={uid} ({role})"
 
@@ -68,6 +68,22 @@ def test_preset_replaces_all_previous_grants_and_role():
     assert not has_perm(db, u.id, "device:door_hall", "unlock")
 
 
+def test_full_preset_all_rights_without_sim():
+    """issue #50: профіль Typical User — усі права, але БЕЗ module:sim."""
+    db = _db()
+    u = _user(db, 1, "full")
+    apply_preset(db, u, "full")
+    db.flush()
+    for room_id in range(1, 6):
+        assert has_perm(db, u.id, f"room:{room_id}", "control")
+        assert has_perm(db, u.id, f"room:{room_id}", "read")
+    assert has_perm(db, u.id, "module:finance", "read")
+    assert has_perm(db, u.id, "module:rules", "create_rule")
+    assert has_perm(db, u.id, "module:moods", "control")
+    assert not has_perm(db, u.id, "module:sim", "control"), \
+        "профіль без симуляції не має отримувати module:sim"
+
+
 def test_switch_presets_changes_access_immediately():
     """Демо-кейс E3: role change -> права змінюються без жодного рестарту."""
     db = _db()
@@ -99,7 +115,7 @@ def test_matrix_payload_lists_users_resources_presets():
     assert kinds["module:finance"] == "module"
     assert m["users"][0]["grants"] == [{"resource": "room:5",
                                         "actions": ["read", "control"]}]
-    assert set(m["presets"]) == {"owner", "member", "guest"}
+    assert set(m["presets"]) == {"owner", "member", "guest", "full"}
     assert "unlock" in m["actions"]
 
 
