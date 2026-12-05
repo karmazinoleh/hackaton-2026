@@ -80,6 +80,7 @@ def test_full_preset_all_rights_without_sim():
     assert has_perm(db, u.id, "module:finance", "read")
     assert has_perm(db, u.id, "module:rules", "create_rule")
     assert has_perm(db, u.id, "module:moods", "control")
+    assert has_perm(db, u.id, "module:ai", "read")
     assert not has_perm(db, u.id, "module:sim", "control"), \
         "профіль без симуляції не має отримувати module:sim"
 

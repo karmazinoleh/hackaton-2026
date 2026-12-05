@@ -19,12 +19,28 @@ export default function Reports() {
     retry: false })
   const bench = useQuery<any>({ queryKey: ['benchmark'], queryFn: () => api.get('/economy/benchmark'),
     retry: false })
+  // R15: журнал рішень ШІ — окремий perm module:ai (не finance): Аліса бачить блок,
+  // фінансові — 403. Це прозорість «Invisible AI», а не гроші.
+  const aiDec = useQuery<any>({ queryKey: ['ai-decisions'],
+    queryFn: () => api.get('/reports/ai-decisions?days=7'), retry: false })
+
+  // E4-порт: мульті-періодне overview (день/тиждень/місяць) + профіль доби.
+  // habits/analytics — НЕ фінанси: 200 для всіх (детерміновано, 0 токенів).
+  const [range, setRange] = useState<1 | 7 | 30>(7)
+  const overview = useQuery<any>({ queryKey: ['reports-overview', range],
+    queryFn: () => api.get(`/reports/overview?days=${range}`), retry: false })
+  const profile = useQuery<any>({ queryKey: ['reports-profile'],
+    queryFn: () => api.get('/reports/profile'), retry: false })
+  const habits = useQuery<any>({ queryKey: ['habits-analytics'],
+    queryFn: () => api.get('/habits/analytics'), retry: false })
 
   const denied = savings.error || weekly.error || bench.error
 
   if (denied) return (
     <div>
       <div className="sec-title">══════ <b>ECONOMY</b> ══════</div>
+      {/* R15: журнал рішень ШІ доступний і без фінансів (module:ai ≠ module:finance) */}
+      <AiDecisionsBlock data={aiDec.data} error={!!aiDec.error} />
       <div className="deny-screen">
         <Pix name="warning" state="red" size={22} />
         <div>
@@ -41,10 +57,72 @@ export default function Reports() {
   const w = weekly.data
   const b = bench.data
   const s = savings.data
+  const o = overview.data
+  const p = profile.data
 
   return (
     <div>
       <div className="sec-title">══════ <b>HOME ECONOMY</b> ══════</div>
+
+      {/* R15: лічильник + журнал рішень ШІ (видимий за окремим perm module:ai) */}
+      <AiDecisionsBlock data={aiDec.data} error={!!aiDec.error} />
+
+      {/* мульті-періодне overview: День/Тиждень/Місяць + піки + зсув (AC E4) */}
+      <div className="rp-block">
+        <h3>OVERVIEW · LAST {o?.period?.days ?? range} DAYS</h3>
+        <div className="rp-row" style={{ gap: 6 }}>
+          {([1, 7, 30] as const).map((d) => (
+            <button key={d} className={`btn ghost tiny ${range === d ? 'is-active' : ''}`}
+                    onClick={() => setRange(d)}>
+              {d === 1 ? 'DAY' : d === 7 ? 'WEEK' : 'MONTH'}
+            </button>
+          ))}
+        </div>
+        <div className="rp-row" style={{ marginTop: 10 }}>
+          <span><b>{o?.actual?.kwh ?? '—'} kWh</b>
+            <span className="dim"> · prev {o?.prev?.kwh ?? '—'}</span></span>
+          <span><b>{o?.actual?.cost_pln ?? '—'} PLN</b></span>
+          <span style={{ color: 'var(--green)' }}>system saved {o?.savings?.total_pln ?? 0} PLN
+            ({o?.savings?.total_kwh ?? 0} kWh)</span>
+          <span className="dim">baseline without optimization: {o?.baseline_cost_pln ?? '—'} PLN</span>
+        </div>
+        <div className="rp-row">
+          <span className="dim">Peak consumption:</span>
+          <span>{o?.peak?.this_period_h != null ? `${o.peak.this_period_h}:00` : '—'}</span>
+          <span className="dim">vs prev {o?.peak?.prev_period_h != null ? `${o.peak.prev_period_h}:00` : '—'}</span>
+          <span style={{ color: 'var(--accent)' }}>shift {fmtShift(o?.peak?.shift_h)}</span>
+        </div>
+        {(o?.per_day ?? []).length > 0 && <DayBars days={o.per_day} />}
+        {(o?.forgotten_devices ?? []).length > 0 && (<>
+          <div className="sub-h" style={{ margin: '12px 0 4px' }}>FORGOTTEN DEVICES</div>
+          {(o.forgotten_devices ?? []).map((f: any, i: number) => (
+            <div key={i} className="rp-row">
+              <span className="dim">{f.date}</span>
+              <span>{f.device_id ?? f.device ?? '?'}</span>
+              <span className="grow dim">{englishError(f.note ?? f.reason, 'Device left on.')}</span>
+            </div>))}
+        </>)}
+      </div>
+
+      {/* профіль доби: 24 годинні кроки, дешевий тариф — зелений (E4) */}
+      {p && (
+        <div className="rp-block">
+          <h3>DAILY PROFILE · {p.date}</h3>
+          <ProfileBars hours={p.hours ?? []} bands={p.price_bands ?? []}
+                       peakHour={p.peak_hour} />
+          <div className="rp-row" style={{ marginTop: 8 }}>
+            <span className="dim">Tariff bands (cheapest = green):</span>
+            {(p.price_bands ?? []).map((bd: any, i: number) => {
+              const cheapest = Math.min(...(p.price_bands ?? []).map((x: any) => x.price))
+              return (
+                <span key={i} style={{ color: bd.price === cheapest ? 'var(--green)' : undefined }}>
+                  {fmtMin(bd.starts_min)}–{fmtMin(bd.ends_min)} · {bd.price} PLN
+                </span>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* заощаджене оптимізатором (live: WS savings тости теж прилітають) */}
       <div className="rp-block">
@@ -83,13 +161,21 @@ export default function Reports() {
             {w?.week_over_week?.kwh_prev ?? 0} → {w?.week_over_week?.kwh_now ?? 0} kWh
           </span>
         </div>
+        {w?.peak && (
+          <div className="rp-row">
+            <span className="dim">Peak hour:</span>
+            <span>{w.peak.this_week_h != null ? `${w.peak.this_week_h}:00` : '—'}</span>
+            <span className="dim">last week {w.peak.prev_week_h != null ? `${w.peak.prev_week_h}:00` : '—'}</span>
+            <span style={{ color: 'var(--accent)' }}>shift {fmtShift(w.peak.shift_h)}</span>
+          </div>
+        )}
         {(w?.days ?? []).length > 0 && (
           <DayBars days={w.days} />
         )}
         {(w?.behavior ?? []).length > 0 && (<>
           <div className="sub-h" style={{ margin: '12px 0 4px' }}>DEVICE USAGE</div>
           <DevBars rows={w.behavior} />
-          <table className="rp-table">
+          <div className="tbl"><div className="tbl"><table className="rp-table">
             <thead><tr><th>Device</th><th>This week</th><th>Last week</th><th>Δ</th></tr></thead>
             <tbody>
               {w.behavior.map((r: any) => (
@@ -104,7 +190,7 @@ export default function Reports() {
                   </td>
                 </tr>))}
             </tbody>
-          </table>
+          </table></div></div>
         </>)}
         {(w?.forgotten_devices ?? []).length > 0 && (<>
           <div className="sub-h" style={{ margin: '12px 0 4px' }}>FORGOTTEN DEVICES</div>
@@ -117,6 +203,66 @@ export default function Reports() {
         </>)}
       </div>
 
+      {/* поведінка мешканців: детермінована аналітика звич (200 для всіх, 0 токенів) */}
+      {habits.data && (
+        <div className="rp-block">
+          <h3>HOUSEHOLD HABITS · LAST {habits.data.window_days} DAYS
+            <span className="dim"> · deterministic, no LLM</span></h3>
+          {(habits.data.top_actions ?? []).length > 0 ? (
+            <div className="tbl"><table className="rp-table">
+              <thead><tr>
+                <th>Device</th><th>Action</th><th>Count</th><th>Days</th>
+                <th>Weekday</th><th>Weekend</th>
+              </tr></thead>
+              <tbody>
+                {habits.data.top_actions.map((r: any, i: number) => (
+                  <tr key={i}>
+                    <td>{englishText(r.device)}</td>
+                    <td>{r.action}</td>
+                    <td>{r.count}</td>
+                    <td className="dim">{r.days}</td>
+                    <td>{r.weekday}</td>
+                    <td>{r.weekend}</td>
+                  </tr>))}
+              </tbody>
+            </table></div>
+          ) : <div className="dim">No actions logged in this window.</div>}
+          <div className="rp-row" style={{ marginTop: 10 }}>
+            <span className="dim">Water draws:</span>
+            <span>{habits.data.water_draws?.count ?? 0}
+              <span className="dim"> ({habits.data.water_draws?.liters ?? 0} L)</span></span>
+            <span className="dim">Presence:</span>
+            {Object.entries(habits.data.presence ?? {}).map(([k, v]) => (
+              <span key={k}>{k}: <b>{v as number}</b></span>))}
+          </div>
+          <div className="rp-row">
+            <span className="dim">Habit proposals:</span>
+            <span style={{ color: 'var(--accent)' }}>
+              {habits.data.proposals?.pending ?? 0} pending</span>
+            <span style={{ color: 'var(--green)' }}>
+              {habits.data.proposals?.accepted ?? 0} accepted</span>
+            <span className="dim">{habits.data.proposals?.rejected ?? 0} rejected</span>
+          </div>
+          {(habits.data.habit_rules ?? []).length > 0 && (<>
+            <div className="sub-h" style={{ margin: '12px 0 4px' }}>RULES BORN FROM HABITS</div>
+            <div className="tbl"><table className="rp-table">
+              <thead><tr><th>Rule</th><th>Type</th><th>Active</th>
+                <th>Executed</th><th>Skipped</th></tr></thead>
+              <tbody>
+                {habits.data.habit_rules.map((r: any) => (
+                  <tr key={r.id}>
+                    <td>{englishText(r.name)}</td>
+                    <td className="dim">{r.type}</td>
+                    <td>{r.is_active ? '●' : '○'}</td>
+                    <td style={{ color: 'var(--green)' }}>{r.executed}</td>
+                    <td className="dim">{r.skipped}</td>
+                  </tr>))}
+              </tbody>
+            </table></div>
+          </>)}
+        </div>
+      )}
+
       {/* бенчмарк тарифних планів: перерахунок факту за кожен план */}
       <div className="rp-block">
         <h3>ENERGY PLAN BENCHMARK · {b?.kwh_total ?? '—'} kWh over {b?.period?.days} days</h3>
@@ -127,7 +273,7 @@ export default function Reports() {
           </div>
         )}
         {(b?.ranking ?? []).length > 0 && <BenchBars rows={b.ranking} />}
-        <table className="rp-table">
+        <div className="tbl"><div className="tbl"><table className="rp-table">
           <thead><tr>
             <th>Plan</th><th>Provider</th><th>Energy</th><th>Monthly fee</th>
             <th>Total</th><th>Δ vs current</th><th>Monthly estimate</th><th></th>
@@ -148,7 +294,7 @@ export default function Reports() {
                 <td>{!e.is_current && <SwitchBtn planId={e.plan_id} name={e.name} />}</td>
               </tr>))}
           </tbody>
-        </table>
+        </table></div></div>
         <div className="rp-row" style={{ marginTop: 10 }}>
           <span className="dim">Switching plans immediately recalculates optimizer
             windows (boiler/battery/washer) — POST /economy/switch</span>
@@ -169,6 +315,58 @@ function SwitchBtn({ planId, name }: { planId: number; name: string }) {
       setBusy(true)
       try { await api.post('/economy/switch', { plan_id: planId }) } finally { setBusy(false) }
     }}>Switch to {name.split(' ')[0]}</button>
+  )
+}
+
+// ── E4-порт: форматери + профіль доби ──────────────────────────────
+
+/** Людською про зсув піку: «+2h later» / «−3h earlier» / «unchanged» / «—». */
+function fmtShift(s: number | null | undefined): string {
+  if (s == null) return '—'
+  if (s === 0) return 'unchanged'
+  return s > 0 ? `+${s}h later` : `${s}h earlier`
+}
+
+/** Хвилини доби → «HH:MM» (для підписів смуг тарифу). */
+function fmtMin(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+}
+
+type BandDto = { starts_min: number; ends_min: number; price: number }
+type HourDto = { hour: number; kwh: number; cost_pln: number }
+
+/** Профіль доби (E4): бар = kWh години. Години найдешевшої смуги тарифу —
+ * зелені (туди оптимізатор і зсунув навантаження), пікова година —
+ * червона обводка. Власний SVG у стилі pg-curve, без залежностей. */
+function ProfileBars({ hours, bands, peakHour }:
+                     { hours: HourDto[]; bands: BandDto[]; peakHour: number | null }) {
+  const W = 960, H = 150, AXIS = 116, BW = 30
+  const gap = (W - hours.length * BW) / (hours.length + 1)
+  const max = Math.max(...hours.map((h) => h.kwh), 0.01)
+  const cheapest = bands.length ? Math.min(...bands.map((b) => b.price)) : null
+  const inCheapest = (hour: number) => cheapest != null && bands.some(
+    (b) => b.price === cheapest && b.starts_min <= hour * 60 && hour * 60 < b.ends_min)
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
+      {hours.map((h) => {
+        const x = gap + h.hour * (BW + gap)
+        const bh = Math.max((h.kwh / max) * (AXIS - 20), 0)
+        const cheap = inCheapest(h.hour)
+        return (
+          <g key={h.hour}>
+            <rect x={x} y={AXIS - bh} width={BW} height={Math.max(bh, 0.5)}
+                  fill={cheap ? 'var(--green)' : 'var(--accent)'}
+                  opacity={h.kwh > 0 ? 0.85 : 0.3}
+                  stroke={h.hour === peakHour ? 'var(--red)' : 'none'} strokeWidth={1.5} />
+            {h.hour % 3 === 0 && (
+              <text x={x + BW / 2} y={AXIS + 14} fontSize={9} textAnchor="middle"
+                    fill="var(--dim)">{String(h.hour).padStart(2, '0')}</text>
+            )}
+          </g>
+        )
+      })}
+      <line x1={0} x2={W} y1={AXIS} y2={AXIS} stroke="var(--line)" strokeWidth={1} />
+    </svg>
   )
 }
 
@@ -304,5 +502,106 @@ function BenchBars({ rows }: { rows: RankDto[] }) {
         )
       })}
     </svg>
+  )
+}
+
+// ── R15: AI DECISIONS — лічильник + журнал рішень ШІ ────────────────
+
+type AiDecisionDto = {
+  ts: string; type: 'arbitrator' | 'proposal' | 'generation'; subtype: string
+  title: string; input: any; outcome: string; tokens: number
+  decided_by: string; ref_id: number
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  arbitrator: 'ARBITRATOR', proposal: 'PROPOSAL', generation: 'GENERATION' }
+const TYPE_COLOR: Record<string, string> = {
+  arbitrator: 'var(--accent)', proposal: 'var(--green)', generation: 'var(--dim)' }
+
+function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
+  const [filter, setFilter] = useState<string>('all')
+  const [openRef, setOpenRef] = useState<string | null>(null)
+
+  if (error) return (
+    <div className="rp-block">
+      <h3>AI DECISIONS</h3>
+      <div className="rp-row dim" style={{ color: 'var(--dim)' }}>
+        ACCESS_DENIED: module:ai — the AI decision journal is not available for this
+        profile (RBAC demo, not an error).
+      </div>
+    </div>
+  )
+  if (!data) return null
+
+  const c = data.counter
+  const rows: AiDecisionDto[] = (data.decisions ?? [])
+    .filter((d: AiDecisionDto) => filter === 'all' || d.type === filter)
+  const chips = [
+    { key: 'all', label: `ALL ${c.total}` },
+    { key: 'arbitrator', label: `ARBITRATOR ${c.by_type.arbitrator}` },
+    { key: 'proposal', label: `PROPOSALS ${c.by_type.proposal}` },
+    { key: 'generation', label: `GENERATIONS ${c.by_type.generation}` },
+  ]
+
+  return (
+    <div className="rp-block">
+      <h3>AI DECISIONS · LAST {data.period.days} DAYS</h3>
+      {/* лічильник: «дім ухвалив N рішень, з них M — з AI, за X токенів» */}
+      <div className="rp-row" style={{ alignItems: 'baseline' }}>
+        <span className="big-money">{c.total}</span>
+        <span className="dim">decisions made</span>
+        <span>· <b style={{ color: 'var(--accent)' }}>{c.ai}</b> <span className="dim">by AI</span></span>
+        <span>· <b>{c.tokens}</b> <span className="dim">tokens est.</span></span>
+        <span className="dim">fallback/default: {(c.by_decider.fallback ?? 0)
+          + (c.by_decider.default ?? 0)}</span>
+      </div>
+      <div className="rp-row" style={{ gap: 8, marginTop: 4 }}>
+        {chips.map((ch) => (
+          <button key={ch.key} onClick={() => setFilter(ch.key)}
+            className={filter === ch.key ? 'btn' : 'btn ghost'}
+            style={{ fontSize: 12, padding: '2px 10px' }}>
+            {ch.label}
+          </button>
+        ))}
+      </div>
+
+      {rows.length === 0 && <div className="dim">No AI decisions yet — generate history
+        on the Time page, use the chat, or wait for a dynamic rule arbitration.</div>}
+
+      {rows.map((d) => {
+        const key = `${d.type}-${d.ref_id}`
+        const open = openRef === key
+        return (
+          <div key={key} onClick={() => setOpenRef(open ? null : key)}
+            style={{ cursor: 'pointer', borderBottom: '1px solid var(--line)',
+                     padding: '6px 0' }}>
+            <div className="rp-row">
+              <span className="dim" style={{ minWidth: 108 }}>
+                {String(d.ts).slice(5, 16).replace('T', ' ')}
+              </span>
+              <span style={{ color: TYPE_COLOR[d.type], fontSize: 11, minWidth: 96 }}>
+                {TYPE_LABEL[d.type]}
+              </span>
+              <span className="grow">{d.title}</span>
+              <span className="dim">{d.outcome}</span>
+              <span className="dim" style={{ minWidth: 64, textAlign: 'right' }}>
+                {d.tokens > 0 ? `${d.tokens} tok` : '—'}
+              </span>
+            </div>
+            {open && (
+              <div style={{ margin: '6px 0 4px 116px', fontSize: 12 }}>
+                <div className="sub-h" style={{ margin: '4px 0' }}>
+                  INPUT SIGNALS · OUTCOME: {d.outcome.toUpperCase()} · BY: {d.decided_by.toUpperCase()}
+                </div>
+                <pre className="pg-curve" style={{ whiteSpace: 'pre-wrap',
+                  background: 'var(--bg-2)', padding: '6px 8px', fontSize: 11 }}>
+                  {JSON.stringify(d.input, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }

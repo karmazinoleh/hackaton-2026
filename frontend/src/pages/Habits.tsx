@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
-import { actionsHuman, deviceEntries, DeviceEntry } from '../api/labels'
+import { actionsHuman, deviceEntries, DeviceEntry, humanizeDeviceActionText } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -41,8 +41,11 @@ function cronShort(cron: string): string {
 export default function Habits() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const canAccept = can(me, 'module:rules', 'create_rule')
-  // issue #50: генерація історії — фіча симуляції (промотування часу)
+  // issue #50: генерація історії / прогін AI-дня — фічі симуляції (демо-керування)
   const canSim = !!me?.permissions.sim
+  const isOwner = me?.role === 'owner'
+  const { data: settings, refetch: refetchSettings } = useQuery<{ llm_descriptions: boolean }>({
+    queryKey: ['settings'], queryFn: () => api.get('/settings') })
   const { data: proposals, refetch } = useQuery<Proposal[]>({
     queryKey: ['habits'], queryFn: () => api.get('/habits/proposals') })
   const { data: summaries, refetch: refetchSum } = useQuery<any>({
@@ -57,7 +60,7 @@ export default function Habits() {
     try {
       await fn()
       setNote('✓ ' + msg)
-      refetch(); refetchSum()
+      refetch(); refetchSum(); refetchSettings()
     } catch (e: any) {
       setNote('✗ ' + englishError(e?.data?.detail ?? e?.message, 'The operation failed.'))
     } finally { setBusy(false) }
@@ -85,6 +88,21 @@ export default function Habits() {
             ⟲ RUN AI DAY
           </button>
         )}
+        <button
+          className={`btn ${settings?.llm_descriptions ? 'ghost' : 'is-active'}`}
+          style={{ fontSize: 11 }}
+          title={isOwner
+            ? 'LLM descriptions: explanations and daily summaries are written by the model (≈1 call per item). Deterministic: human-readable template text, 0 tokens.'
+            : 'Only the Owner can change this setting.'}
+          disabled={busy || !isOwner}
+          onClick={() => doIt(
+            () => api.put('/settings', { llm_descriptions: !settings?.llm_descriptions }),
+            settings?.llm_descriptions
+              ? 'LLM descriptions OFF → deterministic template text (0 tokens).'
+              : 'LLM descriptions ON → the model writes explanations.')}>
+          AI DESCRIPTIONS: {settings?.llm_descriptions ? '🤖 LLM' : '⌨️ DETERMINISTIC'}
+        </button>
+        {!isOwner && <span className="dim">owner only</span>}
         {canSim && <span className="dim">Demo flow: history → AI day → proposals below</span>}
       </div>
       {note && <div className={note.startsWith('✓') ? 'ok-note' : 'err-list'} style={{ marginBottom: 10 }}>{note}</div>}
@@ -133,6 +151,7 @@ export default function Habits() {
         <div className="row" style={{ marginBottom: 10 }}>
           <span className="badge">AI calls: {summaries.ai_stats.calls ?? 0}</span>
           <span className="badge">~{summaries.ai_stats.tokens_est ?? 0} tokens</span>
+          <span className="badge">descriptions: {summaries.llm_descriptions === false ? 'template (0 tokens)' : 'LLM'}</span>
           {summaries.ai_stats.available === false && (
             <span className="badge" style={{ color: 'var(--amber)' }}>AI offline → fallback</span>)}
         </div>
@@ -144,7 +163,7 @@ export default function Habits() {
       {(summaries?.days ?? []).map((d: any) => (
         <div key={d.date} className="summary-item">
           <div className="d">{d.date}</div>
-          <div className="t">{d.text || '—'}</div>
+          <div className="t">{humanizeDeviceActionText(d.text, devices) || '—'}</div>
         </div>
       ))}
     </div>
@@ -170,7 +189,8 @@ function HabitCard({ p, devices, canAccept, busy, onAccept, onReject }:
         {actionsHuman(devices, p.pattern?.sequence ?? [])}
       </div>
        <div style={{ fontSize: 13, margin: '6px 0' }}>
-         {englishError(p.explanation, 'A recurring pattern was detected.')}
+         {englishError(humanizeDeviceActionText(p.explanation, devices),
+           'A recurring pattern was detected.')}
        </div>
       {(p.pattern?.days ?? []).length > 0 && (
         <div className="dim" style={{ fontSize: 11.5 }}>

@@ -1,22 +1,28 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, roomEn } from '../api/client'
 import { useRooms } from '../api/live'
 import { deviceIsOn, deviceStateText, DeviceActions } from '../components/DeviceCard'
+import { TYPE_LABELS } from '../api/labels'
 import { pixPath, pixForType, Pix } from '../pix'
 import type { PixState } from '../pix'
 import { englishText } from '../i18n'
 
-// ── ПЛАН КВАРТИРИ (FE1) ────────────────────────────────────────────
+// ── ПЛАН КВАРТИРИ (FE1, R6+R10) ────────────────────────────────────
 // Геометрія — з БД: rooms.plan_rect (сітка 16×12) + devices.plan_pos
 // (клітинки відносно кімнати). Клік на кімнату → /rooms/:id,
 // клік на девайс → поповер швидких дій з маніфеста. Live — точкові
 // WS-патчі кешу ['rooms'], без refetch снапшота.
+// R6+R10 (#22): збільшені CELL/ICON + svg width:100% (скейл під
+// контейнер) і кастомний hover-тултіп замість нативного <title>
+// (браузерний зʼявляється ~1с — не вписується в AC «< 300 мс»).
 
 const GW = 16, GH = 12
-const CELL = 34
-const ICON = 20              // піксель-іконка девайса у клітинці
+const CELL = 48
+const ICON = 28              // піксель-іконка девайса у клітинці
+const TIP_W = 345            // ширина тултіпа (для клампінга) — ×1.5 за фідбеком
+const TIP_H = 140            // оцінка висоти (для фолбеку «над іконкою»)
 
 type Rect = { x: number; y: number; w: number; h: number }
 
@@ -49,6 +55,19 @@ export default function Plan() {
   const { data, isLoading } = useRooms()
   const { data: me } = useQuery<any>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const [pop, setPop] = useState<{ devId: string; x: number; y: number } | null>(null)
+  const [tip, setTip] = useState<{ devId: string; x: number; y: number } | null>(null)
+  const [hoverRoom, setHoverRoom] = useState<string | number | null>(null)
+
+  useEffect(() => {
+    if (!pop && !tip) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setTip(null)
+      setPop(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pop, tip])
 
   if (isLoading) return <div className="dim">… Loading floor plan</div>
   const rooms = data?.rooms ?? []
@@ -57,16 +76,35 @@ export default function Plan() {
 
   const openPop = (e: React.MouseEvent, devId: string) => {
     e.stopPropagation()
+    setTip(null) // тултіп не висить над поповером
     const wrap = (e.currentTarget as Element).closest('.plan-wrap') as HTMLElement
     const b = (e.currentTarget as Element).getBoundingClientRect()
     const wb = wrap.getBoundingClientRect()
     setPop({
       devId,
-      x: Math.min(b.left - wb.left + 18, wb.width - 260),
+      // R5: на вузьких екранах wrap вже вужчий за поповер — клампимо в межі
+      // і не даємо від'ємного maxX (інакше поповер виходить за край плану).
+      x: Math.min(Math.max(b.left - wb.left + 18, 8), Math.max(8, wb.width - 268)),
       y: Math.min(b.top - wb.top + 18, wb.height - 90),
     })
   }
 
+  // hover-тултіп: позиція від прямокутника іконки — ПІД іконкою (там
+  // найчастіше вільно), фолбек ВИЩЕ, кламп всередині .plan-wrap
+  // (не перекриває сусідні іконки в ряду, не виїжджає за край)
+  const showTip = (e: React.MouseEvent, devId: string) => {
+    if (pop) return
+    const wrap = (e.currentTarget as Element).closest('.plan-wrap') as HTMLElement
+    if (!wrap) return
+    const b = (e.currentTarget as Element).getBoundingClientRect()
+    const wb = wrap.getBoundingClientRect()
+    const x = Math.max(4, Math.min(b.left - wb.left, wb.width - TIP_W - 4))
+    let y = b.bottom - wb.top + 6
+    if (y + TIP_H > wb.height - 4) y = b.top - wb.top - (TIP_H + 8) // фолбек: над іконкою
+    setTip({ devId, x, y: Math.max(4, y) })
+  }
+
+  const tipDev = tip ? rooms.flatMap((r) => r.devices).find((d) => d.id === tip.devId) : null
   const popDev = pop ? rooms.flatMap((r) => r.devices).find((d) => d.id === pop.devId) : null
   const popRoom = popDev ? rooms.find((r) => r.devices.some((d) => d.id === popDev.id)) : null
 
@@ -89,19 +127,25 @@ export default function Plan() {
             const devsWithPos = r.devices.filter((d) => d.plan_pos)
             const noPos = r.devices.filter((d) => !d.plan_pos)
             return (
-              <g key={r.id} className="plan-room" onClick={() => nav(`/rooms/${r.id}`)}>
+              <g key={r.id} className="plan-room" onClick={() => nav(`/rooms/${r.id}`)}
+                onMouseEnter={() => setHoverRoom(r.id)}
+                onMouseLeave={() => setHoverRoom((h) => h === r.id ? null : h)}>
                 <rect className="room-body" x={rx} y={ry} width={rw} height={rh} />
-                <text className="room-label" x={rx + 8} y={ry + 15}>
+                <text className="room-label" x={rx + 8} y={ry + 18}>
                   {roomEn(r.name)} · {onCount}/{r.devices.length}
                 </text>
                 {/* девайси без план-позиції — «кишока» кімнати (верхній правий кут) */}
                 {noPos.map((d, i) => (
                   <g key={d.id} className="plan-dev" transform={
-                    `translate(${rx + rw - (i + 1) * (ICON + 4)}, ${ry + 4})`}>
+                    `translate(${rx + rw - (i + 1) * (ICON + 4)}, ${ry + 4})`}
+                    onClick={(e) => openPop(e, d.id)}
+                    onMouseEnter={(e) => showTip(e, d.id)}
+                    onMouseLeave={() => setTip(null)}
+                    aria-label={`${d.name}: ${deviceStateText(d)}`}>
+                    {/* R5: невидимий hit-таргет на дотик навколо іконки */}
+                    <rect x={-3} y={-3} width={ICON + 6} height={ICON + 6} fill="transparent" />
                     <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
-                      fill={FILL[pixStateFor(d)]} onClick={(e) => openPop(e, d.id)}>
-                      <title>{`${d.name} — ${deviceStateText(d)}`}</title>
-                    </path>
+                      fill={FILL[pixStateFor(d)]} />
                   </g>
                 ))}
                 {devsWithPos.map((d) => {
@@ -110,13 +154,18 @@ export default function Plan() {
                   const val = pixValueText(d)
                   return (
                     <g key={d.id} className="plan-dev"
-                      transform={`translate(${ax}, ${ay})`}>
+                      transform={`translate(${ax}, ${ay})`}
+                      onClick={(e) => openPop(e, d.id)}
+                      onMouseEnter={(e) => showTip(e, d.id)}
+                      onMouseLeave={() => setTip(null)}
+                      aria-label={`${d.name}: ${deviceStateText(d)}`}>
+                      {/* R5: hit-таргет = уся клітинка сітки (CELL), не лише іконка */}
+                      <rect x={-(CELL - ICON) / 2} y={-(CELL - ICON) / 2}
+                        width={CELL} height={CELL} fill="transparent" />
                       <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
-                        fill={FILL[pixStateFor(d)]} onClick={(e) => openPop(e, d.id)}>
-                        <title>{`${d.name} — ${deviceStateText(d)}`}</title>
-                      </path>
+                        fill={FILL[pixStateFor(d)]} />
                       {val && (
-                        <text x={ICON + 2} y={13} fill="var(--dim)" fontSize={9}
+                        <text x={ICON + 3} y={ICON / 2 + 4} fill="var(--dim)" fontSize={11}
                           style={{ pointerEvents: 'none' }}>{val}</text>
                       )}
                     </g>
@@ -125,7 +174,30 @@ export default function Plan() {
               </g>
             )
           })}
+          {/* хайлайт кімнати ПОВЕРХ усього: сусідній room-body, намальований
+              пізніше, перекривав праву/нижню границю попередньої кімнати */}
+          {placed.map((r) => {
+            if (hoverRoom !== r.id) return null
+            const rect = r.plan_rect as Rect
+            return (
+              <rect key={'hl-' + r.id} className="room-hl"
+                x={rect.x * CELL} y={rect.y * CELL}
+                width={rect.w * CELL} height={rect.h * CELL} />
+            )
+          })}
         </svg>
+
+        {tip && tipDev && !pop && (
+          <div className="plan-tip" style={{ left: Math.max(0, tip.x), top: tip.y }}>
+            <div className="tip-head">
+              <Pix name={pixForType(tipDev.type)}
+                state={deviceIsOn(tipDev) ? 'on' : 'off'} size={21} />
+              <b>{englishText(tipDev.name)}</b>
+            </div>
+            <div className="tip-type">{TYPE_LABELS[tipDev.type] ?? tipDev.type}</div>
+            <div className="tip-state">{deviceStateText(tipDev)}</div>
+          </div>
+        )}
 
         {pop && popDev && (
           <div className="dev-pop" style={{ left: pop.x, top: pop.y }}

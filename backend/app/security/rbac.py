@@ -10,7 +10,8 @@ from ..models import Device, Permission, User
 
 MODULES = {"rules": "Rule management", "finance": "Finance, tariffs, and savings",
            "moods": "Home moods (lights, music, drinks, and movies)",
-           "sim": "Simulation & demo controls (Time Machine, fast-forward)"}
+           "sim": "Simulation & demo controls (Time Machine, fast-forward)",
+           "ai": "AI decisions journal (arbitrations, proposals, generations)"}
 
 
 def permissions_of(db: Session, user_id: int) -> list[Permission]:
@@ -66,4 +67,5 @@ def perm_summary(db: Session, user_id: int) -> dict:
             "finance": has_perm(db, user_id, "module:finance", "read"),
             "rules": has_perm(db, user_id, "module:rules", "create_rule"),
             "moods": has_perm(db, user_id, "module:moods", "control"),
-            "sim": has_perm(db, user_id, "module:sim", "control")}
+            "sim": has_perm(db, user_id, "module:sim", "control"),
+            "ai": has_perm(db, user_id, "module:ai", "read")}

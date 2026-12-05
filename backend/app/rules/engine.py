@@ -25,6 +25,40 @@ def cron_matches(cron: str, now: datetime) -> bool:
     return prev == now
 
 
+_FIRE_MIN_CACHE: dict[str, set[int] | None] = {}
+
+
+def fire_minutes_of_day(cron: str) -> set[int] | None:
+    """Множина хвилин доби, у які cron може спрацювати (кеш за рядком cron).
+
+    None — обчислити не вдалося/недоцільно («* * * * *») -> префільтр вимкнено.
+    Рушій і так викликає cron_matches, тож це лише дешеве відсіювання 99% тіків
+    у щохвилинному циклі (важливо для offline-прогону 30 діб, R13).
+    """
+    if cron in _FIRE_MIN_CACHE:
+        return _FIRE_MIN_CACHE[cron]
+    out: set[int] | None
+    try:
+        base = datetime(2026, 1, 1)
+        it = croniter(cron, base)
+        vals: set[int] = set()
+        cur = it.get_next(datetime)
+        scans = 0
+        while scans < 4096 and cur < base + timedelta(days=31):
+            scans += 1
+            vals.add(cur.hour * 60 + cur.minute)
+            if len(vals) > 288:      # надто «гаряче» правило — префільтр марний
+                break
+            cur = it.get_next(datetime)
+        out = vals if 0 < len(vals) <= 288 else None
+    except Exception:
+        out = None
+    if len(_FIRE_MIN_CACHE) > 256:
+        _FIRE_MIN_CACHE.clear()
+    _FIRE_MIN_CACHE[cron] = out
+    return out
+
+
 class RulesEngine:
     def __init__(self, eng, hub, llm) -> None:
         self.eng = eng          # HomeEngine
@@ -32,6 +66,12 @@ class RulesEngine:
         self.llm = llm          # ai.llm.LLMClient | None
         self._delayed: list[tuple[datetime, str]] = []
         self._telemetry_last: dict[str, datetime] = {}
+        # R13: кеш активних правил на час batch-прогону історії (правила не
+        # змінюються посеред синхронного офлайн-прогону; скидається end_batch)
+        self._batch_rules: list[Rule] | None = None
+
+    def end_batch(self) -> None:
+        self._batch_rules = None
 
     # ---------- стан ----------
     def _get_state(self, device_id: str) -> dict:
@@ -40,14 +80,42 @@ class RulesEngine:
 
     # ---------- головний цикл ----------
     async def on_minute(self, now: datetime, fast: bool) -> None:
-        db: Session = SessionLocal()
+        batch = getattr(self.eng, "batch_mode", False)
+        rules = self._batch_rules if batch else None
+        if rules is None:
+            s = SessionLocal()
+            try:
+                rules = s.query(Rule).filter(Rule.is_active.is_(True)).all()
+            finally:
+                s.close()
+            if batch:
+                self._batch_rules = rules
+        db: Session | None = None if batch else SessionLocal()
         try:
-            for rule in db.query(Rule).filter(Rule.is_active.is_(True)).all():
+            for rule in rules:
                 if not self._valid_today(rule, now):
                     continue
                 trig = rule.trigger or {}
                 if trig.get("kind") == "time":
-                    if cron_matches(trig.get("cron", "* * * * *"), now):
+                    cron = trig.get("cron", "* * * * *")
+                    allowed = fire_minutes_of_day(cron)
+                    mod = now.hour * 60 + now.minute
+                    if allowed is not None and mod not in allowed:
+                        # дешевий префільтр: cron тут точно не спрацює. Хвилину
+                        # пре-чеку (T−lead) треба лишати — dynamic-правило
+                        # запитує користувача за lead хв до спрацювання.
+                        keep = False
+                        if not fast:
+                            g = rule.context_guard or {}
+                            if g.get("expect"):
+                                try:
+                                    lead = int(g.get("pre_check_min", 5))
+                                except (TypeError, ValueError):
+                                    lead = 5
+                                keep = (mod + lead) in allowed
+                        if not keep:
+                            continue
+                    if cron_matches(cron, now):
                         await self._fire(db, rule, now, fast)
                     elif not fast:
                         # пре-чек: за N хв до спрацювання dynamic-правила
@@ -61,15 +129,16 @@ class RulesEngine:
                     if eval_condition(cond, self._get_state):
                         self._telemetry_last[rule.id] = now
                         await self._fire(db, rule, now, fast)
-            # відкладені арбітром виконання
+                # відкладені арбітром виконання
             due = [x for x in self._delayed if x[0] <= now]
             self._delayed = [x for x in self._delayed if x[0] > now]
             for t, rule_id in due:
-                rule = db.query(Rule).get(rule_id)
+                rule = db.get(Rule, rule_id)
                 if rule and rule.is_active:
                     self._execute(db, rule, now, {"delayed_until": str(t)})
         finally:
-            db.close()
+            if db is not None:
+                db.close()
 
     def _valid_today(self, rule: Rule, now: datetime) -> bool:
         v = rule.validity or {}
@@ -77,7 +146,19 @@ class RulesEngine:
         return (not d) or d == now.date().isoformat()
 
     # ---------- спрацювання ----------
-    async def _fire(self, db: Session, rule: Rule, now: datetime, fast: bool) -> None:
+    async def _fire(self, db: Session | None, rule: Rule, now: datetime,
+                    fast: bool) -> None:
+        own = db is None
+        if own:
+            db = SessionLocal()
+        try:
+            await self._fire_in(db, rule, now, fast)
+        finally:
+            if own:
+                db.close()
+
+    async def _fire_in(self, db: Session, rule: Rule, now: datetime,
+                       fast: bool) -> None:
         if not eval_all(rule.conditions or [], self._get_state):
             self._log_exec(db, rule, now, "skipped", {"reason": "conditions"})
             return
@@ -95,12 +176,22 @@ class RulesEngine:
         self._execute(db, rule, now, {})
 
     # ---------- пре-чек динамічних правил (T-5, детермінований, 0 токенів) ----------
-    def _precheck(self, db: Session, rule: Rule, now: datetime) -> None:
+    def _precheck(self, db: Session | None, rule: Rule, now: datetime) -> None:
         """За pre_check_min хв до time-спрацювання: контекст типовий?
 
         Збіг -> тихо (правило спрацює саме). Розбіжність -> запитання
         користувачу ЗАРАЗ (quick_prompt + чат), відповідь застосовується о T.
         """
+        own = db is None
+        if own:
+            db = SessionLocal()
+        try:
+            self._precheck_in(db, rule, now)
+        finally:
+            if own:
+                db.close()
+
+    def _precheck_in(self, db: Session, rule: Rule, now: datetime) -> None:
         guard = rule.context_guard or {}
         if not (guard.get("expect") or []):
             return  # learning-правило або без guard — пре-чек нема чого робити
@@ -228,9 +319,13 @@ class RulesEngine:
                               saved_pln=plan.expected_saving_pln,
                               explanation=plan.explanation))
             db.commit()
+            # R1: у подію вшито свіжий кумулятивний агрегат — фронт оновлює
+            # картку «Saved this week» миттєво, без refetch.
+            from ..metrics.collect import week_savings
             self.hub.broadcast_sync("savings", {
                 "device_id": plan.device_id, "saved_pln": plan.expected_saving_pln,
-                "explanation": plan.explanation, "at": str(now)})
+                "explanation": plan.explanation, "at": str(now),
+                **week_savings(db, now)})
 
     # ---------- арбітр ----------
     async def _arbitrate(self, db: Session, rule: Rule, guard: dict, observed: dict,
@@ -250,8 +345,10 @@ class RulesEngine:
             decided_by = "fallback"
         else:
             try:
+                before = self.llm.tokens_est
                 res = await asyncio.to_thread(
                     self.llm.arbiter_decide, rule.name, expected, observed, now)
+                req.tokens = self.llm.tokens_est - before   # R15: ціна рішення
                 decision, reason = res.decision, res.reason
                 options = [o.value for o in res.options] if res.options else None
                 decided_by = "ai"
