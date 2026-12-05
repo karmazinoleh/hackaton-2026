@@ -18,6 +18,7 @@ from .tariffs import minute_of_day, tariff_at
 
 AMBIENT_BASE, AMBIENT_AMP = 20.5, 2.5
 FLUSH_EVERY_MIN = 5
+FLUSH_EVERY_MIN_BATCH = 30  # R13: у batch-прогоні рідший flush (тотали доби ті самі)
 
 
 class HomeEngine:
@@ -28,6 +29,12 @@ class HomeEngine:
         self.occupants = Occupants()
         self._kwh_acc: dict[str, float] = {}
         self._last_flush_minute = -1
+        # R13: batch-режим (generate_history) — персист девайсів пакетується
+        # на межах flush-ів, WS-прогрес іде погодинно замість щохвилинного tick
+        self.batch_mode = False
+        self._dirty_buffer: list[tuple[str, dict]] = []
+        self.gen_start: datetime | None = None   # для pct у history_progress
+        self.gen_target: datetime | None = None
 
     # ---------- завантаження ----------
     def load(self) -> None:
@@ -54,7 +61,7 @@ class HomeEngine:
         try:
             db.add(EventLog(ts=now, device_id=device_id, kind="action",
                             payload={"action": action, "params": params}, source=source))
-            row = db.query(Device).get(device_id)
+            row = db.get(Device, device_id)
             row.state = dict(dev.state)
             db.commit()
         finally:
@@ -92,7 +99,7 @@ class HomeEngine:
             wm = self.devices.get("water_meter_main")
             if wm:
                 wm.add_liters(liters)
-                db.query(Device).get("water_meter_main").state = dict(wm.state)
+                db.get(Device, "water_meter_main").state = dict(wm.state)
             db.commit()
         finally:
             db.close()
@@ -113,6 +120,19 @@ class HomeEngine:
         total_w = 0.0
         dirty: list[tuple[str, dict]] = []
         for dev_id, dev in self.devices.items():
+            if self.batch_mode:
+                # R13: контракт «фізика мутує state + ставить dirty» — у batch
+                # достатньо dev.dirty, копію prev не тримаємо (35 девайсів × 43 тис.
+                # хвилин економить десятки відсотків часу прогону)
+                dev.tick(now, 1, amb)
+                pw = dev.state.get("power_w") or 0.0
+                if pw:
+                    self._kwh_acc[dev_id] = self._kwh_acc.get(dev_id, 0.0) + pw / 60.0 / 1000.0
+                total_w += pw
+                if dev.dirty:
+                    dev.dirty = False
+                    dirty.append((dev_id, dict(dev.state)))
+                continue
             prev = dict(dev.state)
             dev.tick(now, 1, amb)
             if dev.state.get("power_w"):
@@ -122,21 +142,26 @@ class HomeEngine:
                 dev.dirty = False
                 dirty.append((dev_id, dict(dev.state)))
 
-        # фізика не генерує EventLog (тільки дискретні дії) — лише персист стану
+        # фізика не генерує EventLog (тільки дискретні дії) — лише персист стану;
+        # у batch-режимі (R13) пакетуємо на межу flush-а — той самий стан у БД
         if dirty:
-            db: Session = SessionLocal()
-            try:
-                for dev_id, st in dirty:
-                    row = db.query(Device).get(dev_id)
-                    if row:
-                        row.state = st
-                db.commit()
-            finally:
-                db.close()
+            if self.batch_mode:
+                self._dirty_buffer.extend(dirty)
+            else:
+                db: Session = SessionLocal()
+                try:
+                    for dev_id, st in dirty:
+                        row = db.get(Device, dev_id)
+                        if row:
+                            row.state = st
+                    db.commit()
+                finally:
+                    db.close()
 
-        # лічильники кожні 5 хвилин
+        # лічильники: кожні 5 хвилин (у batch-прогоні — кожні 15)
+        cadence = FLUSH_EVERY_MIN_BATCH if self.batch_mode else FLUSH_EVERY_MIN
         if (self._last_flush_minute < 0
-                or (minute_of_day(now) - self._last_flush_minute) % FLUSH_EVERY_MIN == 0):
+                or (minute_of_day(now) - self._last_flush_minute) % cadence == 0):
             if any(self._kwh_acc.values()):
                 self._flush_usage(now, total_w)
             self._last_flush_minute = minute_of_day(now)
@@ -144,7 +169,47 @@ class HomeEngine:
         em = self.devices.get("energy_meter_main")
         if em:
             em.add_kwh(0.0, round(total_w))  # current_w live-оновлення
+        if self.batch_mode:
+            # R13: замість щохвилинного tick-флуду — погодинний прогрес генерації
+            if now.minute == 0:
+                pct = 0.0
+                if self.gen_start and self.gen_target and self.gen_target > self.gen_start:
+                    pct = max(0.0, min(1.0, (now - self.gen_start).total_seconds()
+                                       / (self.gen_target - self.gen_start).total_seconds()))
+                self.hub.broadcast_sync("history_progress", {
+                    "now": str(now), "pct": round(pct, 3)})
+                self._persist_buffer()
+        else:
             self.hub.broadcast_sync("tick", {"now": str(now), "total_w": round(total_w, 1)})
+
+    def _persist_buffer(self) -> None:
+        """Скинути накопичені batch-зміни станів девайсів у БД (R13)."""
+        if not self._dirty_buffer:
+            return
+        # останній стан девайса виграє (буфер у хронологічному порядку)
+        latest: dict[str, dict] = {}
+        for dev_id, st in self._dirty_buffer:
+            latest[dev_id] = st
+        db: Session = SessionLocal()
+        try:
+            rows = {r.id: r for r in db.query(Device)
+                    .filter(Device.id.in_(list(latest))).all()}
+            for dev_id, st in latest.items():
+                row = rows.get(dev_id)
+                if row:
+                    row.state = st
+            db.commit()
+        finally:
+            db.close()
+        self._dirty_buffer = []
+
+    def flush_pending(self, now: datetime) -> None:
+        """Фінальний зброс наприкінці batch-прогону: хвіст лічильників (до 5 хв)
+        і buffered стани — щоб БД була консистентна з по-хвилинним тіком."""
+        total_w = sum(float(d.state.get("power_w") or 0.0) for d in self.devices.values())
+        if any(self._kwh_acc.values()) or self._dirty_buffer:
+            self._flush_usage(now, total_w)
+        self._persist_buffer()
 
     def _flush_usage(self, now: datetime, total_w: float) -> None:
         db: Session = SessionLocal()
@@ -167,7 +232,7 @@ class HomeEngine:
                 em = self.devices.get("energy_meter_main")
                 if em:
                     em.add_kwh(total, 0.0)
-                    row = db.query(Device).get("energy_meter_main")
+                    row = db.get(Device, "energy_meter_main")
                     if row:
                         row.state = dict(em.state)
             db.commit()

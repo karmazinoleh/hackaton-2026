@@ -593,38 +593,29 @@ def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
 
 
 @tool("sim_generate_history",
-      "Time Machine: fast-forward N days and run all AI jobs for the last day "
-      "(digest, habit mining, optimizer, calendar). Owner-only demo tool.",
-      '{"days":3}')
+      "Time Machine: instantly generate N days of history (3, 7 or 30) by "
+      "running minute ticks offline, then run all AI jobs for the last day "
+      "(digest, habit mining, optimizer). Owner-only demo tool.",
+      '{"days":7}')
 def t_sim_generate_history(db: Session, user: User, rt, args: dict) -> dict:
     err = _require_owner(user)
     if err:
         return {"error": err}
     if getattr(rt, "loop", None) is None:
         return {"error": "The demo clock is not running (start the backend)."}
-    days = max(1, min(int(args.get("days", 3)), 8))
+    from ..sim_history import run_history_generation, validate_days
+    days = int(args.get("days", 3))
+    verr = validate_days(days)
+    if verr:
+        return {"error": f"VALIDATION_FAILED: {verr}"}
+    if rt.history_generating:
+        return {"error": "History generation is already running — wait for history_ready."}
     target = rt.clock.now() + timedelta(days=days)
-
-    async def run():
-        await rt.clock.skip_to(target)
-        from ..db import SessionLocal
-        from ..ai.daily import make_daily_summary
-        from ..ai.miner import run_daily_mining
-        from ..optimizer.planner import run_plan_job
-        sdb = SessionLocal()
-        try:
-            run_plan_job(target)
-            make_daily_summary(sdb, rt.llm, target)
-            run_daily_mining(sdb, rt.llm, target)
-        finally:
-            sdb.close()
-        rt.jobs.run_daily_now(target)
-        rt.hub.broadcast_sync("history_ready", {"until": str(target)})
-
     import asyncio
-    asyncio.run_coroutine_threadsafe(run(), rt.loop)
-    return {"ok": True, "target": str(target),
-            "note": "History generation is running in the background."}
+    asyncio.run_coroutine_threadsafe(run_history_generation(rt, days), rt.loop)
+    return {"ok": True, "target": str(target), "days": days,
+            "note": "History generation is running in the background; "
+                    "progress arrives as WS history_progress."}
 
 
 def _slug(name: str) -> str:
