@@ -188,10 +188,11 @@ export function ImportTypeModal({ onClose }: { onClose: () => void }) {
       }
     } catch (e: any) {
       // Залізне правило №1: LLM офлайн → чесний fallback на ручну форму
-      const d = e?.data?.detail ?? ''
-      setErrs([englishError(e?.data?.error === 'LLM_UNAVAILABLE'
-        ? (typeof d === 'string' ? d : 'AI is offline.') : e?.message,
-        'AI is offline — use the JSON tab, it works fully without AI.')])
+      const det: any = e?.data?.detail
+      const friendly = det && typeof det === 'object' && det.error === 'LLM_UNAVAILABLE'
+        ? (typeof det.detail === 'string' ? det.detail : 'AI is offline.')
+        : (typeof det === 'string' ? det : e?.message)
+      setErrs([englishError(friendly, 'AI is offline — use the JSON tab, it works fully without AI.')])
       setTab('json')
       setNote('AI assistant is unavailable. Paste or upload a JSON manifest — import works fully.')
     } finally {
