@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
 from .api import auth, chat, devices, economy, insights, rules, sim
+from .api import device_insights
 from .config import settings
 from .db import SessionLocal, engine
 from .jobs import Jobs
@@ -62,6 +63,7 @@ async def ws_endpoint(ws: WebSocket):
 
 app.include_router(auth.router)
 app.include_router(devices.router)
+app.include_router(device_insights.router)
 app.include_router(rules.router)
 app.include_router(chat.router)
 app.include_router(insights.router)

@@ -33,6 +33,8 @@ body {
 .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 .devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .dev { background: #12161e; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.dev.devlink { cursor: pointer; transition: border-color .15s; }
+.dev.devlink:hover { border-color: var(--accent); }
 .dev .name { font-size: 13px; color: var(--dim); }
 .dev .val { font-size: 15px; margin: 2px 0; }
 .dev button { margin: 2px 4px 0 0; font-size: 12px; padding: 3px 8px; border-radius: 6px;

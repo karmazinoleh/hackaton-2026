@@ -4,7 +4,8 @@ import { api, currentUserId, RoomDto, DeviceDto } from '../api/client'
 import { useHomeWs } from '../api/ws'
 
 // Dashboard фундаменту: живі девайси (WS), TimeMachine, QuickPrompt арбітра.
-export default function Dashboard() {
+// Клік по картці девайса — на сторінку девайса (події + план роботи).
+export default function Dashboard({ onOpen }: { onOpen?: (deviceId: string) => void }) {
   const [rooms, setRooms] = useState<RoomDto[]>([])
   const [prompt, setPrompt] = useState<any | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
@@ -56,14 +57,16 @@ export default function Dashboard() {
             </div>
             <div className="devices" style={{ marginTop: 8 }}>
               {r.devices.map((d) => (
-                <div key={d.id} className="dev">
+                <div key={d.id} className="dev devlink" title="Відкрити сторінку девайса"
+                     onClick={() => onOpen?.(d.id)}>
                   <div className="name">{d.name}</div>
                   <div className="val">{renderState(d)}</div>
                   <div>
                     {Object.keys(d.actions ?? {})
                       .filter((a) => ['turn_on', 'turn_off', 'lock', 'brew'].includes(a))
                       .map((a) => (
-                        <button key={a} onClick={() => act(d, a)}>{a}</button>
+                        <button key={a}
+                                onClick={(e) => { e.stopPropagation(); act(d, a) }}>{a}</button>
                       ))}
                   </div>
                 </div>
@@ -76,7 +79,7 @@ export default function Dashboard() {
   )
 }
 
-function renderState(d: DeviceDto): string {
+export function renderState(d: DeviceDto): string {
   const s: any = d.state ?? {}
   if (d.type === 'boiler' || d.type === 'heater')
     return <span className={s.power === 'on' ? 'on' : 'off'}>

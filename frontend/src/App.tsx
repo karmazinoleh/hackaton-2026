@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, currentUserId, setUser } from './api/client'
 import Dashboard from './pages/Dashboard'
+import DevicePage from './pages/DevicePage'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
 import Stub from './pages/Stub'
@@ -29,6 +30,7 @@ const LABELS: Record<Tab, string> = {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
+  const [deviceId, setDeviceId] = useState<string | null>(null)
   const { data: users } = useQuery({ queryKey: ['users'], queryFn: () => api.get('/auth/users') })
   const { data: me } = useQuery({ queryKey: ['me', currentUserId()], queryFn: () => api.get('/auth/me') })
   const { data: sim } = useQuery({ queryKey: ['sim'], queryFn: () => api.get('/sim/time'), refetchInterval: 5000 })
@@ -52,13 +54,14 @@ export default function App() {
 
       <div className="tabs">
         {(['dashboard', 'chat', 'habits', 'rules', 'reports', 'access', 'playground', 'precheck'] as Tab[]).map((t) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+          <button key={t} className={tab === t ? 'active' : ''} onClick={() => { setDeviceId(null); setTab(t) }}>
             {LABELS[t]}
           </button>
         ))}
       </div>
 
-      {tab === 'dashboard' ? <Dashboard /> :
+      {deviceId ? <DevicePage deviceId={deviceId} onBack={() => setDeviceId(null)} /> :
+        tab === 'dashboard' ? <Dashboard onOpen={setDeviceId} /> :
         tab === 'playground' ? <PlannerPlayground /> :
         tab === 'precheck' ? <PrecheckTest /> :
         <Stub tab={tab} owner={OWNERS[tab]} />}
