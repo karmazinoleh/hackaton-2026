@@ -22,6 +22,7 @@ ROLE_PRESETS: dict[str, list[tuple[str, list[str]]]] = {
         ("device:tv_living", ["control", "read"]),   # настрої: фільм вмикається і для неї
         ("module:rules", ["read", "create_rule"]),
         ("module:moods", ["read", "control"]),   # гірлянда — не її, той слот
+        ("module:ai", ["read"]),   # R15: журнал рішень ШІ — прозорість для мешканця
     ],                                        # чесно пропускається (демо RBAC)
     # гість: лише спальня (читати й керувати світлом)
     "guest": [

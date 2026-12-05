@@ -406,6 +406,42 @@ websocket-роуті не інжектиться) — тепер `ws.app.state.r
 
 ## 👥 Спільні
 
+### R15. Reports: лічильник рішень ШІ + журнал усіх рішень (P1) — #30
+
+«Invisible AI» має бути рахованним. Даних не дублюємо: журнал агрегує те, що
+система вже пише в БД (`app/ai/decisions.py`, ендпоінт `GET /api/reports/ai-decisions?days=7&type=`).
+
+**Типи рішень (узгоджено з власником 2026-12-05):**
+- `arbitrator` ← `arbitration_requests` (арбітр + пре-чек; `decided_by`: ai|user|fallback)
+- `proposal` ← `rule_proposals` (чат-режими) + `habit_proposals` (майнер) + `calendar_proposals`
+- `generation` ← `chat_messages` (assistant-ходи з НЕПОРОЖНІМИ `tool_calls`;
+  текстові відповіді не рахуються) + `moods` (origin='ai') + `daily_summaries`
+
+**Лічильник** = усі рядки журналу за період: `total` · `by_type` · `by_decider`
+(M = «з них з AI») · `tokens` (сума per-рішення). Тест збіжності: сума по кожному
+типу == `count(*)` у таблиці-джерелі за той самий період (`tests/test_ai_decisions.py`).
+
+**Токени per-рішення**: колонка `tokens` у `arbitration_requests`, `rule/habit/
+calendar_proposals`, `chat_messages`, `moods` (Integer, default 0) — дельта
+`llm.tokens_est` до/після LLM-виклику в точці рішення; fallback/пре-чек = 0.
+`/moods/generate` повертає `tokens`, фронт передає їх у `POST /moods`.
+Токени Mode Builder-пропозицій з чату = 0 (атрибуція на ході чату — без подвійного обліку).
+
+**RBAC**: окремий ресурс `module:ai` (дія `read`), НЕ finance: member-пресет
+має read (Аліса 200), гість — 403. Валідація: days 1..30, type з трьох значень → 422.
+
+**Фронт (/reports)**: блок «AI DECISIONS · LAST 7 DAYS» — лічильник (N decisions ·
+M by AI · X tokens est.) + журнал з чіп-фільтрами All/Arbitrator/Proposals/
+Generations і кліком у деталі (input → outcome → by). Блок незалежний від
+finance-запитів: Аліса бачить його разом із «ACCESS_DENIED: module:finance»
+для решти сторінки.
+
+**Рядок для DEMO_SCRIPT (C1)**: «The home made N decisions this week — M of them
+by AI, for X estimated tokens. Every decision is in this journal.»
+
+*Потрібен reset БД (нові колонки). Decision Trace Inspector (N2) будується на
+цьому журналі: деталі рядка = вже готова картка «сигнали → результат».*
+
 ### C1. DEMO_SCRIPT.md (P0)
 Хвилинна хронологія виступу: Time Machine → детерміноване правило → stay_home → арбітр «в один клік» → generate_history → звича → прийняття → банер економії → бенчмарк планів → RBAC-перевертень (перемикач користувача) → LLM-лічильник як фінальний слайд («весь день — 5 викликів»).
 

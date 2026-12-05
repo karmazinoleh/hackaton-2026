@@ -19,6 +19,10 @@ export default function Reports() {
     retry: false })
   const bench = useQuery<any>({ queryKey: ['benchmark'], queryFn: () => api.get('/economy/benchmark'),
     retry: false })
+  // R15: журнал рішень ШІ — окремий perm module:ai (не finance): Аліса бачить блок,
+  // фінансові — 403. Це прозорість «Invisible AI», а не гроші.
+  const aiDec = useQuery<any>({ queryKey: ['ai-decisions'],
+    queryFn: () => api.get('/reports/ai-decisions?days=7'), retry: false })
 
   // E4-порт: мульті-періодне overview (день/тиждень/місяць) + профіль доби.
   // habits/analytics — НЕ фінанси: 200 для всіх (детерміновано, 0 токенів).
@@ -35,6 +39,8 @@ export default function Reports() {
   if (denied) return (
     <div>
       <div className="sec-title">══════ <b>ECONOMY</b> ══════</div>
+      {/* R15: журнал рішень ШІ доступний і без фінансів (module:ai ≠ module:finance) */}
+      <AiDecisionsBlock data={aiDec.data} error={!!aiDec.error} />
       <div className="deny-screen">
         <Pix name="warning" state="red" size={22} />
         <div>
@@ -57,6 +63,9 @@ export default function Reports() {
   return (
     <div>
       <div className="sec-title">══════ <b>HOME ECONOMY</b> ══════</div>
+
+      {/* R15: лічильник + журнал рішень ШІ (видимий за окремим perm module:ai) */}
+      <AiDecisionsBlock data={aiDec.data} error={!!aiDec.error} />
 
       {/* мульті-періодне overview: День/Тиждень/Місяць + піки + зсув (AC E4) */}
       <div className="rp-block">
@@ -493,5 +502,106 @@ function BenchBars({ rows }: { rows: RankDto[] }) {
         )
       })}
     </svg>
+  )
+}
+
+// ── R15: AI DECISIONS — лічильник + журнал рішень ШІ ────────────────
+
+type AiDecisionDto = {
+  ts: string; type: 'arbitrator' | 'proposal' | 'generation'; subtype: string
+  title: string; input: any; outcome: string; tokens: number
+  decided_by: string; ref_id: number
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  arbitrator: 'ARBITRATOR', proposal: 'PROPOSAL', generation: 'GENERATION' }
+const TYPE_COLOR: Record<string, string> = {
+  arbitrator: 'var(--accent)', proposal: 'var(--green)', generation: 'var(--dim)' }
+
+function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
+  const [filter, setFilter] = useState<string>('all')
+  const [openRef, setOpenRef] = useState<string | null>(null)
+
+  if (error) return (
+    <div className="rp-block">
+      <h3>AI DECISIONS</h3>
+      <div className="rp-row dim" style={{ color: 'var(--dim)' }}>
+        ACCESS_DENIED: module:ai — the AI decision journal is not available for this
+        profile (RBAC demo, not an error).
+      </div>
+    </div>
+  )
+  if (!data) return null
+
+  const c = data.counter
+  const rows: AiDecisionDto[] = (data.decisions ?? [])
+    .filter((d: AiDecisionDto) => filter === 'all' || d.type === filter)
+  const chips = [
+    { key: 'all', label: `ALL ${c.total}` },
+    { key: 'arbitrator', label: `ARBITRATOR ${c.by_type.arbitrator}` },
+    { key: 'proposal', label: `PROPOSALS ${c.by_type.proposal}` },
+    { key: 'generation', label: `GENERATIONS ${c.by_type.generation}` },
+  ]
+
+  return (
+    <div className="rp-block">
+      <h3>AI DECISIONS · LAST {data.period.days} DAYS</h3>
+      {/* лічильник: «дім ухвалив N рішень, з них M — з AI, за X токенів» */}
+      <div className="rp-row" style={{ alignItems: 'baseline' }}>
+        <span className="big-money">{c.total}</span>
+        <span className="dim">decisions made</span>
+        <span>· <b style={{ color: 'var(--accent)' }}>{c.ai}</b> <span className="dim">by AI</span></span>
+        <span>· <b>{c.tokens}</b> <span className="dim">tokens est.</span></span>
+        <span className="dim">fallback/default: {(c.by_decider.fallback ?? 0)
+          + (c.by_decider.default ?? 0)}</span>
+      </div>
+      <div className="rp-row" style={{ gap: 8, marginTop: 4 }}>
+        {chips.map((ch) => (
+          <button key={ch.key} onClick={() => setFilter(ch.key)}
+            className={filter === ch.key ? 'btn' : 'btn ghost'}
+            style={{ fontSize: 12, padding: '2px 10px' }}>
+            {ch.label}
+          </button>
+        ))}
+      </div>
+
+      {rows.length === 0 && <div className="dim">No AI decisions yet — generate history
+        on the Time page, use the chat, or wait for a dynamic rule arbitration.</div>}
+
+      {rows.map((d) => {
+        const key = `${d.type}-${d.ref_id}`
+        const open = openRef === key
+        return (
+          <div key={key} onClick={() => setOpenRef(open ? null : key)}
+            style={{ cursor: 'pointer', borderBottom: '1px solid var(--line)',
+                     padding: '6px 0' }}>
+            <div className="rp-row">
+              <span className="dim" style={{ minWidth: 108 }}>
+                {String(d.ts).slice(5, 16).replace('T', ' ')}
+              </span>
+              <span style={{ color: TYPE_COLOR[d.type], fontSize: 11, minWidth: 96 }}>
+                {TYPE_LABEL[d.type]}
+              </span>
+              <span className="grow">{d.title}</span>
+              <span className="dim">{d.outcome}</span>
+              <span className="dim" style={{ minWidth: 64, textAlign: 'right' }}>
+                {d.tokens > 0 ? `${d.tokens} tok` : '—'}
+              </span>
+            </div>
+            {open && (
+              <div style={{ margin: '6px 0 4px 116px', fontSize: 12 }}>
+                <div className="sub-h" style={{ margin: '4px 0' }}>
+                  INPUT SIGNALS · OUTCOME: {d.outcome.toUpperCase()} · BY: {d.decided_by.toUpperCase()}
+                </div>
+                <pre className="pg-curve" style={{ whiteSpace: 'pre-wrap',
+                  background: 'var(--bg-2)', padding: '6px 8px', fontSize: 11 }}>
+                  {JSON.stringify(d.input, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }

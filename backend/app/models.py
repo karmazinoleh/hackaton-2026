@@ -152,6 +152,9 @@ class ArbitrationRequest(Base):
     reason: Mapped[str] = mapped_column(String(512), default="")
     decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+    # R15: скільки estimated-токенів коштувало це рішення (дельта llm.tokens_est;
+    # fallback/пре-чек без LLM = 0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class QuickPrompt(Base):
@@ -195,6 +198,7 @@ class HabitProposal(Base):
     source_days: Mapped[list] = mapped_column(JSON, default=list)  # ISO-даті поспіль (streak)
     suggested_rule: Mapped[dict] = mapped_column(JSON)   # готовий чернетку правила
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени LLM-складання
     accepted_as: Mapped[str | None] = mapped_column(String(16), nullable=True)  # mandatory|dynamic
     pattern_key: Mapped[str | None] = mapped_column(String(160), index=True,
                                                     nullable=True)  # клас|бакет|послідовність
@@ -248,6 +252,7 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(16))       # user | assistant
     content: Mapped[str] = mapped_column(String(4096))
     tool_calls: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: сумарні токени LLM-ходів відповіді
 
 
 class RuleProposal(Base):
@@ -267,6 +272,7 @@ class RuleProposal(Base):
     explanation: Mapped[str] = mapped_column(String(512), default="")
     operations: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени ходу чату-джерела (0: атрибуція на ході)
 
 
 class CalendarEvent(Base):
@@ -282,9 +288,11 @@ class CalendarProposal(Base):
     __tablename__ = "calendar_proposals"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_id: Mapped[int] = mapped_column(Integer, ForeignKey("calendar_events.id"))
+    created: Mapped[datetime] = mapped_column(DateTime, index=True)  # R15: момент пропозиції (для періоду)
     explanation: Mapped[str] = mapped_column(String(512))
     proposed_rule: Mapped[dict] = mapped_column(JSON)   # правило-оверайд на конкретну дату
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени LLM-пояснення
 
 
 # ---------- Настрої (moods) ----------
@@ -304,6 +312,7 @@ class Mood(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created: Mapped[datetime] = mapped_column(DateTime)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени генерації чернетки (для origin='ai')
     # снапшот станів ДО активації як список «відкатних» дій — для deactivate
     snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
