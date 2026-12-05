@@ -1,15 +1,15 @@
-"""Звича, звіти, календар, статистика ШІ. Фінансові ендпоінти ізольовані RBAC."""
+"""Звича, аналітика поведінки, календар, статистика ШІ. Фінансові звіти — у api/reports.py (ізольований module:finance)."""
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from datetime import timedelta
 
 from ..db import get_db
+from ..metrics.habits import habits_analytics
 from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
                        Rule, SavingsLog, User)
-from ..metrics.collect import weekly_report, week_savings
+from ..metrics.collect import week_savings
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
-from ..security.rbac import has_perm
 
 router = APIRouter(prefix="/api", tags=["insights"])
 
@@ -127,6 +127,21 @@ def savings(user: User = Depends(require_perm("module:finance", "read")),
                         "explanation": r.explanation} for r in rows]}
 
 
+@router.get("/habits/analytics")
+def habits_analytics_ep(days: int = 14, request: Request = None,
+                        db=Depends(get_db)):
+    """Аналітика поведінки мешканців (детерміновано, 0 токенів) для сторінки
+    Reports. НЕ фінанси — доступно всім, як решта habits-ендпоінтів."""
+    rt = request.app.state.rt if request else None
+    now = rt.clock.now() if rt else None
+    if now is None:
+        from datetime import datetime as _dt
+        now = _dt.now()
+    out = habits_analytics(db, now, days=days)
+    out["ai_stats"] = rt.llm.stats() if rt else {}
+    return out
+
+
 @router.get("/savings/summary")
 def savings_summary(request: Request,
                     user: User = Depends(require_perm("module:finance", "read")),
@@ -151,13 +166,6 @@ def savings_summary(request: Request,
             "events": [{"ts": r.ts, "device_id": r.device_id, "what": r.what,
                         "saved_pln": r.saved_pln, "saved_kwh": r.saved_kwh,
                         "explanation": r.explanation} for r in recent]}
-
-
-@router.get("/reports/weekly")
-def weekly(request: Request,
-           user: User = Depends(require_perm("module:finance", "read")),
-           db=Depends(get_db)):
-    return weekly_report(db, request.app.state.rt.clock.now())
 
 
 # ---------- календар ----------
