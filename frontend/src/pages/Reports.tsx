@@ -746,6 +746,7 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
   const [openRef, setOpenRef] = useState<string | null>(null)
   const [traceId, setTraceId] = useState<number | null>(null)
   const [propRef, setPropRef] = useState<{ subtype: string; id: number } | null>(null)
+  const [page, setPage] = useState(0)
 
   if (error) return (
     <div className="rp-block">
@@ -759,8 +760,14 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
   if (!data) return null
 
   const c = data.counter
-  const rows: AiDecisionDto[] = (data.decisions ?? [])
+  // журнал із бекенда обмежений LIMIT=200 — сторінкуємо клієнтськи
+  // (усі рядки вже в пам'яті; лічильник зверху — весь період)
+  const allRows: AiDecisionDto[] = (data.decisions ?? [])
     .filter((d: AiDecisionDto) => filter === 'all' || d.type === filter)
+  const PAGE = 20
+  const pageCount = Math.max(1, Math.ceil(allRows.length / PAGE))
+  const curPage = Math.min(page, pageCount - 1)     // після зміни фільтра
+  const rows = allRows.slice(curPage * PAGE, curPage * PAGE + PAGE)
   const chips = [
     { key: 'all', label: `ALL ${c.total}` },
     { key: 'arbitrator', label: `ARBITRATOR ${c.by_type.arbitrator}` },
@@ -783,7 +790,7 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
       </div>
       <div className="rp-row" style={{ gap: 8, marginTop: 4 }}>
         {chips.map((ch) => (
-          <button key={ch.key} onClick={() => setFilter(ch.key)}
+          <button key={ch.key} onClick={() => { setFilter(ch.key); setPage(0) }}
             className={filter === ch.key ? 'btn' : 'btn ghost'}
             style={{ fontSize: 12, padding: '2px 10px' }}>
             {ch.label}
@@ -835,6 +842,21 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
           </div>
         )
       })}
+
+      {/* пагінація: PAGE рядків на сторінку, клієнтська (журнал ≤200) */}
+      {allRows.length > PAGE && (
+        <div className="rp-row" style={{ marginTop: 10, alignItems: 'baseline' }}>
+          <button className="btn ghost tiny" disabled={curPage === 0}
+            onClick={() => setPage(curPage - 1)}>◀ PREV</button>
+          <span className="dim">
+            page {curPage + 1} / {pageCount} · {allRows.length} entries ·
+            showing {curPage * PAGE + 1}–{Math.min(allRows.length, (curPage + 1) * PAGE)}
+          </span>
+          <button className="btn ghost tiny" disabled={curPage >= pageCount - 1}
+            onClick={() => setPage(curPage + 1)}>NEXT ▶</button>
+        </div>
+      )}
+
       {traceId != null && <TraceModal id={traceId} onClose={() => setTraceId(null)} />}
       {propRef && <ProposalTraceModal subtype={propRef.subtype} refId={propRef.id}
         onClose={() => setPropRef(null)} />}
