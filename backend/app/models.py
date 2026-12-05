@@ -152,6 +152,14 @@ class ArbitrationRequest(Base):
     reason: Mapped[str] = mapped_column(String(512), default="")
     decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+    # Decision Trace Inspector (N2): повний слід рішення для картки «Чому AI
+    # так вирішив?» — reasoning пишеться і на fallback (детермінований текст),
+    # inputs — снапшот сигналів на момент арбітражу (правило, сенсори з
+    # свіжістю, календар дня), tokens/cost — дельта лічильника llm.py.
+    reasoning: Mapped[str] = mapped_column(String(2048), default="")
+    inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    tokens_est: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
 
 
 class QuickPrompt(Base):

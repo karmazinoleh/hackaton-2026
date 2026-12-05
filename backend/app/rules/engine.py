@@ -9,9 +9,11 @@ from datetime import datetime, timedelta
 from croniter import croniter
 from sqlalchemy.orm import Session
 
+from ..ai.llm import cost_of
 from ..db import SessionLocal
-from ..models import (ArbitrationRequest, ChatMessage, OptimizerPlan, QuickPrompt,
-                      ResourceUsage, Rule, RuleExecution, SavingsLog, User)
+from ..models import (ArbitrationRequest, CalendarEvent, ChatMessage,
+                      EventLog, OptimizerPlan, QuickPrompt, ResourceUsage,
+                      Rule, RuleExecution, SavingsLog, User)
 from .conditions import eval_all, eval_condition
 from .context import context_matches
 from .learning import maybe_promote, record_snapshot
@@ -125,9 +127,16 @@ class RulesEngine:
         if dup:
             return
         expected = {e.get("device"): e.get("value") for e in guard.get("expect", [])}
+        snap = self._trace_snapshot(db, rule, guard, observed, now)
         req = ArbitrationRequest(ts=now, rule_id=rule.id,
                                  expected=expected, observed=observed,
-                                 status="pending")
+                                 inputs=snap, status="pending",
+                                 reasoning=(
+                                     f"Pre-check T-{lead}: the rule is scheduled for "
+                                     f"{fire_at.strftime('%H:%M')}, but its usual context "
+                                     f"differs. {self._signals_line(snap)}. The question "
+                                     f"was asked now; the answer applies at fire time."),
+                                 tokens_est=0, cost_usd=0.0)
         db.add(req)
         db.flush()
         self._log_exec(db, rule, now, "precheck",
@@ -232,35 +241,117 @@ class RulesEngine:
                 "device_id": plan.device_id, "saved_pln": plan.expected_saving_pln,
                 "explanation": plan.explanation, "at": str(now)})
 
+    # ---------- Decision Trace (N2): снапшот сигналів арбітражу ----------
+    def _trace_snapshot(self, db: Session, rule: Rule, guard: dict,
+                        observed: dict, now: datetime) -> dict:
+        """Картка «Чому AI так вирішив?»: все, що бачив арбітр у момент рішення.
+
+        Сигнали — з expected/observed guard'а + свіжість кожного (остання
+        подія EventLog, «ACTIVE 2 хв тому»); календар — події поточної доби.
+        Детерміновано, 0 токенів — снапшот потрібен і fallback-гілкам.
+        """
+        expected = {e.get("device"): e.get("value") for e in guard.get("expect", [])}
+        signals = []
+        for dev_id, exp_val in expected.items():
+            obs_val = observed.get(dev_id)
+            last = (db.query(EventLog)
+                    .filter(EventLog.device_id == dev_id, EventLog.ts <= now)
+                    .order_by(EventLog.ts.desc(), EventLog.id.desc()).first())
+            age_min = int((now - last.ts).total_seconds() // 60) if last else None
+            signals.append({"device": dev_id, "expected": exp_val, "observed": obs_val,
+                            "age_min": age_min})
+        day = (db.query(CalendarEvent)
+               .filter(CalendarEvent.starts_at <= now.replace(hour=23, minute=59,
+                                                              second=59),
+                       CalendarEvent.ends_at >= now.replace(hour=0, minute=0,
+                                                            second=0))
+               .all())
+        return {
+            "time": now.isoformat(),
+            "rule": {"id": rule.id, "name": rule.name, "type": rule.type,
+                     "origin": rule.origin},
+            "expected": expected,
+            "observed": observed,
+            "signals": signals,
+            "calendar": [{"title": e.title, "starts_at": str(e.starts_at),
+                          "ends_at": str(e.ends_at)} for e in day],
+        }
+
+    @staticmethod
+    def _signals_line(snap: dict) -> str:
+        """Людський рядок сигналів для детермінованого reasoning fallback."""
+        parts = []
+        for s in snap.get("signals", []):
+            v = s.get("observed")
+            exp = s.get("expected")
+            age = f"{s['age_min']} min ago" if s.get("age_min") is not None else "?"
+            parts.append(f"{s['device']}={v} (expected {exp}, changed {age})")
+        cal = snap.get("calendar") or []
+        cal_s = ", ".join(e.get("title", "?") for e in cal) if cal else "empty"
+        return "; ".join(parts) + f"; calendar: {cal_s}"
+
+    @staticmethod
+    def _fallback_reasoning(kind: str, decision: str, snap: dict) -> str:
+        """Reasoning пишеться НАВІТЬ при fallback (AC N2): детермінований
+        текст, який пояснює рішення тими самими сигналами, що бачив би LLM."""
+        signals = RulesEngine._signals_line(snap)
+        if kind == "fast":
+            return (f"Fast-forward mode: the LLM was not called, the deterministic "
+                    f"fallback decided. Signals: {signals}. "
+                    f"During virtual fast-forwarding every arbitration is resolved "
+                    f"as '{decision}' without spending tokens.")
+        if kind == "unavailable":
+            return (f"The AI arbitrator was unavailable (offline or cooldown), so the "
+                    f"deterministic fallback escalated to the user. "
+                    f"Signals: {signals}. The rule stays paused until the owner "
+                    f"answers the one-click prompt.")
+        return (f"The AI arbitrator call failed, so the deterministic fallback "
+                f"escalated to the user. Signals: {signals}. "
+                f"The rule stays paused until the owner answers the one-click prompt.")
+
     # ---------- арбітр ----------
     async def _arbitrate(self, db: Session, rule: Rule, guard: dict, observed: dict,
                          now: datetime, fast: bool) -> None:
         expected = {e.get("device"): e.get("value") for e in guard.get("expect", [])}
+        snap = self._trace_snapshot(db, rule, guard, observed, now)
         req = ArbitrationRequest(ts=now, rule_id=rule.id,
-                                 expected=expected, observed=observed)
+                                 expected=expected, observed=observed,
+                                 inputs=snap)
         db.add(req)
         db.flush()
         self._log_exec(db, rule, now, "arbitrated", {"reason": "context_mismatch",
                                                      "expected": expected, "observed": observed})
+        tokens_before = self.llm.tokens_est if self.llm else 0
         if fast or not self.llm or not self.llm.available:
+            fb_kind = "fast" if fast else "unavailable"
             decision = "skip" if fast else "ask_user"
             reason = ("Fast-forward mode: LLM skipped" if fast
                       else "LLM unavailable: asking the user")
+            reasoning = self._fallback_reasoning(fb_kind, decision, snap)
             options = None
             decided_by = "fallback"
         else:
             try:
                 res = await asyncio.to_thread(
-                    self.llm.arbiter_decide, rule.name, expected, observed, now)
+                    self.llm.arbiter_decide, rule.name, expected, observed, now,
+                    {"signals": snap["signals"], "calendar": snap["calendar"]})
                 decision, reason = res.decision, res.reason
+                reasoning = res.reasoning or res.reason
                 options = [o.value for o in res.options] if res.options else None
                 decided_by = "ai"
             except Exception:
-                decision, reason, options = "ask_user", "LLM error: asking the user", None
+                decision = "ask_user"
+                reason = "LLM error: asking the user"
+                reasoning = self._fallback_reasoning("error", decision, snap)
+                options = None
                 decided_by = "fallback"
+        tokens = max(self.llm.tokens_est - tokens_before, 0) \
+            if (self.llm and decided_by == "ai") else 0
         req.decision, req.reason, req.decided_by, req.status = decision, reason, decided_by, "resolved"
+        req.reasoning, req.tokens_est, req.cost_usd = reasoning, tokens, cost_of(tokens)
         db.commit()
-        self.hub.broadcast_sync("arbitration", {"rule_id": rule.id, "decision": decision,
+        self.hub.broadcast_sync("arbitration", {"id": req.id, "rule_id": rule.id,
+                                                "decision": decision,
                                                 "reason": reason, "at": str(now)})
         self._apply_decision(db, req, rule, decision, reason, options, now)
 

@@ -86,6 +86,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         qc.invalidateQueries({ queryKey: ['benchmark'] })
         qc.invalidateQueries({ queryKey: ['savings'] })
         break
+      case 'arbitration':
+        // нове рішення арбітра → рядок з'являється в журналі Reports миттєво
+        qc.invalidateQueries({ queryKey: ['arbitrations'] })
+        break
     }
   }, [qc])
 

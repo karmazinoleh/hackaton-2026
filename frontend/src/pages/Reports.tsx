@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, MeDto } from '../api/client'
+import { useRooms } from '../api/live'
+import { deviceEntries, deviceName, actionsHuman, valueLabel } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishOptimizerText, englishText } from '../i18n'
 
@@ -19,8 +21,10 @@ export default function Reports() {
     retry: false })
   const bench = useQuery<any>({ queryKey: ['benchmark'], queryFn: () => api.get('/economy/benchmark'),
     retry: false })
+  const arbit = useQuery<any>({ queryKey: ['arbitrations'], queryFn: () => api.get('/arbitrations'),
+    retry: false })
 
-  const denied = savings.error || weekly.error || bench.error
+  const denied = savings.error || weekly.error || bench.error || arbit.error
 
   if (denied) return (
     <div>
@@ -45,6 +49,10 @@ export default function Reports() {
   return (
     <div>
       <div className="sec-title">══════ <b>HOME ECONOMY</b> ══════</div>
+
+      {/* N2 Decision Trace Inspector: журнал рішень арбітра, клік → картка
+          «Чому AI так вирішив?» (сигнали → міркування → дія → ціна) */}
+      <Arbitrations />
 
       {/* заощаджене оптимізатором (live: WS savings тости теж прилітають) */}
       <div className="rp-block">
@@ -169,6 +177,143 @@ function SwitchBtn({ planId, name }: { planId: number; name: string }) {
       setBusy(true)
       try { await api.post('/economy/switch', { plan_id: planId }) } finally { setBusy(false) }
     }}>Switch to {name.split(' ')[0]}</button>
+  )
+}
+
+// ── N2 DECISION TRACE INSPECTOR ────────────────────────────────────
+// Прозорий Explainable AI: клік по рішенню арбітра → картка
+// «Чому AI так вирішив?» — сигнали → міркування → дія → ціна.
+// Токени в картці сходяться з дельтою ai.tokens_est виклику арбітра.
+
+const DECISION_LABELS: Record<string, string> = {
+  execute: 'Executed anyway', skip: 'Skipped today',
+  delay: 'Delayed 20 min', ask_user: 'Asked the owner',
+}
+const DECIDER_LABELS: Record<string, string> = {
+  ai: 'AI decision', user: 'Owner decided', fallback: 'Deterministic fallback',
+  default: 'Pre-check default',
+}
+
+function Arbitrations() {
+  const q = useQuery<any>({ queryKey: ['arbitrations'],
+    queryFn: () => api.get('/arbitrations') })
+  const [sel, setSel] = useState<number | null>(null)
+  const items = q.data?.items ?? []
+  return (
+    <div className="rp-block">
+      <h3>AI DECISIONS · WHY DID THE AI DECIDE THAT?</h3>
+      {items.length === 0 && <div className="dim">No AI arbitrations yet — run the
+        stay_home scenario on the Time page or wait for a dynamic rule whose
+        context differs.</div>}
+      {items.map((r: any) => (
+        <div key={r.id} className="rp-row" style={{ cursor: 'pointer' }}
+             onClick={() => setSel(r.id)}>
+          <span className="dim">{String(r.ts).slice(5, 16)}</span>
+          <span>{englishText(r.rule_name)}</span>
+          <span style={{ color: 'var(--amber)' }}>
+            {DECISION_LABELS[r.decision] ?? r.decision ?? 'Pending'}
+          </span>
+          <span className="grow dim">{DECIDER_LABELS[r.decided_by] ?? r.decided_by}</span>
+          <span className="dim">
+            {r.tokens_est > 0 ? `${r.tokens_est} tok · $${Number(r.cost_usd).toFixed(4)}`
+              : '0 tok'}
+          </span>
+        </div>
+      ))}
+      {sel != null && <TraceModal id={sel} onClose={() => setSel(null)} />}
+    </div>
+  )
+}
+
+function TraceModal({ id, onClose }: { id: number; onClose: () => void }) {
+  const q = useQuery<any>({ queryKey: ['arbitration', id],
+    queryFn: () => api.get(`/arbitrations/${id}`) })
+  const rooms = useRooms()
+  const devices = deviceEntries(rooms.data)
+  const d = q.data
+  const inp = d?.inputs ?? {}
+  const signals: any[] = inp.signals ?? []
+  const calendar: any[] = inp.calendar ?? []
+  const tokens = d?.tokens_est ?? 0
+  const isAi = d?.decided_by === 'ai'
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <b>WHY DID THE AI DECIDE THAT?</b>
+          <div className="dim">
+            {d ? `${String(d.ts).slice(0, 16).replace('T', ' ')} · Decision trace #${d.id}` : '…'}
+          </div>
+        </div>
+
+        {/* 1. Вхідні сигнали */}
+        <div className="sub-h" style={{ marginTop: 12 }}>INPUT SIGNALS</div>
+        <div className="op">
+          <div className="op-note">
+            <b>Rule:</b> {d?.rule ? englishText(d.rule.name) : '—'}
+            {' '}{d?.rule && <span className="dim">({d.rule.type === 'dynamic'
+              ? 'Dynamic' : 'Mandatory'}{d?.rule?.origin ? `, origin: ${d.rule.origin}`
+              : ''})</span>}
+          </div>
+          {signals.map((s: any, i: number) => (
+            <div className="op-note" key={i}>
+              <b>{deviceName(devices, s.device)}</b> = {valueLabel(s.observed)}{' '}
+              <span className="dim">(expected {valueLabel(s.expected)}
+                {s.age_min != null ? `, changed ${s.age_min} min ago` : ''})</span>
+            </div>
+          ))}
+          <div className="op-note dim">
+            {calendar.length === 0 ? 'Calendar: empty (no events today)'
+              : `Calendar: ${calendar.map((e: any) => englishText(e.title)).join('; ')}`}
+          </div>
+        </div>
+
+        {/* 2. Міркування AI (reasoning пишеться навіть при fallback) */}
+        <div className="sub-h" style={{ marginTop: 12 }}>AI REASONING</div>
+        <div className="op">
+          {!isAi && d && (
+            <div className="op-warn">DETERMINISTIC FALLBACK · no LLM call
+              ({DECIDER_LABELS[d.decided_by] ?? d.decided_by})</div>
+          )}
+          <div className="op-note">{d?.reasoning || d?.reason || '—'}</div>
+        </div>
+
+        {/* 3. Дія */}
+        <div className="sub-h" style={{ marginTop: 12 }}>ACTION TAKEN</div>
+        <div className="op">
+          <div className="op-outcome">
+            <b style={{ color: 'var(--amber)' }}>
+              {DECISION_LABELS[d?.decision] ?? d?.decision ?? 'Pending'}
+            </b>
+            {d?.quick_prompt?.answer && (
+              <span className="dim"> → owner answered:
+                “{DECISION_LABELS[d.quick_prompt.answer] ?? d.quick_prompt.answer}”</span>
+            )}
+          </div>
+          {d?.rule?.actions?.length > 0 && (
+            <div className="op-note dim">{actionsHuman(devices, d.rule.actions)}</div>
+          )}
+        </div>
+
+        {/* 4. Ціна рішення */}
+        <div className="sub-h" style={{ marginTop: 12 }}>DECISION COST</div>
+        <div className="op">
+          {tokens > 0
+            ? <div className="op-outcome">
+                <b>{tokens} tokens ≈ ${Number(d.cost_usd).toFixed(4)}</b>
+                <span className="dim"> vs 0 tokens for a regular (deterministic)
+                  rule</span>
+              </div>
+            : <div className="op-outcome dim">
+                <b>0 tokens</b> — decided without an LLM call
+              </div>}
+        </div>
+
+        <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
   )
 }
 

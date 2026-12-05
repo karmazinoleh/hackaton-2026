@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ..db import get_db
-from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
-                       Rule, SavingsLog, User)
+from ..models import (ArbitrationRequest, CalendarEvent, CalendarProposal,
+                      DailySummary, HabitProposal, QuickPrompt, Rule,
+                      SavingsLog, User)
 from ..metrics.collect import weekly_report
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
@@ -131,6 +132,68 @@ def weekly(request: Request,
            user: User = Depends(require_perm("module:finance", "read")),
            db=Depends(get_db)):
     return weekly_report(db, request.app.state.rt.clock.now())
+
+
+# ---------- Decision Trace Inspector (N2, фундамент журналу R15) ----------
+
+def _prompt_answer(db, arbitration_id: int) -> str | None:
+    q = (db.query(QuickPrompt)
+         .filter(QuickPrompt.arbitration_id == arbitration_id,
+                 QuickPrompt.status.in_(("answered", "consumed")))
+         .order_by(QuickPrompt.id.desc()).first())
+    return q.answer if q else None
+
+
+@router.get("/arbitrations")
+def arbitrations(limit: int = 50,
+                 user: User = Depends(require_perm("module:finance", "read")),
+                 db=Depends(get_db)):
+    """Журнал рішень ШІ-арбітра (картка відкривається по кліку з рядка).
+
+    RBAC — як у Reports (module:finance): журнал живе на сторінці звітів.
+    """
+    rows = (db.query(ArbitrationRequest)
+            .order_by(ArbitrationRequest.id.desc())
+            .limit(max(1, min(limit, 200))).all())
+    rules = {r.id: r for r in (db.query(Rule)
+              .filter(Rule.id.in_({x.rule_id for x in rows})).all())} if rows else {}
+    return {"items": [{
+        "id": x.id, "ts": x.ts, "rule_id": x.rule_id,
+        "rule_name": rules[x.rule_id].name if x.rule_id in rules else x.rule_id,
+        "rule_type": rules[x.rule_id].type if x.rule_id in rules else "?",
+        "decision": x.decision, "decided_by": x.decided_by,
+        "status": x.status, "reason": x.reason,
+        "tokens_est": x.tokens_est, "cost_usd": x.cost_usd,
+        "answer": _prompt_answer(db, x.id),
+    } for x in rows]}
+
+
+@router.get("/arbitrations/{aid}")
+def arbitration_detail(aid: int, request: Request,
+                       user: User = Depends(require_perm("module:finance", "read")),
+                       db=Depends(get_db)):
+    """Повний слід рішення для картки «Чому AI так вирішив?»:
+    сигнали → міркування → дія → ціна."""
+    x = db.get(ArbitrationRequest, aid)
+    if not x:
+        raise HTTPException(404, {"error": "NOT_FOUND",
+                                  "errors": ["Arbitration record not found."]})
+    rule = db.query(Rule).get(x.rule_id)
+    q = (db.query(QuickPrompt)
+         .filter(QuickPrompt.arbitration_id == x.id)
+         .order_by(QuickPrompt.id.desc()).first())
+    return {
+        "id": x.id, "ts": x.ts,
+        "rule": ({"id": rule.id, "name": rule.name, "type": rule.type,
+                  "origin": rule.origin, "actions": rule.actions} if rule else None),
+        "expected": x.expected, "observed": x.observed,
+        "inputs": x.inputs, "decision": x.decision,
+        "decided_by": x.decided_by, "status": x.status,
+        "reason": x.reason, "reasoning": x.reasoning,
+        "tokens_est": x.tokens_est, "cost_usd": x.cost_usd,
+        "quick_prompt": ({"id": q.id, "question": q.question, "options": q.options,
+                          "answer": q.answer, "fire_at": q.fire_at} if q else None),
+    }
 
 
 # ---------- календар ----------

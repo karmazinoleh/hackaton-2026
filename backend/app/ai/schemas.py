@@ -12,6 +12,7 @@ class ArbiterOption(BaseModel):
 class ArbitrationDecision(BaseModel):
     decision: Literal["execute", "skip", "delay", "ask_user"]
     reason: str = ""
+    reasoning: str = ""    # повне міркування для Decision Trace Inspector (N2)
     options: list[ArbiterOption] = []
 
 

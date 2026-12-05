@@ -384,3 +384,39 @@ websocket-роуті не інжектиться) — тепер `ws.app.state.r
 
 ### C2. Фінальний прогін (P0)
 Чиста БД (`rm backend/smarthome.db`) → повний сценарій без падінь; записати резерв: якщо OpenCode-сервіс недоступний — все, окрім чату, працює (продемонструвати відмовостійкість як фічу).
+
+### N2. Decision Trace Inspector — «Чому AI так вирішив?» (P1; розвиток R15, issue #31)
+Клік по рішенню AI-арбітра у журналі **Reports → AI DECISIONS** відкриває компактну
+картку: **вхідні сигнали → міркування AI → дія → ціна рішення**.
+
+**Зроблено:**
+- `arbitration_requests` розширено: `reasoning` (structured output арбітра — поле
+  `reasoning` у `ArbitrationDecision`; пишеться і на fallback — детермінований
+  текст із тими самими сигналами), `inputs` (снапшот: час, правило, expected/
+  observed, свіжість кожного сигналу з EventLog — «ACTIVE 2 хв тому», події
+  календаря доби), `tokens_est`/`cost_usd` (дельта лічильника `llm.tokens_est`
+  навколо виклику арбітра; ціна = константа `TOKENS_COST_USD_PER_1K` у llm.py —
+  142 токени ≈ $0.0002). Пре-чек T−5 теж лишає слід (reasoning детермінований).
+- API: `GET /api/arbitrations` (журнал — фундамент R15) і
+  `GET /api/arbitrations/{id}` (повний трейс), RBAC `module:finance` — як Reports.
+- Фронт: блок **AI DECISIONS** на /reports (рядки клікабельні, WS `arbitration`
+  оновлює журнал миттєво), модалка-інспектор з 4 блоками; human-лейбли з
+  labels.ts; fallback-рядки мають бейдж «DETERMINISTIC FALLBACK».
+- Тести: `tests/test_decision_trace.py` (10) — reasoning при fallback, дельта
+  токенів, снапшот, пре-чек-слід, cost_of(142)≈$0.0002.
+
+**Демо-сценарій** (у DEMO_SCRIPT.md після C1; зараз — тут):
+1. Чиста БД → /sim → сценарій **stay_home** (віртуальний ранок буднього дня).
+2. 10:00 — правило «Weekday Daytime Savings» (dynamic, presence=away) не
+   спрацьовує: сенсор присутності ACTIVE → арбітр → банер «в один клік».
+3. **Reports → AI DECISIONS** → рядок 10:0x «Weekday Daytime Savings» → клік.
+4. Картка: сигнали (Presence Sensor = Home, expected Away, календар дня) →
+   міркування AI → дія (Asked the owner) → ціна (142 tok ≈ $0.0002 vs 0 tok
+   для звичайних правил). «Дім пояснює своє рішення».
+
+**AC (перевірено):**
+- [x] картка відкривається по кліку з журналу; блоки сигнали → міркування → дія → ціна
+- [x] reasoning пишеться навіть при fallback (детермінований текст, LLM офлайн)
+- [x] tokens у картці сходяться з ai.tokens_est дельтою виклику (тест)
+- [x] працює для історичних рішень після reset БД — сід-сценарій stay_home
+      лишає повний слід (снапшот пишеться рушієм автоматично)
