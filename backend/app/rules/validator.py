@@ -16,11 +16,11 @@ from ..security.rbac import has_perm, required_action_for
 def _check_params(spec: dict, params: dict, errors: list, prefix: str) -> None:
     for k, p in (spec or {}).items():
         if k not in params:
-            errors.append(f"{prefix}: відсутній параметр '{k}'")
+            errors.append(f"{prefix}: missing required parameter '{k}'")
             continue
         v, pv = params[k], p
         if pv.get("type") == "enum" and v not in pv.get("values", []):
-            errors.append(f"{prefix}: '{k}'='{v}' поза допустимими {pv.get('values')}")
+            errors.append(f"{prefix}: '{k}'='{v}' is not one of the allowed values {pv.get('values')}")
         if pv.get("type") == "number":
             try:
                 fv = float(v)
@@ -29,25 +29,25 @@ def _check_params(spec: dict, params: dict, errors: list, prefix: str) -> None:
                 if "max" in pv and fv > pv["max"]:
                     errors.append(f"{prefix}: '{k}'>{pv['max']}")
             except (TypeError, ValueError):
-                errors.append(f"{prefix}: '{k}' не число")
+                    errors.append(f"{prefix}: '{k}' must be a number")
 
 
 def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]:
     errors: list[str] = []
     rtype = rule.get("type")
     if rtype not in ("mandatory", "dynamic"):
-        errors.append("type має бути mandatory|dynamic")
+        errors.append("type must be mandatory or dynamic")
 
     trig = rule.get("trigger") or {}
     if trig.get("kind") == "time":
         try:
             croniter(trig.get("cron", ""), datetime.now())
         except Exception:
-            errors.append("trigger.cron невалідний")
+            errors.append("trigger.cron is invalid")
     elif trig.get("kind") == "telemetry":
         _validate_device_ref(db, trig, errors, "trigger.device")
     else:
-        errors.append("trigger.kind має бути time|telemetry")
+        errors.append("trigger.kind must be time or telemetry")
 
     # умови
     for i, c in enumerate(rule.get("conditions") or []):
@@ -55,40 +55,40 @@ def validate_rule(db: Session, rule: dict, user: User) -> tuple[bool, list[str]]
         if not _validate_device_ref(db, c, errors, f"{pre}.device"):
             continue
         if c.get("op") not in {"eq", "ne", "gt", "lt", "gte", "lte", "in"}:
-            errors.append(f"{pre}.op невалідний")
+            errors.append(f"{pre}.op is invalid")
 
     # context_guard (тільки dynamic)
     guard = rule.get("context_guard")
     if guard:
         if rtype != "dynamic":
-            errors.append("context_guard допустимий лише для dynamic-правил")
+            errors.append("context_guard is only allowed for dynamic rules")
         for i, e in enumerate(guard.get("expect", [])):
             _validate_device_ref(db, e, errors, f"context_guard.expect[{i}].device")
         # ключі пре-чеку (T-N хвилин до спрацювання)
         v = guard.get("pre_check_min", 5)
         if not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 60):
-            errors.append("context_guard.pre_check_min: ціле число 1..60 (хвилини)")
+            errors.append("context_guard.pre_check_min must be an integer from 1 to 60 minutes")
         onna = guard.get("on_no_answer", "execute")
         if onna not in ("execute", "skip", "arbitrate"):
-            errors.append("context_guard.on_no_answer: execute | skip | arbitrate")
+            errors.append("context_guard.on_no_answer must be execute, skip, or arbitrate")
         if guard.get("source") not in (None, "manual", "learned", "learning"):
-            errors.append("context_guard.source: manual | learned | learning")
+            errors.append("context_guard.source must be manual, learned, or learning")
 
     # validity: одноразове правило на конкретну дату (календар, чат, режими).
     # Див. SPEC §6 — {"date": "YYYY-MM-DD"}; рушій тихо ігнорує інші дати.
     v = rule.get("validity")
     if v:
         if not isinstance(v, dict) or not v.get("date"):
-            errors.append("validity має бути {'date':'YYYY-MM-DD'} або відсутнім")
+            errors.append("validity must be {'date':'YYYY-MM-DD'} or omitted")
         else:
             try:
                 datetime.strptime(str(v["date"]), "%Y-%m-%d")
             except ValueError:
-                errors.append("validity.date: невалідна дата, формат YYYY-MM-DD")
+                errors.append("validity.date is invalid; expected YYYY-MM-DD")
 
     # дії + RBAC автора
     if not rule.get("actions"):
-        errors.append("actions порожні")
+        errors.append("actions cannot be empty")
     for i, a in enumerate(rule.get("actions") or []):
         errors.extend(_action_errors(db, a, user, f"actions[{i}]"))
     return len(errors) == 0, errors
@@ -102,21 +102,21 @@ def _action_errors(db: Session, a: dict, user: User, prefix: str) -> list[str]:
     dev_id = a.get("device")
     row = db.query(Device).get(dev_id) if dev_id else None
     if not row:
-        errs.append(f"{prefix}: девайс '{dev_id}' не існує в БД")
+        errs.append(f"{prefix}: device '{dev_id}' does not exist")
         return errs
     cls = REGISTRY.get(row.type)
     if cls is None:
-        errs.append(f"{prefix}: тип '{row.type}' не зареєстрований")
+        errs.append(f"{prefix}: device type '{row.type}' is not registered")
         return errs
     spec = (cls.manifest.get("actions") or {}).get(a.get("action", ""))
     if spec is None:
-        errs.append(f"{prefix}: дія '{a.get('action')}' не існує для {row.type}")
+        errs.append(f"{prefix}: action '{a.get('action')}' is not available for {row.type}")
         return errs
     _check_params(spec.get("params"), a.get("params") or {}, errs, prefix)
     need = required_action_for(db, dev_id, a["action"], cls.capability())
     if not has_perm(db, user.id, f"device:{dev_id}", need):
-        errs.append(f"RBAC: у '{user.display_name}' нема права '{need}' "
-                    f"на девайс '{dev_id}'")
+        errs.append(f"RBAC: '{user.display_name}' does not have permission '{need}' "
+                    f"for device '{dev_id}'")
     return errs
 
 
@@ -155,6 +155,6 @@ def _validate_device_ref(db: Session, node: dict, errors: list, path: str) -> bo
     dev_id = node.get("device")
     row = db.query(Device).get(dev_id) if dev_id else None
     if not row:
-        errors.append(f"{path}: девайс '{dev_id}' не існує в БД")
+        errors.append(f"{path}: device '{dev_id}' does not exist")
         return False
     return True

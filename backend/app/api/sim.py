@@ -79,8 +79,8 @@ def stay_home(body: StayHomeIn, request: Request):
     date = body.date or rt.clock.now().date().isoformat()
     rt.engine.occupants.stay_home(date)
     return {"ok": True, "date": date,
-            "note": "Подію 'leave' скасовано на цю дату; чекайте arbiter-запит "
-                    "після наступного спрацювання dynamic-правила."}
+            "note": "The 'leave' event was cancelled for this date. Expect an "
+                    "arbitrator prompt after the next dynamic-rule trigger."}
 
 
 class LeaveEarlyIn(BaseModel):
@@ -102,8 +102,8 @@ def leave_early(body: LeaveEarlyIn, request: Request):
             raise ValueError
     except ValueError:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                   "errors": ["at: час у форматі HH:MM (00:00..23:59)"]})
+                                    "errors": ["at: time must use HH:MM format (00:00–23:59)"]})
     rt.engine.occupants.leave_early_on(date, at_min)
     return {"ok": True, "date": date, "at": body.at.strip(),
-            "note": f"О {body.at.strip()} presence -> away; dynamic-правила з "
-                    f"пре-чеком поставлять запитання за 5 хв до свого спрацювання."}
+            "note": f"At {body.at.strip()}, presence changes to away. Dynamic rules "
+                    "with pre-checks will ask 5 minutes before they trigger."}

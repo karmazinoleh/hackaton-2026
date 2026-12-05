@@ -54,11 +54,10 @@ def _get_or_404(db: Session, mood_id: int) -> Mood:
 def _check_edit_rights(db: Session, user: User, m: Mood, changing: bool = True) -> None:
     """Редагування/видалення: автор або власник; дефолтні — недоторканні."""
     if m.origin == "default" and changing:
-        raise HTTPException(403, "дефолтний настрій не змінюється — створіть "
-                                 "собі копію через POST /api/moods")
+        raise HTTPException(403, "Default moods cannot be changed. Create your own copy with POST /api/moods.")
     if user.role != "owner" and m.created_by != user.id:
-        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' не автор "
-                                 f"настрою «{m.name}»")
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' did not create "
+                                 f"mood “{m.name}”.")
 
 
 @router.get("")
@@ -124,7 +123,7 @@ def delete_mood(mood_id: int,
                 db: Session = Depends(get_db)):
     m = _get_or_404(db, mood_id)
     if m.origin == "default":
-        raise HTTPException(403, "дефолтний настрій не видаляється")
+        raise HTTPException(403, "Default moods cannot be deleted.")
     _check_edit_rights(db, user, m)
     db.delete(m)
     db.commit()

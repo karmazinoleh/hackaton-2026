@@ -37,7 +37,7 @@ def apply_preset(db: Session, user: User, role: str) -> None:
     KeyError -> невідома роль (валідація на боці API).
     """
     if role not in ROLE_PRESETS:
-        raise KeyError(f"невідома роль: {role!r}")
+        raise KeyError(f"unknown role: {role!r}")
     db.query(Permission).filter(Permission.user_id == user.id).delete()
     for resource, actions in ROLE_PRESETS[role]:
         db.add(Permission(user_id=user.id, resource=resource,

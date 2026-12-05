@@ -22,7 +22,7 @@ export default function Sim() {
       <div className="sec-title">══════ <b>TIME MACHINE</b> ══════</div>
 
       <div className="sim-block">
-        <h3>віртуальний час</h3>
+        <h3>Virtual time</h3>
         <div className="sim-controls">
           <span className="clock" style={{ fontSize: 20 }}>
             {sim ? String(sim.now) : '…'}
@@ -33,7 +33,7 @@ export default function Sim() {
       </div>
 
       <div className="sim-block">
-        <h3>швидкість</h3>
+        <h3>Speed</h3>
         <div className="sim-controls">
           {[1, 6, 60, 300, 600].map((v) => (
             <button key={v} className={sim?.speed === v ? 'act-btn is-active' : 'act-btn'}
@@ -45,37 +45,37 @@ export default function Sim() {
       </div>
 
       <div className="sim-block">
-        <h3>промотування</h3>
+        <h3>Time skip</h3>
         <div className="sim-controls">
-          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 5 })}>+5 хв</button>
-          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 60 })}>+1 год</button>
-          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 360 })}>+6 год</button>
-          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 1440 })}>+1 доба</button>
+          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 5 })}>+5 min</button>
+          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 60 })}>+1 hour</button>
+          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 360 })}>+6 hours</button>
+          <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 1440 })}>+1 day</button>
           <button className="btn" disabled={busy}
             onClick={() => post('/sim/generate_history', { days: 3 })}>
-            згенерувати 3 доби історії
+            Generate 3 days of history
           </button>
           <button className="btn" disabled={busy}
             onClick={() => post('/sim/generate_history', { days: 7 })}>
-            тиждень історії
+            Generate 1 week of history
           </button>
         </div>
         <div className="dim" style={{ marginTop: 8, fontSize: 12 }}>
-          під час промотування LLM-задачі скипаються (fast=True) — правила
-          і фізика продовжують працювати
+          During fast-forward, LLM jobs are skipped (fast=True); rules and device
+          physics continue to run.
         </div>
       </div>
 
       <div className="sim-block">
-        <h3>демо-сценарії арбітра</h3>
+        <h3>Arbitrator demo scenarios</h3>
         <div className="sim-controls">
           <button disabled={busy}
             onClick={() => post('/sim/scenario/stay_home', { date: today })}>
-            «сьогодні вдома» (розбіжність → питання в чаті)
+            “Home today” (context mismatch → prompt in Chat)
           </button>
           <button disabled={busy}
             onClick={() => post('/sim/scenario/leave_early', { date: today, at: '09:15' })}>
-            «рання відсутність» (пре-чек за 5 хв)
+            “Leaving early” (5-minute pre-check)
           </button>
         </div>
       </div>

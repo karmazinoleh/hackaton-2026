@@ -16,7 +16,7 @@ from .registry import register
 @register
 class Battery(BaseDevice):
     type = "battery"
-    display = "Домашня батарея"
+    display = "Home Battery"
 
     manifest = {
         "state": {

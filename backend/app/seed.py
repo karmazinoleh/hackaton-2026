@@ -14,15 +14,15 @@ from .models import (Base, CalendarEvent, Device, Home, Mood, Permission,
 # Mode Builder планує нагрів у найдешевших смугах), щоб «факт по поточному
 # плану» ± збігався з weekly_report. Див. FEATURES E1/E2.
 PROVIDER_PLANS = [
-    {"name": "G12w день/ніч", "provider": "Tauron", "monthly_fee_pln": 12.0,
+    {"name": "G12w Day/Night", "provider": "Tauron", "monthly_fee_pln": 12.0,
      "slots": [
          {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.45},  # ніч 22:00–06:00
          {"starts_min": 0, "ends_min": 360, "price_pln_kwh": 0.45},
          {"starts_min": 360, "ends_min": 1320, "price_pln_kwh": 0.85},   # день
      ]},
-    {"name": "G11 однотарифний", "provider": "Tauron", "monthly_fee_pln": 10.0,
+    {"name": "G11 Single-Rate", "provider": "Tauron", "monthly_fee_pln": 10.0,
      "slots": [{"starts_min": 0, "ends_min": 1440, "price_pln_kwh": 0.78}]},
-    {"name": "G12d 3-зонний", "provider": "PGE", "monthly_fee_pln": 15.0,
+    {"name": "G12d Three-Zone", "provider": "PGE", "monthly_fee_pln": 15.0,
      "is_current": True,
      "slots": [
          {"starts_min": 1320, "ends_min": 1440, "price_pln_kwh": 0.35},  # ніч
@@ -38,12 +38,25 @@ def seed_economy(db) -> None:
     """Ідемпотентно: 3 демо-плани постачання. Викликається з lifespan навіть на
     існуючій БД (на відміну від seed_all)."""
     from .economy.core import check_slots_cover
-    if db.query(ProviderPlan).first() is not None:
+    legacy_plan_names = {
+        "G12w день/ніч": "G12w Day/Night",
+        "G11 однотарифний": "G11 Single-Rate",
+        "G12d 3-зонний": "G12d Three-Zone",
+    }
+    existing_plans = db.query(ProviderPlan).all()
+    if existing_plans:
+        changed = False
+        for plan in existing_plans:
+            if plan.name in legacy_plan_names:
+                plan.name = legacy_plan_names[plan.name]
+                changed = True
+        if changed:
+            db.commit()
         return
     for p in PROVIDER_PLANS:
         gaps = check_slots_cover(p["slots"])
         if gaps:
-            raise RuntimeError(f"Слоти плану «{p['name']}» некоректні: {gaps}")
+            raise RuntimeError(f"Tariff bands for plan “{p['name']}” are invalid: {gaps}")
         db.add(ProviderPlan(name=p["name"], provider=p["provider"],
                             monthly_fee_pln=p["monthly_fee_pln"],
                             slots=p["slots"],
@@ -57,13 +70,24 @@ def seed_moods(db) -> None:
     lifespan на кожному старті — працює і на існуючій БД, не тільки свіжій."""
     from datetime import datetime as _dt
     from .moods.presets import DEFAULT_MOODS
-    if db.query(Mood).filter(Mood.origin == "default").first() is None:
+    defaults = {m["icon"]: m for m in DEFAULT_MOODS}
+    existing_defaults = db.query(Mood).filter(Mood.origin == "default").all()
+    if not existing_defaults:
         now = _dt.now()
         for m in DEFAULT_MOODS:
             db.add(Mood(name=m["name"], icon=m["icon"], description=m["description"],
                         items=[{"slot": it["slot"], "room_hint": it.get("room_hint", ""),
                                 "params": it.get("params", {})} for it in m["items"]],
                         origin="default", created_by=None, is_active=False, created=now))
+    else:
+        # Keep legacy demo databases in sync with the English built-in presets.
+        for mood in existing_defaults:
+            preset = defaults.get(mood.icon)
+            if preset:
+                mood.name = preset["name"]
+                mood.description = preset["description"]
+                mood.items = [{"slot": it["slot"], "room_hint": it.get("room_hint", ""),
+                               "params": it.get("params", {})} for it in preset["items"]]
     # Аліса: щоб настрої (фільм/музика у вітальні) реально вмикались і для неї.
     # Гірлянда свідомо НЕ дається — лишається демо «чесного пропуску» слоту.
     alisa = db.query(User).filter(User.name == "alisa").first()
@@ -78,17 +102,58 @@ def seed_moods(db) -> None:
     db.commit()
 
 
+LEGACY_ROOM_NAMES = {
+    "Хол": "Hallway",
+    "Кухня": "Kitchen",
+    "Ванна": "Bathroom",
+    "Вітальня": "Living Room",
+    "Спальня": "Bedroom",
+}
+
+
+def localize_rooms(db) -> None:
+    """Rename legacy demo rooms in place so ids (and permissions) survive.
+
+    If an older version already created an English duplicate, devices are moved
+    to it and the legacy row is deleted — the demo home keeps exactly 5 rooms.
+    """
+    for legacy_name, name in LEGACY_ROOM_NAMES.items():
+        legacy = db.query(Room).filter(Room.name == legacy_name).first()
+        if not legacy:
+            continue
+        existing = db.query(Room).filter(Room.name == name).first()
+        if existing is None or existing.id == legacy.id:
+            legacy.name = name
+            continue
+        for device in db.query(Device).filter(Device.room_id == legacy.id).all():
+            device.room_id = existing.id
+        old_res, new_res = f"room:{legacy.id}", f"room:{existing.id}"
+        for perm in db.query(Permission).filter(Permission.resource == old_res).all():
+            duplicate = (db.query(Permission)
+                         .filter(Permission.user_id == perm.user_id,
+                                 Permission.resource == new_res).first())
+            if duplicate:
+                db.delete(perm)
+            else:
+                perm.resource = new_res
+        db.delete(legacy)
+    db.commit()
+
+
 def seed_all(db) -> None:
     home = db.query(Home).first()
     if not home:
-        db.add(Home(name="Дім"))
+        db.add(Home(name="Home"))
+    elif home.name == "Дім":
+        home.name = "Home"
     db.flush()
+    localize_rooms(db)
 
     # ---------- користувачі ----------
     if not db.query(User).first():
-        oleg = User(id=1, name="oleg", display_name="Олег", role="owner")
-        alisa = User(id=2, name="alisa", display_name="Аліса", role="member")
-        mark = User(id=3, name="mark", display_name="Марк (гість)", role="guest")
+        oleg = User(id=1, name="oleg", display_name="Oleg", role="owner")
+        alisa = User(id=2, name="alisa", display_name="Alice", role="member")
+        mark = User(id=3, name="mark", display_name="Mark (Guest)", role="guest")
         db.add_all([oleg, alisa, mark])
         db.flush()
         # набори прав — спільні з API пресетами (E3): одне джерело правди.
@@ -158,34 +223,34 @@ def seed_all(db) -> None:
         db.add(Device(id=dev_id, room_id=ids[room_key], type=dtype, name=name,
                       config=cfg, state=inst.initial_state()))
 
-    add_device("motion_hall", "hall", "motion_sensor", "Датчик руху (хол)")
-    add_device("presence_hall", "hall", "presence_sensor", "Присутність")
-    add_device("smart_lock_door", "hall", "smart_lock", "Вхідні двері")
-    add_device("energy_meter_main", "hall", "energy_meter", "Лічильник електроенергії")
-    add_device("water_meter_main", "hall", "water_meter", "Лічильник води")
-    add_device("battery_home", "hall", "battery", "Домашня батарея (5 кВт·год)")
-    add_device("light_kitchen", "kitchen", "light", "Світло (кухня)")
-    add_device("coffee_kitchen", "kitchen", "coffee", "Кавоварка")
-    add_device("plug_kettle", "kitchen", "smart_plug", "Розетка (чайник)",
+    add_device("motion_hall", "hall", "motion_sensor", "Motion Sensor (Hallway)")
+    add_device("presence_hall", "hall", "presence_sensor", "Presence Sensor")
+    add_device("smart_lock_door", "hall", "smart_lock", "Front Door")
+    add_device("energy_meter_main", "hall", "energy_meter", "Electricity Meter")
+    add_device("water_meter_main", "hall", "water_meter", "Water Meter")
+    add_device("battery_home", "hall", "battery", "Home Battery (5 kWh)")
+    add_device("light_kitchen", "kitchen", "light", "Kitchen Light")
+    add_device("coffee_kitchen", "kitchen", "coffee", "Coffee Machine")
+    add_device("plug_kettle", "kitchen", "smart_plug", "Kettle Outlet",
                {"load_w": 1200})
-    add_device("boiler_bath", "bath", "boiler", "Бойлер")
-    add_device("light_bathroom", "bath", "light", "Світло (ванна)")
-    add_device("washer_bath", "bath", "washer", "Пральна машина")
-    add_device("temp_bath", "bath", "temp_sensor", "Температура (ванна)")
-    add_device("window_bath", "bath", "window_sensor", "Вікно (ванна)")
-    add_device("light_living", "living", "light", "Світло (вітальня)")
-    add_device("garland_living", "living", "light", "Ялинкові гірлянди",
+    add_device("boiler_bath", "bath", "boiler", "Boiler")
+    add_device("light_bathroom", "bath", "light", "Bathroom Light")
+    add_device("washer_bath", "bath", "washer", "Washing Machine")
+    add_device("temp_bath", "bath", "temp_sensor", "Bathroom Temperature")
+    add_device("window_bath", "bath", "window_sensor", "Bathroom Window")
+    add_device("light_living", "living", "light", "Living Room Light")
+    add_device("garland_living", "living", "light", "Christmas Lights",
                {"decorative": True, "watts": 8})
-    add_device("speaker_living", "living", "speaker", "Колонка (вітальня)")
-    add_device("tv_living", "living", "tv", "Телевізор (вітальня)")
-    add_device("plug_tv", "living", "smart_plug", "Розетка (ТВ)", {"load_w": 90})
-    add_device("heater_living", "living", "heater", "Обігрівач (вітальня)")
-    add_device("motion_living", "living", "motion_sensor", "Датчик руху (вітальня)")
-    add_device("temp_living", "living", "temp_sensor", "Температура (вітальня)")
-    add_device("window_living", "living", "window_sensor", "Вікно (вітальня)")
-    add_device("light_bedroom", "bed", "light", "Світло (спальня)")
-    add_device("temp_bedroom", "bed", "temp_sensor", "Температура (спальня)")
-    add_device("window_bedroom", "bed", "window_sensor", "Вікно (спальня)")
+    add_device("speaker_living", "living", "speaker", "Living Room Speaker")
+    add_device("tv_living", "living", "tv", "Living Room TV")
+    add_device("plug_tv", "living", "smart_plug", "TV Outlet", {"load_w": 90})
+    add_device("heater_living", "living", "heater", "Living Room Heater")
+    add_device("motion_living", "living", "motion_sensor", "Motion Sensor (Living Room)")
+    add_device("temp_living", "living", "temp_sensor", "Living Room Temperature")
+    add_device("window_living", "living", "window_sensor", "Living Room Window")
+    add_device("light_bedroom", "bed", "light", "Bedroom Light")
+    add_device("temp_bedroom", "bed", "temp_sensor", "Bedroom Temperature")
+    add_device("window_bedroom", "bed", "window_sensor", "Bedroom Window")
 
     # ---------- тарифи ----------
     if not db.query(Tariff).first():
@@ -201,25 +266,25 @@ def seed_all(db) -> None:
     # ---------- стартові правила ----------
     if not db.query(Rule).filter(Rule.id == "rule_boiler_safety").first():
         db.add(Rule(
-            id="rule_boiler_safety", name="Жорстка межа бойлера (безпека)",
+            id="rule_boiler_safety", name="Boiler Safety Limit",
             type="mandatory", origin="user", created_by=1,
             trigger={"kind": "telemetry", "device": "boiler_bath",
                      "field": "temp_c", "op": "gt", "value": 85},
             actions=[{"device": "boiler_bath", "action": "set_mode",
                       "params": {"mode": "off"}}],
-            priority=100, explanation="Mandatory: спрацьовує завжди, без ШІ."))
+            priority=100, explanation="Mandatory: always executes without AI."))
     if not db.query(Rule).filter(Rule.id == "rule_window_heat").first():
         db.add(Rule(
-            id="rule_window_heat", name="Відкрите вікно -> обігрівач вимкнено",
+            id="rule_window_heat", name="Open Window → Heater Off",
             type="mandatory", origin="user", created_by=1,
             trigger={"kind": "telemetry", "device": "window_living",
                      "field": "open", "op": "eq", "value": True},
             actions=[{"device": "heater_living", "action": "set_mode",
                       "params": {"mode": "off"}}],
-            priority=60, explanation="Mandatory: економія енергії."))
+            priority=60, explanation="Mandatory: saves energy."))
     if not db.query(Rule).filter(Rule.id == "rule_eco_leave").first():
         db.add(Rule(
-            id="rule_eco_leave", name="Економія вдень (робочий день)",
+            id="rule_eco_leave", name="Weekday Daytime Savings",
             type="dynamic", origin="user", created_by=1,
             trigger={"kind": "time", "cron": "0 10 * * 1-5"},
             conditions=[],
@@ -231,10 +296,10 @@ def seed_all(db) -> None:
             context_guard={"expect": [{"device": "presence_hall", "field": "presence",
                                        "op": "eq", "value": "away"}]},
             on_mismatch="arbitrate", priority=10,
-            explanation="Dynamic: якщо вдома хтось залишився — вирішує AI-арбітр."))
+            explanation="Dynamic: if someone is home, the AI arbitrator decides."))
     if not db.query(Rule).filter(Rule.id == "rule_light_evening").first():
         db.add(Rule(
-            id="rule_light_evening", name="Вечірнє світло у вітальні (19:00)",
+            id="rule_light_evening", name="Living Room Evening Lights (19:00)",
             type="dynamic", origin="user", created_by=1,
             trigger={"kind": "time", "cron": "0 19 * * *"},
             conditions=[],
@@ -245,19 +310,163 @@ def seed_all(db) -> None:
                 "source": "manual", "samples": 0,
                 "pre_check_min": 5, "on_no_answer": "execute"},
             on_mismatch="arbitrate", priority=10,
-            explanation="Dynamic: за 5 хв до 19:00 звіряє присутність; якщо вдома "
-                        "ніхто — питає, чи виконувати сьогодні (пре-чек)."))
+            explanation="Dynamic: checks presence 5 minutes before 19:00; if nobody is "
+                        "home, asks whether to run today (pre-check)."))
 
     # ---------- демо-події календаря (завжди «сьогодні/завтра», щоб демо було живе) ----------
     now = datetime.now()
-    if not db.query(CalendarEvent).filter(CalendarEvent.title.like("Пиво%")).first():
+    if not db.query(CalendarEvent).filter(CalendarEvent.title.like("Drinks%")).first():
         beer = now.replace(hour=19, minute=0, second=0, microsecond=0)
         if beer < now:
             beer += timedelta(days=1)
-        db.add(CalendarEvent(title="Пиво з друзями в місті", starts_at=beer,
+        db.add(CalendarEvent(title="Drinks with friends downtown", starts_at=beer,
                              ends_at=beer + timedelta(hours=2), source="mock"))
-        db.add(CalendarEvent(title="Робоча нарада онлайн (вдома)",
+        db.add(CalendarEvent(title="Online work meeting (at home)",
                              starts_at=beer.replace(hour=9, minute=0) + timedelta(days=1),
                              ends_at=beer.replace(hour=10, minute=0) + timedelta(days=1),
                              source="mock"))
     db.commit()
+
+
+def localize_legacy_demo_data(db) -> None:
+    """Translate built-in demo records in databases created by older versions.
+
+    Only exact legacy seed strings are changed; user-authored names and text stay
+    untouched.
+    """
+    localize_rooms(db)
+    for home in db.query(Home).all():
+        if home.name == "Дім":
+            home.name = "Home"
+    user_names = {"Олег": "Oleg", "Аліса": "Alice", "Марк (гість)": "Mark (Guest)"}
+    device_names = {
+        "motion_hall": ("Датчик руху (хол)", "Motion Sensor (Hallway)"),
+        "presence_hall": ("Присутність", "Presence Sensor"),
+        "smart_lock_door": ("Вхідні двері", "Front Door"),
+        "energy_meter_main": ("Лічильник електроенергії", "Electricity Meter"),
+        "water_meter_main": ("Лічильник води", "Water Meter"),
+        "battery_home": ("Домашня батарея (5 кВт·год)", "Home Battery (5 kWh)"),
+        "light_kitchen": ("Світло (кухня)", "Kitchen Light"),
+        "coffee_kitchen": ("Кавоварка", "Coffee Machine"),
+        "plug_kettle": ("Розетка (чайник)", "Kettle Outlet"),
+        "boiler_bath": ("Бойлер", "Boiler"),
+        "light_bathroom": ("Світло (ванна)", "Bathroom Light"),
+        "washer_bath": ("Пральна машина", "Washing Machine"),
+        "temp_bath": ("Температура (ванна)", "Bathroom Temperature"),
+        "window_bath": ("Вікно (ванна)", "Bathroom Window"),
+        "light_living": ("Світло (вітальня)", "Living Room Light"),
+        "garland_living": ("Ялинкові гірлянди", "Christmas Lights"),
+        "speaker_living": ("Колонка (вітальня)", "Living Room Speaker"),
+        "tv_living": ("Телевізор (вітальня)", "Living Room TV"),
+        "plug_tv": ("Розетка (ТВ)", "TV Outlet"),
+        "heater_living": ("Обігрівач (вітальня)", "Living Room Heater"),
+        "motion_living": ("Датчик руху (вітальня)", "Motion Sensor (Living Room)"),
+        "temp_living": ("Температура (вітальня)", "Living Room Temperature"),
+        "window_living": ("Вікно (вітальня)", "Living Room Window"),
+        "light_bedroom": ("Світло (спальня)", "Bedroom Light"),
+        "temp_bedroom": ("Температура (спальня)", "Bedroom Temperature"),
+        "window_bedroom": ("Вікно (спальня)", "Bedroom Window"),
+    }
+    rule_names = {
+        "rule_boiler_safety": ("Жорстка межа бойлера (безпека)", "Boiler Safety Limit"),
+        "rule_window_heat": ("Відкрите вікно -> обігрівач вимкнено", "Open Window → Heater Off"),
+        "rule_eco_leave": ("Економія вдень (робочий день)", "Weekday Daytime Savings"),
+        "rule_light_evening": ("Вечірнє світло у вітальні (19:00)", "Living Room Evening Lights (19:00)"),
+    }
+    # Rules generated by the optimizers keep their date suffix; translate the prefix.
+    rule_name_prefixes = {
+        "Заряд батареї ": "Battery charge ",
+        "Кінець заряду батареї ": "Battery charging complete ",
+        "Розряд батареї у пік ": "Battery peak discharge ",
+        "Кінець розряду батареї ": "Battery discharge complete ",
+        "Оптимальне прання ": "Optimized wash ",
+        "Оптимальний нагрів бойлера ": "Optimized boiler heating ",
+    }
+    rule_explanations = {
+        "Mandatory: спрацьовує завжди, без ШІ.": "Mandatory: always executes without AI.",
+        "Mandatory: економія енергії.": "Mandatory: saves energy.",
+        "Dynamic: якщо вдома хтось залишився — вирішує AI-арбітр.":
+            "Dynamic: if someone is home, the AI arbitrator decides.",
+        "Dynamic: за 5 хв до 19:00 звіряє присутність; якщо вдома ніхто — питає, чи виконувати сьогодні (пре-чек).":
+            "Dynamic: checks presence 5 minutes before 19:00; if nobody is home, asks whether to run today (pre-check).",
+    }
+
+    def _translate_optimizer_text(text: str) -> str:
+        """Translate explanations of plans generated by the old Ukrainian version."""
+        import re
+        text = re.sub(
+            r"Гріти о (\d{2}:\d{2}) до (\d+)°C \(~(\d+) хв, ([\d.]+) кВт·год\): "
+            r"на момент попиту (\d{2}:\d{2}) вода буде ([\d.]+)°C\.",
+            r"Heat at \1 to \2°C (~\3 min, \4 kWh): water reaches \6°C by demand at \5.",
+            text)
+        text = re.sub(
+            r"Обігрів просто перед попитом обійшовся б у ~([\d.]+) PLN "
+            r"\(τ≈(\d+) хв\) — економія ~([\d.]+) PLN\.",
+            r"Heating just before demand would cost ~\1 PLN (τ≈\2 min) — "
+            r"saving ~\3 PLN.", text)
+        text = re.sub(
+            r"Заряд о (\d{2}:\d{2}) \(([\d.]+) PLN\), розряд з (\d{2}:\d{2}) "
+            r"покриє вечірній пік\.",
+            r"Charge at \1 (\2 PLN), discharge from \3 covers the evening peak.", text)
+        text = re.sub(
+            r"Втрати round-trip η=([\d.]+) вже враховані в об'ємі заряду\. "
+            r"Проти покупки вечора напросто \(~([\d.]+) PLN\) — економія ~([\d.]+) PLN\.",
+            r"Round-trip losses η=\1 are included in the charge amount. "
+            r"Compared with buying evening usage from the grid (~\2 PLN), saves ~\3 PLN.",
+            text)
+        text = re.sub(
+            r"Прання о (\d{2}:\d{2}) \(([\d.]+) PLN\) замість звичайного "
+            r"(\d{2}:\d{2}) \(~([\d.]+) PLN\) — економія ~([\d.]+) PLN; "
+            r"готове до (\d{2}:\d{2})\.",
+            r"Wash at \1 (\2 PLN) instead of the usual \3 (~\4 PLN) — "
+            r"saving ~\5 PLN; ready by \6.", text)
+        return text
+    calendar_titles = {
+        "Пиво з друзями в місті": "Drinks with friends downtown",
+        "Робоча нарада онлайн (вдома)": "Online work meeting (at home)",
+    }
+
+    changed = False
+    for user in db.query(User).all():
+        if user.display_name in user_names:
+            user.display_name = user_names[user.display_name]
+            changed = True
+    for device in db.query(Device).all():
+        legacy = device_names.get(device.id)
+        if legacy and device.name == legacy[0]:
+            device.name = legacy[1]
+            changed = True
+    for rule in db.query(Rule).all():
+        legacy_name = rule_names.get(rule.id)
+        if legacy_name and rule.name == legacy_name[0]:
+            rule.name = legacy_name[1]
+            changed = True
+        for old_prefix, new_prefix in rule_name_prefixes.items():
+            if rule.name.startswith(old_prefix):
+                rule.name = new_prefix + rule.name[len(old_prefix):]
+                changed = True
+        translated = rule_explanations.get(rule.explanation)
+        if translated:
+            rule.explanation = translated
+            changed = True
+        elif rule.origin == "optimizer" and rule.explanation:
+            new_explanation = _translate_optimizer_text(rule.explanation)
+            if new_explanation != rule.explanation:
+                rule.explanation = new_explanation
+                changed = True
+    for event in db.query(CalendarEvent).all():
+        translated = calendar_titles.get(event.title)
+        if translated:
+            event.title = translated
+            changed = True
+    for plan in db.query(ProviderPlan).all():
+        translated = {
+            "G12w день/ніч": "G12w Day/Night",
+            "G11 однотарифний": "G11 Single-Rate",
+            "G12d 3-зонний": "G12d Three-Zone",
+        }.get(plan.name)
+        if translated:
+            plan.name = translated
+            changed = True
+    if changed:
+        db.commit()

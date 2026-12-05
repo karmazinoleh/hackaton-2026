@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
 import { Pix } from '../pix'
+import { englishError, englishText } from '../i18n'
 
 // ── ЗВИЧА (A2 фронт) ──────────────────────────────────────────────
 // Картки пропозицій майнера (streak ≥ 3, confidence, послідовність) →
@@ -23,15 +24,15 @@ type Proposal = {
   created?: string
 }
 
-const DAY_CLASS_UA: Record<string, string> = {
-  weekday: 'будні', weekend: 'вихідні', mixed: 'щодня',
+const DAY_CLASS_LABELS: Record<string, string> = {
+  weekday: 'Weekdays', weekend: 'Weekends', mixed: 'Every day',
 }
 
 function cronShort(cron: string): string {
   const parts = (cron ?? '').trim().split(/\s+/)
   if (parts.length < 5) return cron
   const dow = parts[4]
-  const when = dow === '1-5' ? 'пн–пт' : dow === '6,0' || dow === '0,6' ? 'сб–нд' : 'щодня'
+  const when = dow === '1-5' ? 'Mon–Fri' : dow === '6,0' || dow === '0,6' ? 'Sat–Sun' : 'Every day'
   return `${when} ${parts[1]}:${parts[0]}`
 }
 
@@ -52,7 +53,7 @@ export default function Habits() {
       setNote('✓ ' + msg)
       refetch(); refetchSum()
     } catch (e: any) {
-      setNote('✗ ' + (e?.data?.detail ?? e?.message ?? 'помилка'))
+      setNote('✗ ' + englishError(e?.data?.detail ?? e?.message, 'The operation failed.'))
     } finally { setBusy(false) }
   }
 
@@ -61,30 +62,30 @@ export default function Habits() {
 
   return (
     <div>
-      <div className="sec-title">══════ <b>ЗВИЧА-МАЙНЕР</b> ══════</div>
+      <div className="sec-title">══════ <b>HABIT MINER</b> ══════</div>
 
       <div className="rule-ctrl" style={{ marginBottom: 12 }}>
         <button className="btn" disabled={busy}
           onClick={() => doIt(() => api.post('/sim/generate_history', { days: 3 }),
-            '3 доби історії згенеровано (LLM-задачі скипнуті)')}>
-          ▶ ЗГЕНЕРУВАТИ 3 ДОБИ ІСТОРІЇ
+            'Generated 3 days of history (LLM jobs skipped).')}>
+          ▶ GENERATE 3 DAYS OF HISTORY
         </button>
         <button className="btn" disabled={busy}
           onClick={() => doIt(() => api.post('/habits/run-daily', {}),
-            'AI-день прогнано: дайджест + звича + оптимізатор + календар')}>
-          ⟲ ПРОГНАТИ AI-ДЕНЬ
+            'AI day completed: digest + habits + optimizer + calendar.')}>
+          ⟲ RUN AI DAY
         </button>
-        <span className="dim">демо-шлях: історія → AI-день → картки нижче</span>
+        <span className="dim">Demo flow: history → AI day → proposals below</span>
       </div>
       {note && <div className={note.startsWith('✓') ? 'ok-note' : 'err-list'} style={{ marginBottom: 10 }}>{note}</div>}
 
       <div className="sub-h" style={{ marginBottom: 8 }}>
-        ПРОПОЗИЦІЇ ({pending.length}) — приймаються через валідатор правил
+        PROPOSALS ({pending.length}) — accepted through the rule validator
       </div>
       {pending.length === 0 && (
         <div className="card dim" style={{ marginBottom: 14 }}>
-          Поки нема пропозицій. Стабільна звича = однакові дії в один 15-хв бакет
-          строго ≥ 3 доби поспіль. Згенеруй історію і прогони AI-день.
+          No proposals yet. A stable habit means the same actions in the same 15-minute
+          window for at least 3 consecutive days. Generate history and run the AI day.
         </div>
       )}
       <div className="habit-grid" style={{ marginBottom: 18 }}>
@@ -92,14 +93,14 @@ export default function Habits() {
           busy={busy}
           onAccept={(as_type) => doIt(
             () => api.post(`/habits/proposals/${p.id}/accept`, { as_type }),
-            `прийнято як ${as_type} → правило створено`)}
+            `Accepted as ${as_type} → rule created.`)}
           onReject={() => doIt(
             () => api.post(`/habits/proposals/${p.id}/reject`, {}),
-            'відхилено (кулдаун 7 віртуальних діб)')} />)}
+            'Rejected (7 virtual-day cooldown).')} />)}
       </div>
 
       {history.length > 0 && (<>
-        <div className="sub-h" style={{ marginBottom: 8 }}>ІСТОРІЯ РІШЕНЬ</div>
+        <div className="sub-h" style={{ marginBottom: 8 }}>DECISION HISTORY</div>
         <div className="habit-grid" style={{ marginBottom: 18 }}>
           {history.map((p) => (
             <div key={p.id} className={`habit-card ${p.status}`}>
@@ -116,18 +117,18 @@ export default function Habits() {
         </div>
       </>)}
 
-      <div className="sec-title">══════ <b>ПІДСУМКИ ДНЯ</b> ══════</div>
+      <div className="sec-title">══════ <b>DAILY SUMMARIES</b> ══════</div>
       {summaries?.ai_stats && (
         <div className="row" style={{ marginBottom: 10 }}>
-          <span className="badge">невидимий ШІ: {summaries.ai_stats.calls ?? 0} викликів</span>
-          <span className="badge">~{summaries.ai_stats.tokens_est ?? 0} токенів</span>
+          <span className="badge">AI calls: {summaries.ai_stats.calls ?? 0}</span>
+          <span className="badge">~{summaries.ai_stats.tokens_est ?? 0} tokens</span>
           {summaries.ai_stats.available === false && (
-            <span className="badge" style={{ color: 'var(--amber)' }}>AI офлайн → fallback</span>)}
+            <span className="badge" style={{ color: 'var(--amber)' }}>AI offline → fallback</span>)}
         </div>
       )}
       {(summaries?.days ?? []).length === 0 && (
-        <div className="card dim">Підсумки зʼявляться після AI-дня (23:00 за віртуальним
-          часом або кнопкою «Прогнати AI-день»).</div>
+        <div className="card dim">Summaries appear after the AI day (23:00 virtual time
+          or when you click “Run AI Day”).</div>
       )}
       {(summaries?.days ?? []).map((d: any) => (
         <div key={d.date} className="summary-item">
@@ -147,8 +148,8 @@ function HabitCard({ p, canAccept, busy, onAccept, onReject }:
     <div className="habit-card">
       <div className="habit-head">
         <b>{p.pattern?.approx_time ?? '?'}</b>
-        <span className="tag">{DAY_CLASS_UA[p.day_class] ?? p.day_class}</span>
-        <span className="streak">🔥 {p.streak} поспіль</span>
+         <span className="tag">{DAY_CLASS_LABELS[p.day_class] ?? p.day_class}</span>
+         <span className="streak">🔥 {p.streak} consecutive days</span>
       </div>
       <div className="conf-bar" title={`confidence ${p.confidence}`}>
         {Array.from({ length: 10 }, (_, i) => (
@@ -157,25 +158,27 @@ function HabitCard({ p, canAccept, busy, onAccept, onReject }:
       <div className="habit-seq">
         {(p.pattern?.sequence ?? []).map((s) => `${s.device}.${s.action}`).join(' → ')}
       </div>
-      <div style={{ fontSize: 13, margin: '6px 0' }}>{p.explanation}</div>
+       <div style={{ fontSize: 13, margin: '6px 0' }}>
+         {englishError(p.explanation, 'A recurring pattern was detected.')}
+       </div>
       {(p.pattern?.days ?? []).length > 0 && (
         <div className="dim" style={{ fontSize: 11.5 }}>
-          спостереження: {(p.pattern?.days ?? []).join(', ')}
+          Observed on: {(p.pattern?.days ?? []).join(', ')}
         </div>
       )}
       {canAccept ? (
         <div className="habit-btns">
           <button className="btn" disabled={busy} onClick={() => onAccept('mandatory')}>
-            ОБОВʼЯЗКОВЕ
+            MANDATORY
           </button>
           <button className="btn ghost" disabled={busy} onClick={() => onAccept('dynamic')}>
-            ДИНАМІЧНЕ
+            DYNAMIC
           </button>
-          <button className="btn ghost" disabled={busy} onClick={onReject}>✕ відхилити</button>
+          <button className="btn ghost" disabled={busy} onClick={onReject}>✕ Reject</button>
         </div>
       ) : (
         <div className="dim" style={{ marginTop: 8, fontSize: 12.5 }}>
-          <Pix name="warning" state="warn" size={12} /> потрібне право create_rule
+          <Pix name="warning" state="warn" size={12} /> create_rule permission required
         </div>
       )}
     </div>

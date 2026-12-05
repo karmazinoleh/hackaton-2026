@@ -8,13 +8,13 @@ from .registry import register
 @register
 class SmartLock(BaseDevice):
     type = "smart_lock"
-    display = "Вхідні двері"
+    display = "Front Door"
     sensitive = True
 
     manifest = {
         "state": {
-            "lock": {"type": "enum", "values": ["locked", "unlocked"], "label": "Замок"},
-            "door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"},
+            "lock": {"type": "enum", "values": ["locked", "unlocked"], "label": "Lock"},
+            "door": {"type": "enum", "values": ["closed", "open"], "label": "Door"},
         },
         "actions": {
             "lock": {"params": {}, "requires": "control"},

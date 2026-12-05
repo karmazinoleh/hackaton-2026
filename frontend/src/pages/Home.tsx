@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { useRooms, useSim, useLive } from '../api/live'
 import { deviceIsOn } from '../components/DeviceCard'
 import { Pix } from '../pix'
+import { englishError, englishOptimizerText, englishText } from '../i18n'
 
 // ── HOME-ХАБ (FE1) ────────────────────────────────────────────────
 // Стартова сторінка у стилі buildfetch-hero: вибір «план квартири»
@@ -28,7 +29,7 @@ export default function Home() {
       <div className="home-hero">
         <h1>AMBIENT <span className="logo-sub">//</span> SMART HOME</h1>
         <div className="sub">
-          детерміноване ядро · LLM на краях · віртуальний час ×{sim?.speed ?? '—'}
+          Deterministic core · LLM at the edges · virtual time ×{sim?.speed ?? '—'}
         </div>
       </div>
 
@@ -36,25 +37,25 @@ export default function Home() {
         <Link to="/plan" className="home-tile">
           <div className="t-head">
             <Pix name="plan" state="blue" size={22} />
-            <b>ПЛАН КВАРТИРИ</b>
+            <b>FLOOR PLAN</b>
           </div>
           <MiniPlan rooms={rooms} />
           <div className="t-sub" style={{ marginTop: 10 }}>
-            план з розміщеними девайсами · клікни кімнату — керуй нею
+            Mapped devices · click a room to control it
           </div>
         </Link>
 
         <Link to="/devices" className="home-tile">
           <div className="t-head">
             <Pix name="grid" state="on" size={22} />
-            <b>ПАНЕЛЬ ДЕВАЙСІВ</b>
+            <b>DEVICE DASHBOARD</b>
           </div>
           <div className="t-sub" style={{ fontSize: 20, color: 'var(--text)' }}>
             <span className="on">{onCount}</span> / {devs.length}
-            <span className="dim" style={{ fontSize: 13 }}> працюють зараз</span>
+            <span className="dim" style={{ fontSize: 13 }}> online now</span>
           </div>
           <div className="t-sub" style={{ marginTop: 10 }}>
-            всі девайси одним списком · фільтри кімната/тип/стан
+            All devices in one list · filter by room, type, or status
           </div>
         </Link>
       </div>
@@ -64,62 +65,64 @@ export default function Home() {
           <Pix name="clock" state="text" size={14} />
           {sim ? String(sim.now).slice(5, 16) : '…'}
         </span>
-        <span className="strip-item">
+        <span className="strip-item"
+          title="Current net power draw of the whole home: the sum of all device loads minus any battery discharge.">
           <Pix name="energy" state={totalW ? 'on' : 'off'} size={14} />
+          <span className="form-text">Home load:</span>
           <span className={totalW ? 'watts' : 'dim'}>
-            {totalW != null ? Math.round(totalW) + ' Вт' : '… Вт'}
+            {totalW != null ? Math.round(totalW) + ' W' : '… W'}
           </span>
         </span>
         <span className="strip-item">
           <Pix name="presence" state={atHome ? 'on' : 'off'} size={14} />
-          {atHome ? 'хтось вдома' : 'дім порожній'}
+          {atHome ? 'Someone is home' : 'Home is empty'}
         </span>
         {activeMood && (
           <span className="strip-item">
             <Pix name="mood" state="blue" size={14} />
-            настрій: {activeMood.icon} {activeMood.name}
+            Mood: {activeMood.icon} {englishText(activeMood.name)}
           </span>
         )}
         {saved && (
           <span className="strip-item" style={{ borderColor: 'var(--green)' }}>
-            💰 {saved.explanation}
+            💰 {englishError(englishOptimizerText(saved.explanation), 'Energy savings recorded.')}
           </span>
         )}
       </div>
 
-      <div className="sec-title">══════ <b>МОДУЛІ</b> ══════</div>
+      <div className="sec-title">══════ <b>MODULES</b> ══════</div>
       <div className="home-modules">
         <Link to="/chat" className="home-module">
           <Pix name="chat" state="text" size={18} />
-          <span className="grow">Чат-асистент</span>
-          <span className="cnt">керування голосом/текстом</span>
+          <span className="grow">Chat assistant</span>
+          <span className="cnt">Voice and text control</span>
         </Link>
         <Link to="/moods" className="home-module">
           <Pix name="mood" state="text" size={18} />
-          <span className="grow">Настрої дому</span>
-          <span className="cnt">{(moods ?? []).length} пресетів</span>
+          <span className="grow">Home moods</span>
+          <span className="cnt">{(moods ?? []).length} presets</span>
         </Link>
         <Link to="/rules" className="home-module">
           <Pix name="rule" state="text" size={18} />
-          <span className="grow">Правила</span>
-          <span className="cnt">{me?.permissions?.rules ? 'керування' : 'лише читання'}</span>
+          <span className="grow">Rules</span>
+          <span className="cnt">{me?.permissions?.rules ? 'Manage' : 'Read only'}</span>
         </Link>
         <Link to="/habits" className="home-module">
           <Pix name="habit" state="text" size={18} />
-          <span className="grow">Звича-майнер</span>
-          <span className="cnt">підсумки дня</span>
+          <span className="grow">Habit miner</span>
+          <span className="cnt">Daily summaries</span>
         </Link>
         {me?.permissions?.finance && (
           <Link to="/reports" className="home-module">
             <Pix name="wallet" state="text" size={18} />
-            <span className="grow">Економіка</span>
-            <span className="cnt">звіти + бенчмарк планів</span>
+            <span className="grow">Economy</span>
+            <span className="cnt">Reports + plan benchmark</span>
           </Link>
         )}
         <Link to="/sim" className="home-module">
           <Pix name="clock" state="text" size={18} />
           <span className="grow">Time Machine</span>
-          <span className="cnt">віртуальний час</span>
+          <span className="cnt">Virtual time</span>
         </Link>
       </div>
     </div>

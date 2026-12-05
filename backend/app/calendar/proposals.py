@@ -16,7 +16,7 @@ def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> Cal
     date_str = event.starts_at.date().isoformat()
     hour = event.starts_at.hour
     draft = {
-        "name": f"Вечір поза домом {date_str} ({event.title[:40]})",
+        "name": f"Out for the Evening {date_str} ({event.title[:40]})",
         "type": "dynamic",
         "trigger": {"kind": "time", "cron": f"0 {max(hour - 5, 0)} * * *"},
         "conditions": [],
@@ -27,26 +27,26 @@ def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> Cal
             {"device": "boiler_bath", "action": "set_mode", "params": {"mode": "off"}},
         ],
         "context_guard": None,
-        "explanation": f"Автопропозиція за подією «{event.title}».",
+        "explanation": f"Automatic proposal based on calendar event “{event.title}”.",
         "validity": {"date": date_str},
         "night_boost": {"cron": "0 23 * * *",
                         "action": {"device": "boiler_bath", "action": "set_mode",
                                    "params": {"mode": "boost"}}},
     }
-    explanation = (f"Сьогодні о {event.starts_at.strftime('%H:%M')} «{event.title}» — "
-                   "ввечері вас, схоже, не буде вдома. Вимкнути некритичну електроніку "
-                   "й перенести нагрів бойлера на ніч (23:00, дешевий тариф)?")
+    explanation = (f"Today at {event.starts_at.strftime('%H:%M')}: “{event.title}”. "
+                   "You may be away this evening. Turn off non-essential devices and "
+                   "shift boiler heating to the off-peak period at 23:00?")
     draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
     if llm and llm.available:
         try:
             out: CalendarProposalOut = llm.generate_json(
-                f"Подія календаря: «{event.title}» о {event.starts_at}. Сьогодні мешканців "
-                "ввечері вдома не буде. Сформулюй коротку пропозицію (1-2 речення) "
-                "вимкнути некритичні прилади та перенести нагрів води на ніч. "
-                'Формат {"explanation":"...","rule":{...дзеркалить чернетку...}}\n'
-                "Чернетка правила (не змінюй девайси): "
+                f"Calendar event: “{event.title}” at {event.starts_at}. The residents "
+                "will be away this evening. Write a brief (1–2 sentence) proposal to "
+                "turn off non-essential devices and shift water heating to off-peak hours. "
+                'Format: {"explanation":"...","rule":{...must mirror the draft...}}\n'
+                "Rule draft (do not change devices): "
                 + str({k: draft[k] for k in ("name", "type", "trigger", "actions")})
-                + "\nЛише JSON.", CalendarProposalOut)
+                + "\nReturn JSON only.", CalendarProposalOut)
             explanation = out.explanation
         except Exception:
             pass

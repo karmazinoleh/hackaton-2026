@@ -20,6 +20,10 @@
   --amber: #f0b13e;
   --warn: #f0b13e;       /* (сумісність) */
   --red: #e5484d;
+
+  /* pixel-terminal typography */
+  --font-terminal: "VT323", ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+  --font-pixel: "Press Start 2P", "Courier New", monospace;
 }
 
 * { box-sizing: border-box; }
@@ -104,6 +108,8 @@ select, input[type="text"], input[type="number"], input[type="password"], input[
   padding: 5px 8px; font-family: inherit; font-size: 13px; border-radius: 0; }
 select:focus, input:focus { outline: none; border-color: var(--blue); }
 .dim { color: var(--dim); font-size: 13px; }
+/* Same primary text color as form controls and values. */
+.form-text { color: var(--text); }
 
 button, .btn { background: var(--bg-2); color: var(--text); border: 2px solid var(--line);
   padding: 5px 12px; cursor: pointer; font-family: inherit; font-size: 13px;
@@ -246,9 +252,9 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 
 .frm { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 .frm label { display: flex; align-items: center; gap: 8px; font-size: 13px;
-  color: var(--dim); flex-wrap: wrap; }
+  color: var(--text); flex-wrap: wrap; }
 .frm .full { width: 100%; }
-.sub-h { color: var(--dim); font-size: 12.5px; letter-spacing: 1px; margin: 8px 0 0; }
+.sub-h { color: var(--text); font-size: 12.5px; letter-spacing: 1px; margin: 8px 0 0; }
 .err-list { border: 2px solid var(--red); color: var(--red); padding: 8px 10px;
   font-size: 13px; margin-top: 8px; }
 .err-list li { margin: 2px 0; }
@@ -365,7 +371,7 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .pg-controls { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 10px; margin-top: 10px; }
 .pg-controls label { display: flex; flex-direction: column; gap: 4px; font-size: 13px;
-  color: var(--dim); }
+  color: var(--text); }
 .pg-controls input[type="range"] { width: 100%; accent-color: var(--blue); }
 .pg-controls input[type="time"], .pg-controls select { width: fit-content; }
 .pg-timeline { width: 100%; height: auto; margin-top: 8px; }
@@ -418,7 +424,7 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .mood-card.mood-active { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
 .mood-icon { font-size: 24px; line-height: 1; }
 .slot-form { border: 1px solid var(--line); padding: 8px 10px; margin-top: 8px; }
-.slot-form label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+.slot-form label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 .slot-form .row { margin-top: 6px; }
 .st-restored { color: var(--amber); }
 .st-partial { color: var(--amber); }
@@ -448,7 +454,7 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .op-title { font-size: 14px; }
 .op-note { margin-top: 4px; font-size: 12.5px; }
 .op-edit { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
-.op-edit label { color: var(--dim); font-size: 13px; display: flex; gap: 8px;
+.op-edit label { color: var(--text); font-size: 13px; display: flex; gap: 8px;
   align-items: center; }
 .op-warn { color: var(--amber); font-size: 12.5px; }
 .days { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -458,3 +464,42 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .op-outcome b { color: var(--green); }
 .btn.tiny { padding: 3px 10px; font-size: 12.5px; }
 .op-details { margin-top: 8px; }
+
+/* ════════════════════════════════════════════════════════════════
+   PIXEL TYPOGRAPHY IN FORMS
+   VT323 = pixel body of controls; Press Start 2P = form headings.
+   Kept at the end of the file so it overrides the base form styles.
+   ════════════════════════════════════════════════════════════════ */
+input, select, textarea,
+.login, .frm, .slot-form, .pg-controls, .op-edit {
+  font-family: var(--font-terminal);
+}
+input, select, textarea {
+  font-size: 17px; letter-spacing: 0.3px;
+}
+.frm label, .slot-form label, .pg-controls label, .op-edit label,
+.login label {
+  font-family: var(--font-terminal); font-size: 17px; letter-spacing: 0.3px;
+}
+.frm button, .slot-form button, .pg-controls button, .op-edit button,
+.login button {
+  font-family: var(--font-terminal); font-size: 16px; letter-spacing: 0.3px;
+}
+.login h1, .modal-head b, .sub-h {
+  font-family: var(--font-pixel); line-height: 1.8; letter-spacing: 1px;
+}
+.login h1 { font-size: 11px; }
+.modal-head b { font-size: 10px; }
+.sub-h { font-size: 9px; margin-top: 10px; }
+.login-error { font-family: var(--font-terminal); font-size: 16px; }
+
+/* Text-like fields without an explicit type (e.g. <input className="full">)
+   otherwise miss the base field styling and render with a white UA background. */
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+select, textarea {
+  background: var(--bg-2); color: var(--text);
+  border: 2px solid var(--line); padding: 5px 8px; border-radius: 0;
+  font-family: var(--font-terminal); font-size: 17px; letter-spacing: 0.3px;
+}
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus,
+select:focus, textarea:focus { outline: none; border-color: var(--blue); }

@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { api, roomUa } from '../api/client'
+import { api, roomEn } from '../api/client'
 import { useRooms } from '../api/live'
 import { DeviceCard, deviceIsOn } from '../components/DeviceCard'
 import { Pix, pixForType } from '../pix'
@@ -25,7 +25,7 @@ export default function Room() {
   const roomId = Number(id)
   const room = data?.rooms.find((r) => r.id === roomId)
 
-  if (isLoading) return <div className="dim">… завантаження кімнати</div>
+  if (isLoading) return <div className="dim">… Loading room</div>
   if (!room) return <Navigate to="/plan" replace />
 
   const onCount = room.devices.filter(deviceIsOn).length
@@ -34,10 +34,10 @@ export default function Room() {
     <div>
       <div className="crumb">
         <Link to="/plan" className="back-link">
-          <Pix name="back" state="text" size={14} /> ПЛАН
+          <Pix name="back" state="text" size={14} /> FLOOR PLAN
         </Link>
-        <b>{roomUa(room.name).toUpperCase()}</b>
-        <span className="dim">· {onCount}/{room.devices.length} активні</span>
+        <b>{roomEn(room.name).toUpperCase()}</b>
+        <span className="dim">· {onCount}/{room.devices.length} active</span>
       </div>
 
       <div className="devices-grid">
@@ -47,13 +47,13 @@ export default function Room() {
       </div>
 
       {room.devices.length === 0 && (
-        <div className="card dim">У цій кімнаті поки нема девайсів.</div>
+        <div className="card dim">There are no devices in this room yet.</div>
       )}
 
       <div style={{ marginTop: 16 }}>
         <Link to="/plan" className="btn ghost" style={{ display: 'inline-flex',
           alignItems: 'center', gap: 6 }}>
-          <Pix name="plan" state="text" size={14} /> назад до плану квартири
+          <Pix name="plan" state="text" size={14} /> Back to floor plan
         </Link>
       </div>
     </div>

@@ -102,11 +102,13 @@ export function can(me: MeDto | undefined, resource: string, action: string,
   return false
 }
 
-// Українські назви кімнат (seed-імена стабільні; див. docs/FRONTEND_PLAN.md §5)
-export const ROOM_UA: Record<string, string> = {
-  Hallway: 'Хол', Kitchen: 'Кухня', Bathroom: 'Ванна',
-  'Living Room': 'Вітальня', Bedroom: 'Спальня',
+// Room names from the database are English; retain compatibility with existing demo DBs.
+export const ROOM_EN: Record<string, string> = {
+  Hallway: 'Hallway', Kitchen: 'Kitchen', Bathroom: 'Bathroom',
+  'Living Room': 'Living Room', Bedroom: 'Bedroom',
+  Хол: 'Hallway', Кухня: 'Kitchen', Ванна: 'Bathroom',
+  Вітальня: 'Living Room', Спальня: 'Bedroom',
 }
-export function roomUa(name: string): string {
-  return ROOM_UA[name] ?? name
+export function roomEn(name: string): string {
+  return ROOM_EN[name] ?? name
 }

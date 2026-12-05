@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, can, MeDto, roomUa, DeviceDto, RoomDto } from '../api/client'
+import { api, can, MeDto, roomEn, DeviceDto, RoomDto } from '../api/client'
 import { useRooms } from '../api/live'
 import { Pix } from '../pix'
+import { englishError, englishOptimizerText, englishText } from '../i18n'
 
 // ── ПРАВИЛА (A1a) ──────────────────────────────────────────────────
 // Список з бейджами mandatory/dynamic · toggle is_active · редактор
@@ -17,7 +18,7 @@ type RuleDto = {
 }
 
 const OPS = ['eq', 'ne', 'gt', 'lt', 'gte', 'lte', 'in'] as const
-const DAY_LBL = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+const DAY_LBL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // ── людське представлення тригера/дій ───────────────────────────
 function cronHuman(cron: string): string {
@@ -25,12 +26,12 @@ function cronHuman(cron: string): string {
   if (parts.length < 5) return cron
   const [m, h, , , dow] = parts
   const time = `${h.length === 2 ? h : '0' + h}:${m.length === 2 ? m : '0' + m}`
-  let when = 'щодня'
-  if (dow === '1-5' || dow === '1,2,3,4,5') when = 'пн–пт'
-  else if (dow === '6,0' || dow === '0,6') when = 'сб–нд'
-  else if (dow === '*') when = 'щодня'
+  let when = 'Every day'
+  if (dow === '1-5' || dow === '1,2,3,4,5') when = 'Mon–Fri'
+  else if (dow === '6,0' || dow === '0,6') when = 'Sat–Sun'
+  else if (dow === '*') when = 'Every day'
   else when = dow.split(',').map((d) => DAY_LBL[Number(d) % 7] ?? d).join(',')
-  return `${when} о ${time}`
+  return `${when} at ${time}`
 }
 
 function trigHuman(r: RuleDto): string {
@@ -49,9 +50,9 @@ function actionsHuman(actions: any[]): string {
 function guardHuman(g: any): { label: string; cls: string } | null {
   if (!g) return null
   const src = g.source ?? 'learning'
-  if (src === 'learned') return { label: `guard: вивчено автоматично (${g.samples ?? '?'} дн.)`, cls: 'learned' }
-  if (src === 'manual') return { label: 'guard: заданий вручну', cls: 'dynamic' }
-  return { label: `guard: ВЧИТЬСЯ (снапшотів: ${g.samples ?? 0})`, cls: 'learning' }
+  if (src === 'learned') return { label: `Guard: learned automatically (${g.samples ?? '?'} days)`, cls: 'learned' }
+  if (src === 'manual') return { label: 'Guard: set manually', cls: 'dynamic' }
+  return { label: `Guard: learning (${g.samples ?? 0} snapshots)`, cls: 'learning' }
 }
 
 // ── редактор ────────────────────────────────────────────────────
@@ -144,7 +145,10 @@ export default function Rules() {
   const act = async (fn: () => Promise<unknown>, note?: string) => {
     setBusy(true); setErrors(null); setOkNote(null)
     try { await fn(); if (note) setOkNote(note); refetch() }
-    catch (e: any) { setErrors(e?.data?.errors ?? [e?.data?.detail ?? e?.message ?? 'помилка']) }
+    catch (e: any) {
+      setErrors((e?.data?.errors ?? [e?.data?.detail ?? e?.message]).map(
+        (x: unknown) => englishError(x, 'The operation failed. Please review the rule.')))
+    }
     finally { setBusy(false) }
   }
 
@@ -188,10 +192,11 @@ export default function Rules() {
     setBusy(true); setErrors(null); setOkNote(null)
     try {
       const r = await api.post('/rules/validate', draftToRule(draft))
-      if ((r as any).ok) setOkNote('✓ правило валідне — можна зберігати')
+      if ((r as any).ok) setOkNote('✓ Rule is valid and ready to save.')
       else setErrors((r as any).errors ?? ['?'])
     } catch (e: any) {
-      setErrors(e?.data?.errors ?? [e?.data?.detail ?? e?.message ?? 'помилка'])
+      setErrors((e?.data?.errors ?? [e?.data?.detail ?? e?.message]).map(
+        (x: unknown) => englishError(x, 'Validation failed. Review the rule details.')))
     } finally { setBusy(false) }
   }
 
@@ -204,28 +209,29 @@ export default function Rules() {
       else await api.post('/rules', body)
       setDraft(null); refetch()
     } catch (e: any) {
-      setErrors(e?.data?.errors ?? [e?.data?.detail ?? e?.message ?? 'помилка'])
+      setErrors((e?.data?.errors ?? [e?.data?.detail ?? e?.message]).map(
+        (x: unknown) => englishError(x, 'Unable to save the rule.')))
     } finally { setBusy(false) }
   }
 
   return (
     <div>
-      <div className="sec-title">══════ <b>ПРАВИЛА</b> ══════
+      <div className="sec-title">══════ <b>RULES</b> ══════
         <span style={{ float: 'right' }}>
-          {rules.filter((r) => r.is_active).length} активних · {rules.length} всього
+          {rules.filter((r) => r.is_active).length} active · {rules.length} total
         </span>
       </div>
 
       {canEdit && (
         <div className="rule-ctrl" style={{ marginBottom: 12 }}>
           <button className="btn" onClick={() => { setDraft(emptyDraft()); setErrors(null); setOkNote(null) }}>
-            + НОВЕ ПРАВИЛО
+            + NEW RULE
           </button>
-          <span className="dim">створення/редагування йде через валідатор (POST /rules/validate)</span>
+          <span className="dim">Rules are validated before saving (POST /rules/validate)</span>
         </div>
       )}
       {!canEdit && <div className="dim" style={{ marginBottom: 12 }}>
-        ✗ редагування недоступне: потрібне право create_rule (демо: Марк — лише читання)
+        ✗ Editing unavailable: create_rule permission required (demo: Mark has read-only access)
       </div>}
 
       <div className="rule-list">
@@ -234,43 +240,43 @@ export default function Rules() {
           return (
             <div key={r.id} className={`rule-card${r.is_active ? '' : ' inactive'}`}>
               <div className="rule-head">
-                <b>{r.name}</b>
-                <span className={`tag ${r.type}`}>{r.type === 'mandatory' ? 'ОБОВʼЯЗКОВЕ' : 'ДИНАМІЧНЕ'}</span>
+                <b>{englishText(r.name)}</b>
+                <span className={`tag ${r.type}`}>{r.type === 'mandatory' ? 'MANDATORY' : 'DYNAMIC'}</span>
                 <span className="tag origin">{r.origin}</span>
                 {r.mode && <span className="tag">{r.mode}</span>}
-                {r.validity?.date && <span className="tag dynamic">одноразове: {r.validity.date}</span>}
-                {r.priority >= 100 && <span className="tag">безпека · p{r.priority}</span>}
+                {r.validity?.date && <span className="tag dynamic">One-time: {r.validity.date}</span>}
+                {r.priority >= 100 && <span className="tag">Safety · p{r.priority}</span>}
               </div>
               <div className="rule-when">{trigHuman(r)}</div>
               <div className="rule-actions-line">{actionsHuman(r.actions)}</div>
               <div className="rule-tags">
                 {g && <span className={`tag ${g.cls}`}>{g.label}</span>}
-                {r.explanation && <span className="tag">{r.explanation}</span>}
+                {r.explanation && <span className="tag">{englishOptimizerText(r.explanation)}</span>}
               </div>
               {canEdit && (
                 <div className="rule-ctrl">
                   <button disabled={busy}
                     onClick={() => patch(r.id, { is_active: !r.is_active },
-                      r.is_active ? 'правило зупинено' : 'правило активовано')}>
-                    {r.is_active ? '⏸ зупинити' : '▶ активувати'}
+                      r.is_active ? 'Rule paused.' : 'Rule activated.')}>
+                    {r.is_active ? '⏸ Pause' : '▶ Activate'}
                   </button>
-                  <button onClick={() => openEdit(r)}>✎ редагувати</button>
-                  <button onClick={() => setLogOf({ id: r.id, name: r.name })}>☰ лог виконань</button>
+                  <button onClick={() => openEdit(r)}>✎ Edit</button>
+                  <button onClick={() => setLogOf({ id: r.id, name: r.name })}>☰ Execution log</button>
                   {r.type === 'dynamic' && (
                     <button disabled={busy}
-                      onClick={() => act(() => api.post(`/rules/${r.id}/learn-guard`, {}), 'guard перенавчений')}>
-                      ⟳ вивчити guard
+                      onClick={() => act(() => api.post(`/rules/${r.id}/learn-guard`, {}), 'Guard updated from history.')}>
+                      ⟳ Learn guard
                     </button>
                   )}
                   <button disabled={busy}
-                    onClick={() => act(() => api.del(`/rules/${r.id}`), 'правило видалено')}>
+                    onClick={() => act(() => api.del(`/rules/${r.id}`), 'Rule deleted.')}>
                     ✕
                   </button>
                 </div>
               )}
               {!canEdit && (
                 <div className="rule-ctrl">
-                  <button onClick={() => setLogOf({ id: r.id, name: r.name })}>☰ лог виконань</button>
+                  <button onClick={() => setLogOf({ id: r.id, name: r.name })}>☰ Execution log</button>
                 </div>
               )}
             </div>
@@ -285,34 +291,34 @@ export default function Rules() {
         <div className="modal-backdrop" onClick={() => setDraft(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <b>{draft.id ? 'РЕДАГУВАННЯ ПРАВИЛА' : 'НОВЕ ПРАВИЛО'}</b>
+              <b>{draft.id ? 'EDIT RULE' : 'NEW RULE'}</b>
               <div className="dim">
-                детерміноване: тригер → умови → guard → дії; перевірка перед збереженням
+                Deterministic flow: trigger → conditions → guard → actions; validation before saving.
               </div>
             </div>
 
             <div className="frm">
-              <label>назва:
+              <label>Name:
                 <input className="full" style={{ flex: 1 }} value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </label>
-              <label>тип:
+              <label>Type:
                 <button className={`act-btn${draft.type === 'mandatory' ? ' is-active' : ''}`}
-                  onClick={() => setDraft({ ...draft, type: 'mandatory' })}>обовʼязкове</button>
+                  onClick={() => setDraft({ ...draft, type: 'mandatory' })}>Mandatory</button>
                 <button className={`act-btn${draft.type === 'dynamic' ? ' is-active' : ''}`}
-                  onClick={() => setDraft({ ...draft, type: 'dynamic' })}>динамічне</button>
+                  onClick={() => setDraft({ ...draft, type: 'dynamic' })}>Dynamic</button>
               </label>
 
-              <div className="sub-h">ТРИГЕР</div>
-              <label>вид:
+              <div className="sub-h">TRIGGER</div>
+              <label>Kind:
                 <button className={`act-btn${draft.triggerKind === 'time' ? ' is-active' : ''}`}
-                  onClick={() => setDraft({ ...draft, triggerKind: 'time' })}>за часом</button>
+                  onClick={() => setDraft({ ...draft, triggerKind: 'time' })}>Time</button>
                 <button className={`act-btn${draft.triggerKind === 'telemetry' ? ' is-active' : ''}`}
-                  onClick={() => setDraft({ ...draft, triggerKind: 'telemetry' })}>за телеметрією</button>
+                  onClick={() => setDraft({ ...draft, triggerKind: 'telemetry' })}>Telemetry</button>
               </label>
 
               {draft.triggerKind === 'time' && (<>
-                <label>о:
+                <label>At:
                   <input type="time" value={draft.time}
                     onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
                 </label>
@@ -332,11 +338,11 @@ export default function Rules() {
                 </div>
                 <div className="rule-ctrl">
                   <button className="btn ghost tiny"
-                    onClick={() => setDraft({ ...draft, days: [1, 2, 3, 4, 5] })}>робочі дні</button>
+                    onClick={() => setDraft({ ...draft, days: [1, 2, 3, 4, 5] })}>Weekdays</button>
                   <button className="btn ghost tiny"
-                    onClick={() => setDraft({ ...draft, days: [0, 6] })}>вихідні</button>
+                    onClick={() => setDraft({ ...draft, days: [0, 6] })}>Weekends</button>
                   <button className="btn ghost tiny"
-                    onClick={() => setDraft({ ...draft, days: [0, 1, 2, 3, 4, 5, 6] })}>щодня</button>
+                    onClick={() => setDraft({ ...draft, days: [0, 1, 2, 3, 4, 5, 6] })}>Every day</button>
                   <span className="dim">cron: {cronFrom(draft)}</span>
                 </div>
               </>)}
@@ -347,19 +353,19 @@ export default function Rules() {
                     onChange={(id) => setDraft({ ...draft, tDev: id, tField: '' })} />
                   <select value={draft.tField}
                     onChange={(e) => setDraft({ ...draft, tField: e.target.value })}>
-                    <option value="">— поле —</option>
+                    <option value="">— Select field —</option>
                     {stateFields(manifests, devices, draft.tDev).map((f) => <option key={f}>{f}</option>)}
                   </select>
                   <select value={draft.tOp} onChange={(e) => setDraft({ ...draft, tOp: e.target.value })}>
                     {OPS.map((o) => <option key={o}>{o}</option>)}
                   </select>
-                  <input className="target-in" style={{ width: 80 }} placeholder="значення"
+                  <input className="target-in" style={{ width: 80 }} placeholder="Value"
                     value={draft.tVal}
                     onChange={(e) => setDraft({ ...draft, tVal: e.target.value })} />
                 </label>
               )}
 
-              <div className="sub-h">УМОВИ (опційно — чисті предикати перед діями)</div>
+              <div className="sub-h">CONDITIONS (optional predicates evaluated before actions)</div>
               {draft.conditions.map((c, i) => (
                 <CondRow key={i} devices={devices} manifests={manifests} row={c}
                   onChange={(row) => setDraft({ ...draft, conditions: draft.conditions.map((x, j) => j === i ? row : x) })}
@@ -367,10 +373,10 @@ export default function Rules() {
               ))}
               <button className="btn ghost tiny"
                 onClick={() => setDraft({ ...draft, conditions: [...draft.conditions, { device: '', field: '', op: 'eq', value: '' }] })}>
-                + умова
+                + Add condition
               </button>
 
-              <div className="sub-h">ДІЇ (девайси · дії · параметри — з маніфестів)</div>
+              <div className="sub-h">ACTIONS (devices, actions, and parameters from manifests)</div>
               {draft.actions.map((a, i) => (
                 <ActRowEdit key={i} devices={devices} row={a}
                   onChange={(row) => setDraft({ ...draft, actions: draft.actions.map((x, j) => j === i ? row : x) })}
@@ -378,11 +384,11 @@ export default function Rules() {
               ))}
               <button className="btn ghost tiny"
                 onClick={() => setDraft({ ...draft, actions: [...draft.actions, { device: '', action: '', params: {} }] })}>
-                + дія
+                + Add action
               </button>
 
               {draft.type === 'dynamic' && (<>
-                <div className="sub-h">CONTEXT GUARD — очікуваний контекст (пре-чек T−{draft.preCheckMin})</div>
+                <div className="sub-h">CONTEXT GUARD — expected context (pre-check T−{draft.preCheckMin})</div>
                 {draft.guardExpect.map((c, i) => (
                   <CondRow key={i} devices={devices} manifests={manifests} row={c}
                     onChange={(row) => setDraft({ ...draft, guardExpect: draft.guardExpect.map((x, j) => j === i ? row : x) })}
@@ -390,28 +396,28 @@ export default function Rules() {
                 ))}
                 <button className="btn ghost tiny"
                   onClick={() => setDraft({ ...draft, guardExpect: [...draft.guardExpect, { device: 'presence_hall', field: 'presence', op: 'eq', value: 'away' }] })}>
-                  + очікування
+                  + Add expectation
                 </button>
-                <label>без відповіді на пре-чек:
+                <label>If there is no pre-check answer:
                   {(['execute', 'skip', 'arbitrate'] as const).map((v) => (
                     <button key={v} className={`act-btn${draft.onNoAnswer === v ? ' is-active' : ''}`}
                       onClick={() => setDraft({ ...draft, onNoAnswer: v })}>{v}</button>))}
                 </label>
-                <label>пре-чек за хвилин:
+                <label>Pre-check lead time (minutes):
                   <input className="target-in" type="number" min={1} max={60}
                     value={draft.preCheckMin}
                     onChange={(e) => setDraft({ ...draft, preCheckMin: Number(e.target.value) })} />
                 </label>
                 <div className="dim" style={{ fontSize: 12 }}>
-                  порожній guard → бекенд навчить його з історії дому (source=learned/learning)
+                  Empty guard → the backend learns from home history (source=learned/learning).
                 </div>
               </>)}
 
-              <label>одноразове на дату (опційно):
+              <label>One-time date (optional):
                 <input type="date" value={draft.validityDate}
                   onChange={(e) => setDraft({ ...draft, validityDate: e.target.value })} />
               </label>
-              <label>пояснення:
+              <label>Explanation:
                 <input className="full" style={{ flex: 1 }} value={draft.explanation}
                   onChange={(e) => setDraft({ ...draft, explanation: e.target.value })} />
               </label>
@@ -424,9 +430,9 @@ export default function Rules() {
             )}
 
             <div className="modal-actions">
-              <button className="btn ghost" disabled={busy} onClick={validate}>ПЕРЕВІРИТИ</button>
-              <button className="btn" disabled={busy || !draft.name} onClick={save}>ЗБЕРЕГТИ</button>
-              <button className="btn ghost" onClick={() => setDraft(null)}>скасувати</button>
+              <button className="btn ghost" disabled={busy} onClick={validate}>VALIDATE</button>
+              <button className="btn" disabled={busy || !draft.name} onClick={save}>SAVE</button>
+              <button className="btn ghost" onClick={() => setDraft(null)}>Cancel</button>
             </div>
           </div>
         </div>
@@ -437,15 +443,15 @@ export default function Rules() {
   )
 }
 
-// ── дрібні контроли редактора ───────────────────────────────────
+// ── Small editor controls ────────────────────────────────────────
 function DeviceSelect({ devices, value, onChange }:
   { devices: { dev: DeviceDto; room: RoomDto }[]; value: string; onChange: (id: string) => void }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">— девайс —</option>
+      <option value="">— Select device —</option>
       {devices.map(({ dev, room }) => (
         <option key={dev.id} value={dev.id}>
-          {dev.name} ({roomUa(room.name)})
+          {englishText(dev.name)} ({roomEn(room.name)})
         </option>))}
     </select>
   )
@@ -460,17 +466,17 @@ function CondRow({ devices, manifests, row, onChange, onDel }:
       <DeviceSelect devices={devices} value={row.device}
         onChange={(id) => onChange({ ...row, device: id, field: '' })} />
       <select value={row.field} onChange={(e) => onChange({ ...row, field: e.target.value })}>
-        <option value="">— поле —</option>
+        <option value="">— Select field —</option>
         {fields.map((f) => <option key={f}>{f}</option>)}
       </select>
       <select value={row.op} onChange={(e) => onChange({ ...row, op: e.target.value })}>
         {OPS.map((o) => <option key={o}>{o}</option>)}
       </select>
       <input className="target-in" style={{ width: 90 }} value={row.value}
-        placeholder="значення"
+        placeholder="Value"
         onChange={(e) => onChange({ ...row, value: e.target.value })} />
       <button className="act-btn" onClick={onDel}>✕</button>
-      <span className="dim">{manifests ? '' : '… маніфести'}</span>
+      <span className="dim">{manifests ? '' : '… Loading manifests'}</span>
     </div>
   )
 }
@@ -511,7 +517,7 @@ function ActRowEdit({ devices, row, onChange, onDel }:
     <div className="act-edit-row">
       <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
       <select value={row.action} onChange={(e) => pickAction(e.target.value)}>
-        <option value="">— дія —</option>
+        <option value="">— Select action —</option>
         {Object.keys(actions).map((a) => <option key={a}>{a}</option>)}
       </select>
       {Object.entries(spec).map(([k, p]) => p?.type === 'enum' ? (
@@ -529,7 +535,7 @@ function ActRowEdit({ devices, row, onChange, onDel }:
   )
 }
 
-// ── лог виконань: «прозорий детермінізм» ────────────────────────
+// ── Execution log: transparent deterministic behavior ───────────
 function ExecLog({ rule, onClose }: { rule: { id: string; name: string }; onClose: () => void }) {
   const { data } = useQuery<any[]>({
     queryKey: ['rule-exec', rule.id],
@@ -539,11 +545,11 @@ function ExecLog({ rule, onClose }: { rule: { id: string; name: string }; onClos
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <b>ЛОГ ВИКОНАНЬ</b>
+          <b>EXECUTION LOG</b>
           <div className="dim">{rule.name}</div>
         </div>
         <div style={{ marginTop: 10 }}>
-          {(data ?? []).length === 0 && <div className="dim">поки не спрацьовувало</div>}
+          {(data ?? []).length === 0 && <div className="dim">No executions yet.</div>}
           {(data ?? []).map((e, i) => (
             <div key={i} className="logline">
               <span className="dim">{String(e.ts).slice(5, 16)}</span>{' '}
@@ -553,7 +559,7 @@ function ExecLog({ rule, onClose }: { rule: { id: string; name: string }; onClos
           ))}
         </div>
         <div className="modal-actions">
-          <button className="btn ghost" onClick={onClose}>закрити</button>
+          <button className="btn ghost" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>

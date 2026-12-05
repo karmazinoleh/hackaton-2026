@@ -38,13 +38,13 @@ def allowed_devices(db: Session, user: User) -> list[dict]:
     return out
 
 
-@tool("list_devices", "Список девайсів, доступних ТОБІ для керування, з поточним станом", "{}")
+@tool("list_devices", "List devices you are allowed to control, including their current state.", "{}")
 def t_list_devices(db: Session, user: User, rt, args: dict) -> dict:
     return {"devices": allowed_devices(db, user)}
 
 
 @tool("control_device",
-      "Виконати дію над девайсом (дозволеним для цього користувача)",
+      "Perform an action on a device this user is allowed to control.",
       '{"device_id":"light_living","action":"turn_on","params":{}}')
 def t_control(db: Session, user: User, rt, args: dict) -> dict:
     row = db.query(Device).get(args.get("device_id"))
@@ -52,16 +52,15 @@ def t_control(db: Session, user: User, rt, args: dict) -> dict:
         return {"error": "device not found"}
     cap = REGISTRY[row.type].capability()
     if not can_run_action(db, user, row.id, args.get("action", ""), cap):
-        return {"error": f"ACCESS_DENIED: '{user.display_name}' не може виконати "
-                          f"'{args.get('action')}' на {row.id}"}
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot perform "
+                          f"'{args.get('action')}' on {row.id}."}
     res = rt.engine.do_action(row.id, args["action"], args.get("params") or {},
                               rt.clock.now(), source="user")
     return {"ok": True, "state": res}
 
 
 @tool("create_rule",
-      "Створити правило автоматизації. Після створення воно виконується "
-      "детерміністично без ШІ. Формат: "
+      "Create an automation rule. Once created, it runs deterministically without AI. Format: "
       '{"rule":{"name":"...","type":"mandatory|dynamic",'
       '"trigger":{"kind":"time","cron":"M H * * *"},'
       '"actions":[{"device":"...","action":"...","params":{}}],'
@@ -76,7 +75,7 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
         return {"error": "VALIDATION_FAILED", "errors": errors}
     from ..models import Rule as RuleModel
     rule = RuleModel(
-        id=_slug(draft.get("name", "rule")), name=draft.get("name", "Правило"),
+        id=_slug(draft.get("name", "rule")), name=draft.get("name", "Rule"),
         type=draft.get("type", "mandatory"), origin="user", created_by=user.id,
         trigger=draft.get("trigger", {}), conditions=draft.get("conditions", []),
         actions=draft.get("actions", []), context_guard=draft.get("context_guard"),
@@ -87,43 +86,43 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
     rt.hub.broadcast_sync("rule_created", {"id": rule.id, "name": rule.name,
                                            "by": user.display_name})
     return {"ok": True, "rule_id": rule.id,
-            "note": "Правило збережено й активне. Виконання: детерміністичне, 0 токенів."}
+            "note": "Rule saved and active. Execution is deterministic and uses 0 tokens."}
 
 
 @tool("propose_mode",
-      "Запропонувати режим або зміни правил з розкладу користувача. НІЧОГО не "
-      "застосовує до дому одразу: зберігає пропозицію — користувач побачить "
-      "вікно з кнопками Підтвердити/Скасувати/Редагувати. Спершу звір з "
-      "наявними правилами: якщо нове перекриває існуюче — запропонуй "
-      "op:update того правила, а не дубль op:create. Формат operations: "
+      "Propose a mode or rule changes based on the user's schedule. Do NOT apply "
+      "changes immediately: save a proposal for the user to review in a modal with "
+      "Accept/Cancel/Edit buttons. Check existing rules first; if a new request "
+      "overlaps an existing rule, propose op:update instead of a duplicate op:create. "
+      "Format for operations: "
       '[{"op":"create","rule":{"name":"...","type":"mandatory",'
       '"trigger":{"kind":"time","cron":"M H * * DOW"},'
       '"actions":[{"device":"...","action":"...","params":{}}],'
-      '"validity":{"date":"YYYY-MM-DD"} або відсутнє,'
+       '"validity":{"date":"YYYY-MM-DD"} or omitted,'
       '"explanation":"..."},'
-      '"outcome":{"ready_at":"HH:MM","goal":"Гаряча вода до душу"}}, '
+       '"outcome":{"ready_at":"HH:MM","goal":"Hot water ready for the shower"}}, '
       '{"op":"update","rule_id":"...","changes":{"trigger":{...},'
       '"actions":[...],"validity":{...}|null},'
       '"outcome":{"ready_at":"HH:MM","goal":"..."}}]. '
-      "outcome.ready_at = час, КОЛИ РЕЗУЛЬТАТ БУДЕ ГОТОВИЙ користувачу (час "
-      "його події: душ, прихід), НЕ час спрацювання правила; goal = що саме "
-      "буде готово. Для підготовчих правил (нагрів заздалегідь) outcome "
-      "ОБОВʼЯЗКОВИЙ. "
-      "cron: 5-те поле = день тижня (1-5 пн–пт, 6 сб, 0/7 нд, * щодня). "
-      "Повторюваний розклад -> день тижня в cron, validity НЕ задавай; "
-      "правило на конкретну дату -> validity={'date':...}.",
+       "outcome.ready_at is WHEN THE RESULT IS READY for the user (their event time, "
+       "such as a shower or arrival), not the rule trigger time; goal describes what "
+       "will be ready. For preparation rules (such as heating in advance), outcome "
+       "is REQUIRED. "
+       "Cron field 5 is the weekday (1-5 Mon–Fri, 6 Sat, 0/7 Sun, * every day). "
+       "Recurring schedules use the weekday in cron and omit validity; a one-time "
+       "date-specific rule uses validity={'date':...}.",
       '{"name":"...","explanation":"...","operations":[...]}')
 def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
     from ..rules.proposals import validate_operations
     if not has_perm(db, user.id, "module:rules", "create_rule"):
-        return {"error": f"ACCESS_DENIED: у '{user.display_name}' нема права "
-                          "створювати правила"}
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' does not have "
+                          "permission to create rules."}
     ops = args.get("operations") or []
-    name = (args.get("name") or "Режим").strip()[:128]
+    name = (args.get("name") or "Mode").strip()[:128]
     ok, errors, norm = validate_operations(db, user, ops)
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors,
-                "hint": "виправ operations і виклич propose_mode ще раз"}
+                "hint": "Fix the operations and call propose_mode again."}
     # фізика замість інтуїції: тригери нагріву виставляємо за термо-моделлю,
     # щоб цільова t°C була досягнута саме до outcome.ready_at
     from ..rules.proposals import fixup_heat_triggers
@@ -138,28 +137,27 @@ def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
                           {"proposal_id": p.id, "name": name,
                            "kind": kind, "by": user.display_name})
     return {"ok": True, "proposal_id": p.id,
-            "note": "Пропозицію збережено; користувачу відкрито вікно "
-                    "підтвердження. Дім ще НЕ змінено — правило(я) застосуються "
-                    "лише після підтвердження."}
+             "note": "Proposal saved and shown to the user for review. The home has "
+                     "NOT changed; rules will only be applied after confirmation."}
 
 
-@tool("list_rules", "Список активних правил дому", "{}")
+@tool("list_rules", "List active home rules.", "{}")
 def t_list_rules(db: Session, user: User, rt, args: dict) -> dict:
     if not has_perm(db, user.id, "module:rules", "read") and \
        not has_perm(db, user.id, "module:rules", "create_rule"):
-        return {"error": "ACCESS_DENIED: правила недоступні"}
+        return {"error": "ACCESS_DENIED: Rules are not available to this user."}
     rules = db.query(Rule).filter(Rule.is_active.is_(True)).all()
     return {"rules": [{"id": r.id, "name": r.name, "type": r.type, "origin": r.origin,
                        "cron": (r.trigger or {}).get("cron", "")} for r in rules]}
 
 
 @tool("query_savings",
-      "Фінансова статистика дому: витрати і економія за N днів (потребує доступу до "
-      "модуля фінансів)", '{"days":7}')
+       "Home financial statistics: costs and savings for the last N days (requires "
+       "access to the finance module).", '{"days":7}')
 def t_savings(db: Session, user: User, rt, args: dict) -> dict:
     if not has_perm(db, user.id, "module:finance", "read"):
-        return {"error": "ACCESS_DENIED: фінансова статистика недоступна для "
-                         f"'{user.display_name}'"}
+        return {"error": f"ACCESS_DENIED: Financial statistics are unavailable to "
+                         f"'{user.display_name}'."}
     days = int(args.get("days", 7))
     since = rt.clock.now() - __import__("datetime").timedelta(days=days)
     usage = (db.query(ResourceUsage)
@@ -174,7 +172,7 @@ def t_savings(db: Session, user: User, rt, args: dict) -> dict:
                                for s in savings[-10:]]}
 
 
-@tool("calendar_upcoming", "Найближчі події календаря дому", '{"hours":48}')
+@tool("calendar_upcoming", "List upcoming events in the home calendar.", '{"hours":48}')
 def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
     now = rt.clock.now()
     import datetime as dtm
@@ -188,7 +186,7 @@ def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
 
 def _require_moods(db: Session, user: User) -> str | None:
     if not has_perm(db, user.id, "module:moods", "control"):
-        return f"ACCESS_DENIED: настрої дому недоступні для '{user.display_name}'"
+        return f"ACCESS_DENIED: Home moods are unavailable to '{user.display_name}'."
     return None
 
 
@@ -205,9 +203,9 @@ def _find_mood(db: Session, ref) -> Mood | None:
 
 
 @tool("mood_on",
-      "Увімкнути настрій дому за назвою або id (світло+музика+напій+фільм одним "
-      "кліком). Активний настрій замінює попередній.",
-      '{"name":"Різдво"}')
+      "Activate a home mood by name or ID (lights, music, drink, and movie in one "
+      "click). Activating a mood replaces the current one.",
+      '{"name":"Christmas"}')
 def t_mood_on(db: Session, user: User, rt, args: dict) -> dict:
     from ..moods import service as moods_service
     err = _require_moods(db, user)
@@ -216,13 +214,13 @@ def t_mood_on(db: Session, user: User, rt, args: dict) -> dict:
     row = _find_mood(db, args.get("name") or args.get("id"))
     if not row:
         names = [m.name for m in db.query(Mood).all()]
-        return {"error": f"настрій '{args.get('name')}' не знайдено",
+        return {"error": f"Mood '{args.get('name')}' was not found.",
                 "available": names}
     return moods_service.activate(db, rt, user, row)
 
 
 @tool("mood_off",
-      "Вимкнути активний настрій і повернути девайси у стан «до настрою»",
+      "Deactivate the current mood and restore devices to their previous state.",
       "{}")
 def t_mood_off(db: Session, user: User, rt, args: dict) -> dict:
     from ..moods import service as moods_service
@@ -233,11 +231,11 @@ def t_mood_off(db: Session, user: User, rt, args: dict) -> dict:
 
 
 @tool("create_mood",
-      "Створити НОВИЙ настрій дому (зберігається назавжди, вмикається mood_on). "
-      "Слоти: lights {color: warm_gold|candle|white|red|green|blue|purple|pink|"
+      "Create a new home mood (saved permanently and activated with mood_on). "
+      "Slots: lights {color: warm_gold|candle|white|red|green|blue|purple|pink|"
       "orange|teal, brightness 1-100, room}, music {track, volume 0-100}, "
       "drink {drink: espresso|cappuccino|latte|cacao|tea, minutes 1-30}, "
-      "movie {title}. Формат: "
+      "movie {title}. Format: "
       '{"mood":{"name":"...","icon":"emoji","description":"...",'
       '"items":[{"slot":"lights","room_hint":"Living Room","params":{...}}]}}',
       '{"mood":{...}}')
@@ -252,7 +250,7 @@ def t_create_mood(db: Session, user: User, rt, args: dict) -> dict:
     ok, errors = moods_service.validate_items(db, items)
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors}
-    row = Mood(name=str(m.get("name", "Настрій"))[:64],
+    row = Mood(name=str(m.get("name", "Mood"))[:64],
                icon=str(m.get("icon", "✨"))[:16],
                description=str(m.get("description", ""))[:256],
                items=items, origin="ai", created_by=user.id, is_active=False,
@@ -262,8 +260,8 @@ def t_create_mood(db: Session, user: User, rt, args: dict) -> dict:
     rt.hub.broadcast_sync("mood_created", {"id": row.id, "name": row.name,
                                             "by": user.display_name})
     return {"ok": True, "mood_id": row.id,
-            "note": "Настрій збережено. Вмикається mood_on (або через API), "
-                    "виконання — детермінистичне, 0 токенів."}
+             "note": "Mood saved. Activate it with mood_on or the API. Execution is "
+                     "deterministic and uses 0 tokens."}
 
 
 def _slug(name: str) -> str:

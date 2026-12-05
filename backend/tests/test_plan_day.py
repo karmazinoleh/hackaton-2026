@@ -54,7 +54,7 @@ def test_g12w_morning_only_evening_honest_no():
     p = plans[0]
     assert p.window_start.hour < 6
     assert p.expected_saving_pln > 0
-    assert "вода буде 54.8" in p.explanation, "доставка запитаної 55°C (±0.25)"
+    assert "water reaches 54.8" in p.explanation, "доставка запитаної 55°C (±0.25)"
 
 
 def test_cheap_pm_slot_creates_evening_plan():
@@ -71,7 +71,7 @@ def test_cheap_pm_slot_creates_evening_plan():
     assert 15 <= pm.window_start.hour < 19
     assert pm.expected_saving_pln > 0
     # ланцюжок: вечірній план гріє від змішаної-after-душу температури, не від 32
-    assert "вода буде 44.8" in pm.explanation, "доставка запитаної 45°C (±0.25)"
+    assert "water reaches 44.8" in pm.explanation, "доставка запитаної 45°C (±0.25)"
 
 
 def test_day_advance_and_weekend():

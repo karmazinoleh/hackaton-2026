@@ -5,6 +5,7 @@ import { api, attachUser, currentToken, logout, MeDto } from './api/client'
 import { LiveProvider, useLive, useSim } from './api/live'
 import { Pix } from './pix'
 import { applyTheme, currentTheme, type Theme } from './theme'
+import { englishError, englishOptimizerText, englishPrompt, englishRole, englishText } from './i18n'
 import Home from './pages/Home'
 import Plan from './pages/Plan'
 import Room from './pages/Room'
@@ -22,9 +23,7 @@ import PrecheckTest from './pages/PrecheckTest'
 import Login from './pages/Login'
 import Stub from './pages/Stub'
 
-// Оболонка FE0: router + pixel-terminal topbar/nav + глобальні банери
-// (арбітр «в один клік», тости економії). Таби RBAC-видимі: «звіти» —
-// лише з module:finance, «доступ» — лише Owner.
+// FE0 app shell: router, pixel-terminal navigation, and global notices.
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(!!currentToken())
@@ -52,17 +51,17 @@ function Shell() {
   const nav = useNavigate()
 
   const tabs: { to: string; label: string; icon: string; if?: boolean }[] = [
-    { to: '/', label: 'дім', icon: 'home' },
-    { to: '/plan', label: 'план', icon: 'plan' },
-    { to: '/devices', label: 'девайси', icon: 'grid' },
-    { to: '/rules', label: 'правила', icon: 'rule' },
-    { to: '/habits', label: 'звича', icon: 'habit' },
-    { to: '/moods', label: 'настрої', icon: 'mood' },
-    { to: '/chat', label: 'чат', icon: 'chat' },
-    { to: '/calendar', label: 'календар', icon: 'calendar' },
-    { to: '/reports', label: 'звіти', icon: 'wallet', if: me?.permissions.finance },
-    { to: '/access', label: 'доступ', icon: 'user', if: me?.role === 'owner' },
-    { to: '/sim', label: 'час', icon: 'clock' },
+    { to: '/', label: 'Home', icon: 'home' },
+    { to: '/plan', label: 'Floor plan', icon: 'plan' },
+    { to: '/devices', label: 'Devices', icon: 'grid' },
+    { to: '/rules', label: 'Rules', icon: 'rule' },
+    { to: '/habits', label: 'Habits', icon: 'habit' },
+    { to: '/moods', label: 'Moods', icon: 'mood' },
+    { to: '/chat', label: 'Chat', icon: 'chat' },
+    { to: '/calendar', label: 'Calendar', icon: 'calendar' },
+    { to: '/reports', label: 'Reports', icon: 'wallet', if: me?.permissions.finance },
+    { to: '/access', label: 'Access', icon: 'user', if: me?.role === 'owner' },
+    { to: '/sim', label: 'Time', icon: 'clock' },
   ]
 
   return (
@@ -74,28 +73,29 @@ function Shell() {
         </h1>
         <span className="clock dim">{sim ? String(sim.now).slice(5, 16) : '…'}</span>
         <span className="badge">×{sim?.speed ?? '—'}</span>
-        <span className={`badge${totalW ? ' watts' : ''}`}>
-          {totalW != null ? Math.round(totalW) + ' Вт' : '— Вт'}
+        <span className={`badge${totalW ? ' watts' : ''}`}
+          title="Current net power draw of the whole home: the sum of all device loads minus any battery discharge.">
+          <span className="form-text">load</span> {totalW != null ? Math.round(totalW) + ' W' : '— W'}
         </span>
         <span className="badge">
           LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
         </span>
-        <button className="logout" title="перемкнути тему"
+        <button className="logout" title="Toggle theme"
           onClick={flipTheme}>
           {theme === 'dark'
-            ? <><Pix name="sun" state="warn" size={13} /> світла</>
-            : <><Pix name="mood" state="blue" size={13} /> темна</>}
+            ? <><Pix name="sun" state="warn" size={13} /> Light</>
+            : <><Pix name="mood" state="blue" size={13} /> Dark</>}
         </button>
         <div className="spacer" />
         <span className="dim">
-          {me ? `${me.display_name} (${me.role})` : '…'}
+          {me ? `${englishText(me.display_name)} (${englishRole(me.role)})` : '…'}
         </span>
         <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
           {(users ?? []).map((u: any) => (
-            <option key={u.id} value={u.id}>{u.display_name}</option>
+            <option key={u.id} value={u.id}>{englishText(u.display_name)}</option>
           ))}
         </select>
-        <button className="logout" onClick={() => { logout(); nav('/') }}>Вийти</button>
+        <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 
       <div className="nav">
@@ -129,36 +129,35 @@ function Shell() {
       </Routes>
 
       <div className="dev-tools">
-        dev: <a href="/playground">пісочниця планувальника</a> ·{' '}
-        <a href="/precheck">тест пре-чеку</a> ·{' '}
-        <span>сесія: {me ? me.display_name : '…'}</span>
+        dev: <a href="/playground">Planner sandbox</a> ·{' '}
+        <a href="/precheck">Pre-check demo</a> ·{' '}
+        <span>Session: {me ? englishText(me.display_name) : '…'}</span>
       </div>
     </div>
   )
 }
 
-// глобальні банери: sticky-арбітр (quick_prompts «в один клік») і
-// тости економії (savings_log через WS)
+// Global notices: arbitrator quick prompts and live savings updates.
 function GlobalBanners() {
   const { prompt, answerPrompt, dismissPrompt, saved, dismissSaved } = useLive()
   return (
     <>
       {prompt && (
         <div className="px-banner arb">
-          <b>АРБІТР:</b> {String(prompt.question)}
+          <b>ARBITRATOR:</b> {englishPrompt(prompt.question)}
           <span className="grow" />
           {(prompt.options ?? []).map((o) => (
             <button key={o.value} className="btn ghost"
               onClick={() => answerPrompt(o.value)}>
-              {o.label}
+              {englishText(o.label)}
             </button>
           ))}
-          <button className="btn ghost" onClick={dismissPrompt}>пізніше</button>
+          <button className="btn ghost" onClick={dismissPrompt}>Later</button>
         </div>
       )}
       {saved && (
         <div className="px-banner save">
-          <span>💰 {saved.explanation}
+          <span>💰 {englishError(englishOptimizerText(saved.explanation), 'Energy savings recorded.')}
             {saved.saved_pln != null && ` (−${saved.saved_pln} PLN)`}</span>
           <span className="grow" />
           <button className="btn ghost" onClick={dismissSaved}>✕</button>

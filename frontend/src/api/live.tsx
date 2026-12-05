@@ -113,7 +113,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
 
 export function useLive(): LiveCtx {
   const ctx = useContext(Ctx)
-  if (!ctx) throw new Error('useLive поза LiveProvider')
+  if (!ctx) throw new Error('useLive must be called inside LiveProvider.')
   return ctx
 }
 

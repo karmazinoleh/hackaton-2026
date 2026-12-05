@@ -12,13 +12,13 @@ COLORS = ["warm_gold", "candle", "white", "red", "green", "blue",
 @register
 class Light(BaseDevice):
     type = "light"
-    display = "Світло"
+    display = "Light"
 
     manifest = {
         "state": {
             "power": {"type": "enum", "values": ["on", "off"]},
             "brightness": {"type": "number", "min": 0, "max": 100},
-            "color": {"type": "enum", "values": COLORS, "label": "Колір"},
+            "color": {"type": "enum", "values": COLORS, "label": "Color"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {
@@ -59,12 +59,12 @@ class Light(BaseDevice):
 @register
 class SmartPlug(BaseDevice):
     type = "smart_plug"
-    display = "Розумна розетка"
+    display = "Smart Plug"
 
     manifest = {
         "state": {
             "power": {"type": "enum", "values": ["on", "off"]},
-            "power_w": {"type": "number", "readonly": True, "label": "Навантаження"},
+            "power_w": {"type": "number", "readonly": True, "label": "Load"},
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["power", "power_w"],
@@ -92,13 +92,13 @@ DRINKS = ["espresso", "cappuccino", "latte", "cacao", "tea"]
 @register
 class CoffeeMachine(BaseDevice):
     type = "coffee"
-    display = "Кавоварка"
+    display = "Coffee Maker"
 
     manifest = {
         "state": {
             "power": {"type": "enum", "values": ["on", "off"]},
             "brewing": {"type": "bool", "readonly": True},
-            "drink": {"type": "string", "readonly": True, "label": "Напій"},
+            "drink": {"type": "string", "readonly": True, "label": "Drink"},
             "minutes_left": {"type": "number", "readonly": True},
         },
         "actions": {"brew": {"params": {
@@ -135,7 +135,7 @@ class CoffeeMachine(BaseDevice):
 @register
 class WashingMachine(BaseDevice):
     type = "washer"
-    display = "Пральна машина"
+    display = "Washing Machine"
 
     manifest = {
         "state": {

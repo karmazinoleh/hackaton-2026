@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, setToken } from '../api/client'
+import { englishError } from '../i18n'
 
 // E3: вхід демо-оператора (без реєстрації). Успіх -> токен у localStorage,
 // App перемальовується у застосунок, підключений до демо-дому.
@@ -20,8 +21,8 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     } catch (err: any) {
       const detail = err?.data?.detail
       setError(typeof detail === 'string'
-        ? detail.replace(/^ACCESS_DENIED:\s*/, '')
-        : 'Не вдалося увійти — спробуйте ще раз')
+        ? englishError(detail.replace(/^ACCESS_DENIED:\s*/, ''), 'Invalid username or password.')
+        : 'Unable to log in. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -31,24 +32,24 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     <div className="login-wrap">
       <form className="login" onSubmit={submit}>
         <h1>🏠 Ambient Smart Home</h1>
-        <p className="dim">Вхід оператора — акаунти з тестовими даними підключаються після входу</p>
+        <p className="dim">Operator sign-in. Demo accounts are available after login.</p>
         <input
           autoFocus
-          placeholder="Користувач"
+          placeholder="Username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           autoComplete="username"
         />
         <input
           type="password"
-          placeholder="Пароль"
+          placeholder="Password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="current-password"
         />
         {error && <div className="login-error">{error}</div>}
         <button type="submit" disabled={busy || !username || !password}>
-          {busy ? 'Входимо…' : 'Увійти'}
+          {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
     </div>

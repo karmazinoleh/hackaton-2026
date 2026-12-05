@@ -12,13 +12,13 @@ from .registry import register
 @register
 class Speaker(BaseDevice):
     type = "speaker"
-    display = "Колонка"
+    display = "Speaker"
 
     manifest = {
         "state": {
             "power": {"type": "enum", "values": ["on", "off"]},
             "playing": {"type": "bool", "readonly": True},
-            "track": {"type": "string", "readonly": True, "label": "Трек/плейлист"},
+            "track": {"type": "string", "readonly": True, "label": "Track / playlist"},
             "volume": {"type": "number", "min": 0, "max": 100},
             "power_w": {"type": "number", "readonly": True},
         },
@@ -59,13 +59,13 @@ class Speaker(BaseDevice):
 @register
 class TV(BaseDevice):
     type = "tv"
-    display = "Телевізор"
+    display = "TV"
 
     manifest = {
         "state": {
             "power": {"type": "enum", "values": ["on", "off"]},
             "playing": {"type": "bool", "readonly": True},
-            "title": {"type": "string", "readonly": True, "label": "Фільм/передача"},
+            "title": {"type": "string", "readonly": True, "label": "Movie / show"},
             "power_w": {"type": "number", "readonly": True},
         },
         "actions": {

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, MeDto, roomUa } from '../api/client'
+import { api, MeDto, roomEn } from '../api/client'
 import { Pix } from '../pix'
+import { englishError, englishRole, englishText } from '../i18n'
 
 // ── ДОСТУП (E3) ───────────────────────────────────────────────────
 // Матриця прав для Owner: чекбокси grantів (PATCH /auth/permissions)
@@ -22,13 +23,13 @@ export default function Access() {
 
   if (me && me.role !== 'owner') return (
     <div>
-      <div className="sec-title">══════ <b>ДОСТУП</b> ══════</div>
+      <div className="sec-title">══════ <b>ACCESS</b> ══════</div>
       <div className="deny-screen">
         <Pix name="warning" state="red" size={22} />
         <div>
-          <b>ТІЛЬКИ ДЛЯ OWNER</b>
+          <b>OWNER ONLY</b>
           <div className="dim" style={{ color: 'var(--dim)' }}>
-            матриця прав доступна лише власнику дому. Поточний акаунт — {me.display_name}.
+            The permissions matrix is available to the home owner only. Current account: {englishText(me.display_name)}.
           </div>
         </div>
       </div>
@@ -47,11 +48,12 @@ export default function Access() {
     try {
       const r = await api.patch('/auth/permissions',
         { user_id: u.id, resource, actions: next })
-      setNote(`✓ ${u.display_name}: ${resource} = [${next.join(', ') || '—'}] —
-діє одразу (права: finance=${(r as any).permissions?.finance})`)
+      setNote(`✓ ${englishText(u.display_name)}: ${resource} = [${next.join(', ') || '—'}] —
+effective immediately (finance access: ${(r as any).permissions?.finance})`)
       refetch()
     } catch (e: any) {
-      setErr('✗ ' + (e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message))
+      setErr('✗ ' + englishError(e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
+        'Unable to update permissions.'))
     } finally { setBusy(false) }
   }
 
@@ -59,11 +61,12 @@ export default function Access() {
     setBusy(true); setNote(null); setErr(null)
     try {
       await api.post('/auth/preset', { user_id: u.id, role })
-      setNote(`✓ ${u.display_name} → пресет «${role}» застосовано (права повністю замінено)`)
+      setNote(`✓ ${englishText(u.display_name)} → ${englishRole(role)} preset applied (all grants replaced).`)
       refetch()
     } catch (e: any) {
-      setErr('✗ ' + (e?.data?.errors?.join('; ')
-        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message))
+      setErr('✗ ' + englishError(e?.data?.errors?.join('; ')
+        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
+        'Unable to apply this role preset.'))
     } finally { setBusy(false) }
   }
 
@@ -73,13 +76,13 @@ export default function Access() {
 
   return (
     <div>
-      <div className="sec-title">══════ <b>МАТРИЦЯ ПРАВ</b> ══════
-        <span style={{ float: 'right' }}>default deny · три рубежі (API/валідатор/чат)</span>
+      <div className="sec-title">══════ <b>PERMISSIONS MATRIX</b> ══════
+        <span style={{ float: 'right' }}>default deny · three checks (API/validator/chat)</span>
       </div>
 
       <div className="dim" style={{ marginBottom: 10 }}>
-        зміни діють одразу без рестарту; гранулярний unlock — для чутливих дій
-        (двері); кімнатні гранти покривають усі девайси кімнати
+        Changes take effect immediately without a restart. Granular unlock is used
+        for sensitive actions (doors); room grants cover all devices in that room.
       </div>
       {note && <div className="ok-note" style={{ marginBottom: 10 }}>{note}</div>}
       {err && <div className="err-list" style={{ marginBottom: 10 }}>{err}</div>}
@@ -89,29 +92,29 @@ export default function Access() {
           <div className="mx-head">
             <Pix name="user" state={u.role === 'owner' ? 'on' : u.role === 'member' ? 'blue' : 'warn'}
               size={18} />
-            <b>{u.display_name}</b>
+            <b>{englishText(u.display_name)}</b>
             <span className={`tag ${u.role === 'owner' ? 'mandatory' : u.role === 'member' ? 'origin' : ''}`}>
-              {u.role}
+              {englishRole(u.role)}
             </span>
             <span className="spacer" />
-            <span className="dim" style={{ fontSize: 12 }}>пресети:</span>
+            <span className="dim" style={{ fontSize: 12 }}>Presets:</span>
             {(mx?.presets ?? []).filter((p: string) => p !== u.role).map((p: string) => (
               <button key={p} className="btn ghost tiny" disabled={busy}
                 onClick={() => applyPreset(u, p)}>
-                → {p}
+                → {englishRole(p)}
               </button>))}
           </div>
 
           {starRow(u) ? (
             <div className="row" style={{ marginTop: 10 }}>
               <span className="mx-star">★ {starRow(u)?.actions?.join(',') || '*'} —
-                повний доступ до всього (Owner)</span>
+                Full access to everything (Owner)</span>
             </div>
           ) : (
             <table className="mx-table">
               <thead>
                 <tr>
-                  <th>ресурс</th>
+                  <th>Resource</th>
                   {actions.map((a) => <th key={a}>{a}</th>)}
                 </tr>
               </thead>
@@ -120,7 +123,7 @@ export default function Access() {
                   <tr key={r.resource}>
                     <td>
                       {r.kind === 'room'
-                        ? <>🏠 {roomUa(r.label)} <span className="dim">{r.resource}</span></>
+                         ? <>🏠 {roomEn(r.label)} <span className="dim">{r.resource}</span></>
                         : <>{r.resource}</>}
                     </td>
                     {actions.map((a) => {
@@ -140,13 +143,13 @@ export default function Access() {
       ))}
 
       <div className="rp-block" style={{ marginTop: 14 }}>
-        <h3>ДЕМО-СЦЕНАРІЙ RBAC</h3>
+        <h3>RBAC DEMO SCENARIO</h3>
         <div className="dim" style={{ fontSize: 13, lineHeight: 1.7 }}>
-          1) зніміть «control» з Холу у Аліси → її кнопки дверей і лічильників гаснуть на
-          сторінці девайсів і в чаті відмовляють чесно<br />
-          2) видайте Алісі module:finance «read» → сторінка «звіти» оживає<br />
-          3) поверніть пресет member → все як було (однією кнопкою)<br />
-          4) Марк (guest) → спроба «відчини двері» в чаті = галюцинація відбита бекендом
+          1) Remove “control” from Alice’s Hallway access → door and meter controls
+          disappear on the Devices page and Chat correctly denies access.<br />
+          2) Grant Alice “read” on module:finance → the Reports page becomes available.<br />
+          3) Restore the Member preset → revert all grants with one click.<br />
+          4) Mark (Guest) tries “unlock the door” in Chat → the backend rejects the request.
         </div>
       </div>
     </div>

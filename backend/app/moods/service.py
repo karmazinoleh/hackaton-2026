@@ -56,7 +56,7 @@ def validate_items(db: Session, items: list[dict]) -> tuple[bool, list[str]]:
         slot = item.get("slot")
         acts = _slot_actions(item)
         if acts is None:
-            errors.append(f"{pre}: невідомий слот '{slot}' (доступні: {', '.join(SLOTS)})")
+            errors.append(f"{pre}: unknown slot '{slot}' (available: {', '.join(SLOTS)})")
             continue
         cls = REGISTRY[SLOTS[slot]]
         for action, params in acts:
@@ -65,8 +65,8 @@ def validate_items(db: Session, items: list[dict]) -> tuple[bool, list[str]]:
         if slot in ("music", "movie") and not str(
                 (item.get("params") or {}).get("track" if slot == "music" else "title",
                                                "")).strip():
-            errors.append(f"{pre}.{slot}: потрібна непорожня назва "
-                          f"('track' для music, 'title' для movie)")
+            errors.append(f"{pre}.{slot}: a non-empty name is required "
+                          "('track' for music, 'title' for movie)")
     return len(errors) == 0, errors
 
 
@@ -111,8 +111,8 @@ def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
                 if slot == "lights":
                     lights_scope |= {r.id for r in rooms}
             else:
-                notes.append(f"слот {slot}: кімната '{item['room_hint']}' не знайдена "
-                             f"— застосовуємо до всіх кімнат")
+                notes.append(f"Slot {slot}: room '{item['room_hint']}' was not found; "
+                             "applying to all rooms.")
                 if slot == "lights":
                     lights_whole = True   # неспівпадіння = весь дім
         elif slot == "lights":
@@ -120,7 +120,7 @@ def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
         rows = rows.all()
         if not rows:
             disp = REGISTRY[SLOTS[slot]].display
-            notes.append(f"слот {slot}: у домі немає девайса «{disp}» — пропущено")
+            notes.append(f"Slot {slot}: no {disp} device is available in this home; skipped.")
             continue
         for action, params in acts:
             for row in rows:
@@ -137,7 +137,7 @@ def resolve(db: Session, items: list[dict]) -> tuple[list[dict], list[str]]:
             actions.append({"device": row.id, "action": "turn_off", "params": {}})
             turned_off.append(row.name)
         if turned_off:
-            notes.append("світло поза межами настрою вимкнено: " + ", ".join(turned_off))
+            notes.append("Lights outside the mood were turned off: " + ", ".join(turned_off))
     return actions, notes
 
 
@@ -213,7 +213,7 @@ def activate(db: Session, rt, user, mood: Mood) -> dict:
             skipped.append({**a, "errors": errs})
             continue
         if a["device"] not in rt.engine.devices:
-            skipped.append({**a, "errors": ["девайс не завантажений у рушій"]})
+            skipped.append({**a, "errors": ["Device is not loaded in the engine."]})
             continue
         rt.engine.do_action(a["device"], a["action"], a["params"], now, source="user")
         applied.append(a)
@@ -235,7 +235,7 @@ def deactivate(db: Session, rt, user) -> dict:
     """Вимикає активний настрій і повертає збережений снапшот станів."""
     mood = db.query(Mood).filter(Mood.is_active.is_(True)).first()
     if not mood:
-        return {"ok": False, "error": "немає активного настрою"}
+        return {"ok": False, "error": "No active mood."}
     res = _restore(db, rt, user, mood)
     rt.hub.broadcast_sync("mood_changed", {
         "id": mood.id, "name": mood.name, "icon": mood.icon, "is_active": False,
@@ -255,7 +255,7 @@ def _restore(db: Session, rt, user, mood: Mood) -> dict:
             skipped.append({**a, "errors": errs})
             continue
         if a["device"] not in rt.engine.devices:
-            skipped.append({**a, "errors": ["девайс не завантажений у рушій"]})
+            skipped.append({**a, "errors": ["Device is not loaded in the engine."]})
             continue
         rt.engine.do_action(a["device"], a["action"], a["params"], now, source="system")
         applied.append(a)

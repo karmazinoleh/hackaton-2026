@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, can, DeviceDto, MeDto } from '../api/client'
 import { Pix, pixForType } from '../pix'
+import { englishError, englishText } from '../i18n'
 
 // ── стан девайса: кольори та короткий підпис ──────────────────────
 // Правила «увімкненості» — за типом (фізика сенсорів/девайсів стабільна,
@@ -29,32 +30,32 @@ export function deviceStateText(d: DeviceDto): string {
       return `${r(s.temp_c ?? 0)}°C → ${s.target_c ?? '—'}°C · ${s.mode ?? '—'}`
     case 'light':
       return s.power === 'on'
-        ? `світить${s.color ? ' · ' + s.color : ''}${s.brightness != null ? ' · ' + s.brightness + '%' : ''}`
-        : 'вимкнено'
+        ? `On${s.color ? ' · ' + englishText(s.color) : ''}${s.brightness != null ? ' · ' + s.brightness + '%' : ''}`
+        : 'Off'
     case 'smart_plug':
-      return s.power === 'on' ? `увімкнено · ${s.load_w ?? '?'} Вт` : 'вимкнено'
+      return s.power === 'on' ? `On · ${s.load_w ?? '?'} W` : 'Off'
     case 'coffee':
-      return s.brewing ? `готує: ${s.current ?? s.drink ?? '—'}` : `готова · ${s.last_drink ?? '—'}`
+      return s.brewing ? `Brewing: ${englishText(s.current ?? s.drink ?? '—')}` : `Ready · ${englishText(s.last_drink ?? '—')}`
     case 'washer':
-      return s.running ? `прання · ${s.minutes_left ?? '?'} хв` : 'починає з порогу'
+      return s.running ? `Washing · ${s.minutes_left ?? '?'} min left` : 'Idle'
     case 'speaker':
-      return s.power === 'on' ? `${s.track ?? 'грає'} · ${s.volume ?? '?'}%` : 'вимкнено'
+      return s.power === 'on' ? `${englishText(s.track ?? 'Playing')} · ${s.volume ?? '?'}%` : 'Off'
     case 'tv':
-      return s.power === 'on' ? `${s.movie ?? 'медіа'}` : 'вимкнено'
+      return s.power === 'on' ? `${englishText(s.movie ?? 'Media')}` : 'Off'
     case 'motion_sensor':
-      return s.state === 'motion' ? 'рух!' : 'тихо'
+      return s.state === 'motion' ? 'Motion detected' : 'Clear'
     case 'presence_sensor':
-      return s.presence === 'home' ? 'вдома' : 'нема'
+      return s.presence === 'home' ? 'Home' : 'Away'
     case 'window_sensor':
-      return s.open ? 'ВІДКРИТО' : 'зачинено'
+      return s.open ? 'OPEN' : 'Closed'
     case 'temp_sensor':
       return `${r(s.temp_c ?? 0)}°C`
     case 'smart_lock':
-      return s.lock === 'locked' ? 'замкнено' : 'ВІДКРИТО'
+      return s.lock === 'locked' ? 'Locked' : 'UNLOCKED'
     case 'energy_meter':
-      return `${r(s.total_kwh ?? 0)} кВт·год · ${s.current_w ?? 0} Вт`
+      return `${r(s.total_kwh ?? 0)} kWh · ${s.current_w ?? 0} W`
     case 'water_meter':
-      return `${Math.round(s.total_liters ?? 0)} л · ${s.current_lpm ?? 0} л/хв`
+      return `${Math.round(s.total_liters ?? 0)} L · ${s.current_lpm ?? 0} L/min`
     case 'battery':
       return `${Math.round((s.charge_pct ?? 0))}% · ${s.mode ?? 'idle'}`
     default: {
@@ -66,21 +67,20 @@ export function deviceStateText(d: DeviceDto): string {
   }
 }
 
-// людські підписи дій (невідомі дії маніфеста рендеряться як є)
-const ACT_UA: Record<string, string> = {
-  turn_on: 'увімк', turn_off: 'вимк',
-  set_mode: 'режим', set_target: 'ціль t°',
-  set_standby_target: 'підтр. t°', set_usage_target: 'викор. t°',
-  set_color: 'колір', set_brightness: 'яскравість',
-  brew: 'напій', start_wash: 'прання',
-  lock: 'замкнути', unlock: 'ВІДКРИТИ',
-  play: 'play', stop: 'stop', pause: 'пауза', set_volume: 'гучність',
-  charge: 'заряд', discharge: 'розряд', idle: 'спокій',
-  reset: 'скинути',
+const ACTION_LABELS: Record<string, string> = {
+  turn_on: 'Turn on', turn_off: 'Turn off',
+  set_mode: 'Mode', set_target: 'Target °C',
+  set_standby_target: 'Standby °C', set_usage_target: 'Usage °C',
+  set_color: 'Color', set_brightness: 'Brightness',
+  brew: 'Brew', start_wash: 'Start wash',
+  lock: 'Lock', unlock: 'Unlock',
+  play: 'Play', stop: 'Stop', pause: 'Pause', set_volume: 'Volume',
+  charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
+  reset: 'Reset',
 }
 
 function actLabel(name: string): string {
-  return ACT_UA[name] ?? name
+  return ACTION_LABELS[name] ?? name
 }
 
 // ── рендер дій З МАНІФЕСТА (A3: новий тип = 0 правок фронтенду) ──
@@ -101,7 +101,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       // стан прийде точково по WS (device_state) — кеш ['rooms'] патчиться
       await api.post(`/devices/${dev.id}/action`, { action, params })
     } catch (e: any) {
-      setErr(e?.data?.detail ?? e?.message ?? 'помилка')
+      setErr(englishError(e?.data?.detail ?? e?.message, 'Unable to control this device.'))
     } finally {
       setBusy(null)
     }
@@ -134,7 +134,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       rows.push(
         <button key={name} disabled={disabled}
           className={`act-btn${active ? ' is-active' : ''}${need !== 'control' ? ' sensitive' : ''}${!allowed ? ' no-perm' : ''}`}
-          title={allowed ? '' : 'немає права: ' + need}
+          title={allowed ? '' : `Permission required: ${need}`}
           onClick={() => run(name, {})}>
           {actLabel(name)}
         </button>)
@@ -209,7 +209,7 @@ export function DeviceCard({ dev, roomId, me }:
     <div className={`devcard${on ? ' is-on' : ''}`}>
       <div className="devcard-head">
         <Pix name={pixForType(dev.type)} state={on ? 'on' : 'off'} size={18} />
-        <b title={dev.id}>{dev.name}</b>
+      <b title={dev.id}>{englishText(dev.name)}</b>
       </div>
       <div className="devcard-state">
         <span className={on ? 'on' : 'off'}>{deviceStateText(dev)}</span>

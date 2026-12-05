@@ -55,9 +55,9 @@ def heat_preview(device_id: str, request: Request, db=Depends(get_db),
     rt = request.app.state.rt
     row = db.query(Device).get(device_id)
     if not row or row.type not in ("boiler", "heater"):
-        raise HTTPException(404, "прогноз лише для термо-девайсів (boiler/heater)")
+        raise HTTPException(404, "Heat preview is only available for thermal devices (boiler/heater).")
     if mode not in ("eco", "boost"):
-        raise HTTPException(400, "очікується mode=eco|boost")
+        raise HTTPException(400, "Mode must be eco or boost.")
     dev = rt.engine.devices[row.id]          # живий інстанс: актуальний temp_c
     st = dict(dev.state)
     target = float(target_c if target_c is not None
@@ -106,7 +106,7 @@ def device_action(device_id: str, body: dict, request: Request,
     # ДВА рубежі RBAC: дозвіл дії + гранулярні вимоги (напр. unlock)
     need = cap["actions"][action].get("requires", "control")
     if not has_perm(db, user.id, f"device:{device_id}", need):
-        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' не має права "
-                                 f"'{need}' на '{device_id}'")
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 f"permission '{need}' for '{device_id}'.")
     state = rt.engine.do_action(device_id, action, params, rt.clock.now(), source="user")
     return {"ok": True, "state": state}

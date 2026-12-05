@@ -1,12 +1,9 @@
-// Пісочниця планувальника (E1 + E5). Див. docs/FEATURES.md.
-// Рахує РЕАЛЬНИМ кодом бекенду (POST /api/economy/planner/simulate):
-//   🔥 бойлер  — компенсація остигання (бісекція до стелі 85°C)
-//   🔋 батарея  — арбітраж вечірнього піку (η round-trip, сталі втрати)
-//   🧺 пральна  — зсуваємий вантаж (deadline-scheduling, нуль втрат)
-// Кожен режим показує ГРОШІ: база (що зробив би дім без системи) → план → економія.
+// Planner playground (E1 + E5). See docs/FEATURES.md.
+// Uses the real backend implementation (POST /api/economy/planner/simulate).
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
+import { englishError, englishOptimizerText, englishText } from '../i18n'
 
 type Slot = { starts_min: number; ends_min: number; price_pln_kwh: number }
 type Breakdown = { price: number; kwh: number }
@@ -49,7 +46,7 @@ type Kind = 'boiler' | 'battery' | 'washer'
 
 const COMFORT = 50
 const KINDS: Record<Kind, string> = {
-  boiler: '🔥 Бойлер', battery: '🔋 Батарея', washer: '🧺 Пральна',
+  boiler: '🔥 Boiler', battery: '🔋 Battery', washer: '🧺 Washer',
 }
 
 const minToHHMM = (m: number) =>
@@ -68,23 +65,23 @@ const bd = (c: Candidate) =>
 
 export default function PlannerPlayground() {
   const [kind, setKind] = useState<Kind>('boiler')
-  // ---------- бойлер ----------
+  // ---------- boiler ----------
   const [tempC, setTempC] = useState(32)
   const [targetC, setTargetC] = useState(62)
   const [volumeL, setVolumeL] = useState(80)
   const [watts, setWatts] = useState(2000)
   const [demand, setDemand] = useState('07:20')
-  // ---------- батарея ----------
+  // ---------- battery ----------
   const [forecastKwh, setForecastKwh] = useState(0.8)
   const [eta, setEta] = useState(0.92)
   const [chargeW, setChargeW] = useState(2500)
   const [capacity, setCapacity] = useState(5)
   const [peak, setPeak] = useState('18:00')
-  // ---------- пральна ----------
+  // ---------- washer ----------
   const [washMin, setWashMin] = useState(90)
   const [deadline, setDeadline] = useState('12:00')
   const [habit, setHabit] = useState('10:30')
-  // ---------- спільне ----------
+  // ---------- shared ----------
   const [planId, setPlanId] = useState<number | 'custom' | null>(null)
   const [customSlots, setCustomSlots] = useState<Slot[]>([])
   const [sim, setSim] = useState<SimResult | null>(null)
@@ -108,7 +105,7 @@ export default function PlannerPlayground() {
     return p?.slots ?? []
   }, [planId, customSlots, plansQ.data])
 
-  // debounce-перерахунок: кожна зміна входу -> POST simulate (реальний код бекенду)
+  // Debounced recalculation: every input change calls the backend simulator.
   useEffect(() => {
     if (!slots.length) return
     const t = setTimeout(async () => {
@@ -139,8 +136,8 @@ export default function PlannerPlayground() {
       } catch (e: unknown) {
         const st = (e as { status?: number }).status
         setErr(st === 403
-          ? 'Немає прав: фінансовий модуль (module:finance). Перемкни користувача на Олега.'
-          : 'Не вдалося порахувати. Бекенд доступний?')
+          ? 'Access denied: finance module (module:finance). Switch to Oleg (Owner).'
+          : 'Unable to calculate. Is the backend available?')
       }
     }, 300)
     return () => clearTimeout(t)
@@ -150,9 +147,9 @@ export default function PlannerPlayground() {
   if (plansQ.isError) {
     return (
       <div className="card">
-        <b>🚫 Економіка недоступна</b>
+        <b>🚫 Economy data unavailable</b>
         <div className="dim" style={{ marginTop: 6 }}>
-          Потрібен дозвіл <code>module:finance</code>. Перемкни користувача на Олега (owner).
+          The <code>module:finance</code> permission is required. Switch to Oleg (Owner).
         </div>
       </div>
     )
@@ -164,89 +161,89 @@ export default function PlannerPlayground() {
   const selected = sim?.candidates.find((c) => c.start_rel === selRel) ?? sim?.best ?? null
   const isBoiler = sim?.kind === 'boiler'
 
-  // маркери/вікна для стрічки цін за типом навантаження
+  // Price-timeline markers and windows depend on the load type.
   const markers = sim?.kind === 'boiler'
     ? [{ min: hhmmToMin(demand), label: `🚿 ${demand}`, color: 'var(--warn)' }]
     : sim?.kind === 'battery'
-    ? [{ min: hhmmToMin(peak), label: `🔋 пік ${peak}`, color: 'var(--warn)' }]
-    : [{ min: hhmmToMin(deadline), label: `⏰ до ${deadline}`, color: 'var(--warn)' },
-       { min: hhmmToMin(habit), label: `🧺 звичка ${habit}`, color: 'var(--dim)' }]
+    ? [{ min: hhmmToMin(peak), label: `🔋 peak ${peak}`, color: 'var(--warn)' }]
+    : [{ min: hhmmToMin(deadline), label: `⏰ deadline ${deadline}`, color: 'var(--warn)' },
+       { min: hhmmToMin(habit), label: `🧺 usual time ${habit}`, color: 'var(--dim)' }]
   const windows = sim?.kind === 'battery' && sim.best
     ? [{ from: sim.best.start_min, to: (sim.best.start_min + sim.tau_min) % 1440,
-        color: 'var(--accent)', label: 'заряд' },
+        color: 'var(--accent)', label: 'charge' },
        { from: hhmmToMin(peak), to: hhmmToMin(peak) + 180,
-        color: 'var(--ok)', label: 'розряд' }]
+        color: 'var(--ok)', label: 'discharge' }]
     : sim?.kind === 'washer' && sim.best
     ? [{ from: sim.best.start_min, to: (sim.best.start_min + sim.tau_min) % 1440,
-        color: 'var(--accent)', label: 'прання' }]
+        color: 'var(--accent)', label: 'washing' }]
     : []
 
   return (
     <div className="pg">
-      {/* ---------- тип навантаження ---------- */}
+      {/* ---------- load type ---------- */}
       <div className="row">
         {(Object.keys(KINDS) as Kind[]).map((k) => (
           <button key={k} className={`btn ${kind === k ? '' : 'ghost'}`}
                   onClick={() => setKind(k)}>{KINDS[k]}</button>
         ))}
-        <span className="dim">тип навантаження — різна фізика, одне ядро рішення</span>
+        <span className="dim">Different load physics, one decision engine</span>
       </div>
 
-      {/* ---------- входи ---------- */}
+      {/* ---------- inputs ---------- */}
       <div className="card">
-        <b>⚙️ Умови — {KINDS[kind]}</b>
+        <b>⚙️ Inputs — {KINDS[kind]}</b>
         <div className="pg-controls">
           {kind === 'boiler' && (<>
-            <label>Бойлер зараз: <b>{tempC}°C</b>
+            <label>Current boiler temperature: <b>{tempC}°C</b>
               <input type="range" min={20} max={85} value={tempC}
                      onChange={(e) => setTempC(+e.target.value)} /></label>
-            <label>Ціль на момент попиту: <b>{targetC}°C</b>
+            <label>Target temperature at demand time: <b>{targetC}°C</b>
               <input type="range" min={40} max={85} value={targetC}
                      onChange={(e) => setTargetC(+e.target.value)} /></label>
-            <label>Об'єм: <b>{volumeL} л</b>
+            <label>Volume: <b>{volumeL} L</b>
               <input type="range" min={30} max={200} step={10} value={volumeL}
                      onChange={(e) => setVolumeL(+e.target.value)} /></label>
-            <label>Потужність:
+            <label>Power:
               <select value={watts} onChange={(e) => setWatts(+e.target.value)}>
-                <option value={800}>eco · 800 Вт</option>
-                <option value={2000}>boost · 2000 Вт</option>
+                <option value={800}>eco · 800 W</option>
+                <option value={2000}>boost · 2000 W</option>
               </select></label>
-            <label>Попит (душ):
+            <label>Demand (shower):
               <input type="time" value={demand} onChange={(e) => setDemand(e.target.value)} /></label>
           </>)}
           {kind === 'battery' && (<>
-            <label>Прогноз вечора: <b>{forecastKwh.toFixed(1)} кВт·год</b>
+            <label>Evening forecast: <b>{forecastKwh.toFixed(1)} kWh</b>
               <input type="range" min={0.2} max={5} step={0.1} value={forecastKwh}
                      onChange={(e) => setForecastKwh(+e.target.value)} /></label>
             <label>Round-trip η: <b>{eta.toFixed(2)}</b>
               <input type="range" min={0.85} max={0.98} step={0.01} value={eta}
                      onChange={(e) => setEta(+e.target.value)} /></label>
-            <label>Зарядна потужність:
+            <label>Charging power:
               <select value={chargeW} onChange={(e) => setChargeW(+e.target.value)}>
-                <option value={1500}>1.5 кВт</option>
-                <option value={2500}>2.5 кВт</option>
-                <option value={3500}>3.5 кВт</option>
+                <option value={1500}>1.5 kW</option>
+                <option value={2500}>2.5 kW</option>
+                <option value={3500}>3.5 kW</option>
               </select></label>
-            <label>Ємність: <b>{capacity.toFixed(1)} кВт·год</b>
+            <label>Capacity: <b>{capacity.toFixed(1)} kWh</b>
               <input type="range" min={2} max={10} step={0.5} value={capacity}
                      onChange={(e) => setCapacity(+e.target.value)} /></label>
-            <label>Вечірній пік:
+            <label>Evening peak:
               <input type="time" value={peak} onChange={(e) => setPeak(e.target.value)} /></label>
           </>)}
           {kind === 'washer' && (<>
-            <label>Програма:
+            <label>Cycle duration:
               <select value={washMin} onChange={(e) => setWashMin(+e.target.value)}>
-                <option value={60}>60 хв</option>
-                <option value={90}>90 хв</option>
-                <option value={120}>120 хв</option>
+                <option value={60}>60 min</option>
+                <option value={90}>90 min</option>
+                <option value={120}>120 min</option>
               </select></label>
-            <label>Дедлайн:
+            <label>Deadline:
               <input type="time" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></label>
-            <label>Звичка мешканців:
+            <label>Usual start time:
               <input type="time" value={habit} onChange={(e) => setHabit(e.target.value)} /></label>
-            <span className="dim" style={{ alignSelf: 'end' }}>500 Вт · зсуваємий вантаж, нуль втрат</span>
+            <span className="dim" style={{ alignSelf: 'end' }}>500 W · shiftable load, no losses</span>
           </>)}
-          <label>План:
+          <label>Tariff plan:
             <select
               value={planId === 'custom' ? 'custom' : planId ?? ''}
               onChange={(e) => {
@@ -257,16 +254,16 @@ export default function PlannerPlayground() {
               }}>
               {(plansQ.data?.plans ?? []).map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}{p.is_current ? ' ·поточний' : ''}
+                  {englishText(p.name)}{p.is_current ? ' · current' : ''}
                 </option>
               ))}
-              <option value="custom">✏️ власні смуги</option>
+              <option value="custom">✏️ Custom price bands</option>
             </select></label>
         </div>
 
         {planId === 'custom' && (
           <div style={{ marginTop: 10 }}>
-            <div className="dim">Смуги мають покривати добу без перерв (1440 хв).</div>
+            <div className="dim">Price bands must cover the full day without gaps (1,440 min).</div>
             {customSlots.map((s, i) => (
               <div className="row" key={i} style={{ margin: '4px 0' }}>
                 <input type="time" value={minToHHMM(s.starts_min)}
@@ -279,14 +276,14 @@ export default function PlannerPlayground() {
                 <input type="number" step="0.01" value={s.price_pln_kwh} style={{ width: 70 }}
                        onChange={(e) => setCustomSlots(customSlots.map((x, j) =>
                          j === i ? { ...x, price_pln_kwh: +e.target.value } : x))} />
-                <span className="dim">PLN/кВт·год</span>
+                <span className="dim">PLN/kWh</span>
                 <button className="btn ghost" onClick={() =>
                   setCustomSlots(customSlots.filter((_, j) => j !== i))}>✕</button>
               </div>
             ))}
             <button className="btn ghost" onClick={() =>
               setCustomSlots([...customSlots, { starts_min: 0, ends_min: 360, price_pln_kwh: 0.5 }])}>
-              + смугу
+              + Add band
             </button>
           </div>
         )}
@@ -294,12 +291,12 @@ export default function PlannerPlayground() {
 
       {err && <div className="pg-error">{err}</div>}
 
-      {/* ---------- стрічка цін 24h + вікна/маркери ---------- */}
+      {/* ---------- 24-hour price timeline + windows/markers ---------- */}
       {slots.length > 0 && (
         <div className="card">
-          <b>💸 Ціни за добою</b> <span className="dim">
-            {planId === 'custom' ? 'власні смуги' :
-              plansQ.data?.plans.find((p) => p.id === planId)?.name}
+          <b>💸 Prices throughout the day</b> <span className="dim">
+            {planId === 'custom' ? 'Custom price bands' :
+              englishText(plansQ.data?.plans.find((p) => p.id === planId)?.name)}
           </span>
           <svg viewBox="0 0 960 84" className="pg-timeline">
             {slots.map((s, i) => (
@@ -323,7 +320,7 @@ export default function PlannerPlayground() {
                 {s.price_pln_kwh.toFixed(2)}
               </text>
             ))}
-            {/* вікна плану (заряд/розряд/прання) */}
+            {/* Scheduled windows (charge/discharge/washing) */}
             {windows.map((w, i) => {
               const x = (w.from / 1440) * 960
               const wdt = (Math.max(w.to - w.from, 0) / 1440) * 960
@@ -347,52 +344,52 @@ export default function PlannerPlayground() {
         </div>
       )}
 
-      {/* ---------- рішення ---------- */}
+      {/* ---------- results ---------- */}
       {sim && (<>
         <div className={sim.best ? 'pg-best' : 'pg-error'}>
           {sim.best ? (<>
-            <b>✅ {sim.explanation}</b>
+            <b>✅ {englishError(englishOptimizerText(sim.explanation), 'See the candidate table for details.')}</b>
             {sim.baseline && sim.saved_pln !== null && (
               <div className="pg-money">
-                База ({sim.baseline.label}): <b>~{sim.baseline.cost_pln.toFixed(2)} PLN</b>
-                {' → '}план: <b>{sim.best.cost_pln?.toFixed(2)} PLN</b>
-                {' → '}<span className="pg-ok">економія ~{sim.saved_pln.toFixed(2)} PLN/день</span>
+                Baseline ({englishError(englishOptimizerText(sim.baseline.label), 'reference cost')}): <b>~{sim.baseline.cost_pln.toFixed(2)} PLN</b>
+                {' → '}plan: <b>{sim.best.cost_pln?.toFixed(2)} PLN</b>
+                {' → '}<span className="pg-ok">savings ~{sim.saved_pln.toFixed(2)} PLN/day</span>
                 {isBoiler && (
                   <span className="dim">
-                    {' '}· план купує {sim.kwh} кВт·год — виграємо ЦІНОЮ, не кількістю
+                    {' '}· the plan buys {sim.kwh} kWh — savings come from price, not usage
                   </span>
                 )}
               </div>
             )}
             <div className="dim" style={{ marginTop: 4 }}>
-              {sim.candidates.filter((c) => c.feasible).length} придатних з {sim.candidates.length} кандидатів
+              {sim.candidates.filter((c) => c.feasible).length} feasible out of {sim.candidates.length} candidates
             </div>
           </>) : (
-            <b>⛔ {sim.explanation}</b>
+            <b>⛔ {englishError(englishOptimizerText(sim.explanation), 'No feasible plan — see rejection reasons.')}</b>
           )}
         </div>
 
-        {/* крива долі тепла — тільки бойлер (термічна компенсація) */}
+        {/* Heat curve — boiler only (thermal compensation) */}
         {isBoiler && selected && (
           <div className="card">
-            <b>🌡️ Доля тепла {selected.hhmm} → {demand}</b>
+            <b>🌡️ Heat curve {selected.hhmm} → {demand}</b>
             <CoolingCurve sim={sim} cand={selected} tempC={tempC} targetC={targetC} />
           </div>
         )}
 
         <div className="card">
-          <b>🎯 Кандидати (крок 15 хв)</b> — клік по рядку: деталь
+          <b>🎯 Candidates (15-min steps)</b> — click a row for details
           <table className="pg-table">
             <thead><tr>
-              <th></th><th>старт</th>
-              {isBoiler && <th>нагрів до</th>}
-              {isBoiler && <th>ціна</th>}
-              {!isBoiler && <th>тривалість</th>}
-              <th>кВт·год</th><th>вартість</th>
-              {!isBoiler && <th>ціни вікна</th>}
-              {isBoiler && <th>t°C на попит</th>}
-              {isBoiler && <th>чекання</th>}
-              <th>чому відсіяний</th>
+              <th></th><th>Start</th>
+              {isBoiler && <th>Heat to</th>}
+              {isBoiler && <th>Price</th>}
+              {!isBoiler && <th>Duration</th>}
+              <th>kWh</th><th>Cost</th>
+              {!isBoiler && <th>Window prices</th>}
+              {isBoiler && <th>Temp at demand</th>}
+              {isBoiler && <th>Wait</th>}
+              <th>Rejection reason</th>
             </tr></thead>
             <tbody>
               {sim.candidates.map((c) => (
@@ -403,7 +400,7 @@ export default function PlannerPlayground() {
                   <td><b>{c.hhmm}</b></td>
                   {isBoiler && <td>{c.heat_end_c == null ? '—' : `${c.heat_end_c.toFixed(1)}°C`}</td>}
                   {isBoiler && <td>{c.price === null ? '—' : c.price.toFixed(2)}</td>}
-                  {!isBoiler && <td>{Math.round(c.tau_min ?? sim.tau_min)} хв</td>}
+                  {!isBoiler && <td>{Math.round(c.tau_min ?? sim.tau_min)} min</td>}
                   <td>{c.kwh.toFixed(2)}</td>
                   <td>{c.cost_pln === null ? '—' : c.cost_pln.toFixed(2)}</td>
                   {!isBoiler && <td className="dim">{bd(c)}</td>}
@@ -411,26 +408,28 @@ export default function PlannerPlayground() {
                     <td className={c.temp_at_demand != null && c.temp_at_demand >= COMFORT ? 'pg-ok' : 'pg-no'}>
                       {c.temp_at_demand == null ? '—' : c.temp_at_demand.toFixed(1)}
                     </td>)}
-                  {isBoiler && <td>{c.wait_h?.toFixed(1)} год</td>}
-                  <td className="dim">{c.reject_reason ?? ''}</td>
+                  {isBoiler && <td>{c.wait_h?.toFixed(1)} h</td>}
+                  <td className="dim">{englishError(englishOptimizerText(c.reject_reason), 'Not feasible')}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        {/* прозорість: чому саме цей слот + звідки входи + гроші */}
+        {/* Explainability: why this slot, input values, and costs */}
         {sim.best && (
           <div className="pg-why">
             <div className="card">
-              <b>🧾 Що вплинуло на рішення</b>
-              <ul>{sim.best.why.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              <b>🧾 Why this slot was selected</b>
+              <ul>{sim.best.why.map((w, i) => (
+                <li key={i}>{englishError(englishOptimizerText(w), 'Selected as the lowest-cost feasible option.')}</li>
+              ))}</ul>
             </div>
             <div className="card">
-              <b>🔍 Джерела входів</b>
+              <b>🔍 Input sources</b>
               <dl className="pg-trace">
                 {Object.entries(sim.inputs_trace).map(([k, v]) => (
-                  <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
+                  <div key={k}><dt>{k}</dt><dd>{englishError(englishOptimizerText(v), 'Provided to the planner')}</dd></div>
                 ))}
               </dl>
             </div>
@@ -441,8 +440,8 @@ export default function PlannerPlayground() {
   )
 }
 
-/** Крива: нагрів до heat_end_c (компенсація) + лінійне охолодження Ньютона до
- * точки попиту; поріг 50°C. t°C на попит = запитана (±0.25). */
+/** Heat to heat_end_c (compensation), then apply Newton cooling until demand.
+ * Comfort threshold is 50°C; demand temperature matches the target (±0.25). */
 function CoolingCurve({ sim, cand, tempC, targetC }: {
   sim: SimResult; cand: Candidate; tempC: number; targetC: number
 }) {
@@ -462,11 +461,11 @@ function CoolingCurve({ sim, cand, tempC, targetC }: {
       <line x1={PAD} x2={W - PAD} y1={y(COMFORT)} y2={y(COMFORT)} stroke="#c34f4f"
             strokeDasharray="6 4" strokeWidth={1.2} />
       <text x={PAD + 4} y={y(COMFORT) - 4} fontSize={11} fill="#c34f4f">
-        поріг комфорту {COMFORT}°C
+        Comfort threshold: {COMFORT}°C
       </text>
-      <text x={x(0)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">{cand.hhmm} старт</text>
-      <text x={x(tau)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">нагрів ~{Math.round(tau)}хв</text>
-      <text x={x(total)} y={H - 6} fontSize={11} fill="var(--warn)" textAnchor="end">🚿 попит</text>
+      <text x={x(0)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">{cand.hhmm} start</text>
+      <text x={x(tau)} y={H - 6} fontSize={11} fill="var(--dim)" textAnchor="middle">heating ~{Math.round(tau)} min</text>
+      <text x={x(total)} y={H - 6} fontSize={11} fill="var(--warn)" textAnchor="end">🚿 demand</text>
       <path d={`${heat} ${cool}`} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
       <circle cx={x(total)} cy={y(cand.temp_at_demand ?? heatEnd)} r={4}
               fill={delivers ? 'var(--ok)' : '#c34f4f'} />
@@ -475,7 +474,7 @@ function CoolingCurve({ sim, cand, tempC, targetC }: {
         {(cand.temp_at_demand ?? heatEnd).toFixed(1)}°C
       </text>
       <text x={x(tau)} y={y(heatEnd) - 8} fontSize={11} fill="var(--dim)" textAnchor="middle">
-        до {heatEnd.toFixed(1)}°C
+        to {heatEnd.toFixed(1)}°C
       </text>
     </svg>
   )
