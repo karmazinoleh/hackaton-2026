@@ -408,7 +408,7 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
             <button className={`chip${considerDraws ? ' on' : ''}`}
                     title="#46: future water draws (demo + scheduled) affect the heat forecast"
                     onClick={flipDraws}>
-              ⚖️ Consider demo draws: {considerDraws ? 'ON' : 'OFF'}
+              ⚖️ Consider draws: {considerDraws ? 'ON' : 'OFF'}
             </button>
             <span className="dim" style={{ fontSize: 11 }}>
               heat forecast accounts for future water draws (demo + scheduled)
