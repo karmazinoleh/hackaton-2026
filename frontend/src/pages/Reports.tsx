@@ -649,7 +649,7 @@ type DayDto = { date: string; kwh: number; cost_pln: number; saved_pln: number }
  * Ширина бари адаптивна: на 30 днів (MONTH) фіксовані 64px не влазять
  * у viewBox 960 — щільний режим (вузькі бари, лейбли коротші). */
 function DayBars({ days }: { days: DayDto[] }) {
-  const W = 960, H = 172, PB = 44, PT = 30, LABEL = 48
+  const W = 960, H = 130, PB = 44, PT = 26, LABEL = 48
   const AXIS = H - PB
   const plotH = AXIS - PT
   const maxVal = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
