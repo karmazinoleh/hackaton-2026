@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, can, DeviceDto, MeDto } from '../api/client'
-import { actionLabel, valueLabel } from '../api/labels'
+import { actionLabel, valueLabel, ACTION_HINTS } from '../api/labels'
 import { Pix, pixForType } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -121,7 +121,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       rows.push(
         <button key={name} disabled={disabled}
           className={`act-btn${active ? ' is-active' : ''}${need !== 'control' ? ' sensitive' : ''}${!allowed ? ' no-perm' : ''}`}
-          title={allowed ? '' : `Permission required: ${need}`}
+          title={ACTION_HINTS[name] ?? (allowed ? '' : `Permission required: ${need}`)}
           onClick={() => run(name, {})}>
           {actionLabel(name)}
         </button>)
@@ -175,7 +175,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
     })
 
     rows.push(
-      <span key={name} className="act-row">
+      <span key={name} className="act-row" title={ACTION_HINTS[name] ?? ''}>
         {!compact && <span className="act-lbl">{actionLabel(name)}:</span>}
         {controls}
       </span>)

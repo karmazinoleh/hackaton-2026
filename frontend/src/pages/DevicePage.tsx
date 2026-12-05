@@ -451,14 +451,17 @@ function DayChart({ day }: { day: DayDto }) {
           <path d={curve} fill="none" stroke="var(--amber)" strokeWidth={2.2} />
         )}
 
-        {/* забори гарячої води */}
+        {/* забори гарячої води — помітна SVG-крапля на кривій */}
         {day.draws.map((d, i) => {
           const cy = day.thermal ? y(tempAt(d.min) ?? yLo) : CH_H - 20
+          const cx = x(d.min)
           return (
-            <text key={`d${i}`} x={x(d.min) - 6} y={cy - 6} fontSize={12}>
-              <title>{`Water draw ${hhmm(d.min)} · ${Math.round(d.liters)} L`}</title>
-              🚿
-            </text>
+            <g key={`d${i}`} transform={`translate(${cx},${cy - 9})`}>
+              <path d="M0,-6.5 C2.6,-3.2 4.6,-1 4.6,1.6 A4.6,4.6 0 1 1 -4.6,1.6 C-4.6,-1 -2.6,-3.2 0,-6.5 Z"
+                    fill="var(--blue)" stroke="var(--text)" strokeWidth={0.9}>
+                <title>{`Water draw ${hhmm(d.min)} · ${Math.round(d.liters)} L — temperature drops (cold water mixes in)`}</title>
+              </path>
+            </g>
           )
         })}
 
@@ -492,7 +495,7 @@ function DayChart({ day }: { day: DayDto }) {
         <span className="tag"><span style={{ color: 'var(--amber)' }}>―</span> temperature (simulated with all rules)</span>
         <span className="tag"><span style={{ color: 'var(--green)' }}>▬</span> heating</span>
         <span className="tag"><span style={{ color: 'var(--blue)' }}>▬</span> optimizer window</span>
-        <span className="tag">🚿 water draw</span>
+        <span className="tag"><span style={{ color: 'var(--blue)' }}>💧</span> water draw</span>
         <span className="tag">◆ rule firing</span>
         <span className="tag"><span style={{ color: 'var(--dim)' }}>▒</span> price band</span>
       </div>

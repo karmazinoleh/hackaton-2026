@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { api, can, MeDto, roomEn } from '../api/client'
@@ -206,12 +206,13 @@ export default function Rules() {
 
   // deep-link /rules?edit=<rule_id>: одне відкриття редактора на параметр
   const editSeen = useMemo(() => ({} as Record<string, boolean>), [])
-  if (editParam && rules.length && !editSeen[editParam]) {
+  useEffect(() => {
+    if (!editParam || !rules.length || editSeen[editParam]) return
     editSeen[editParam] = true
     const target = rules.find((r) => r.id === editParam)
     if (target && canEdit) openEdit(target)
     setSp({}, { replace: true })
-  }
+  }, [editParam, rules.length, canEdit])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const validate = async () => {
     if (!draft) return
