@@ -1,11 +1,12 @@
 """Звича, звіти, календар, статистика ШІ. Фінансові ендпоінти ізольовані RBAC."""
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from datetime import timedelta
 
 from ..db import get_db
 from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
                        Rule, SavingsLog, User)
-from ..metrics.collect import weekly_report
+from ..metrics.collect import weekly_report, week_savings
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
 from ..security.rbac import has_perm
@@ -124,6 +125,32 @@ def savings(user: User = Depends(require_perm("module:finance", "read")),
             "events": [{"ts": r.ts, "device_id": r.device_id, "what": r.what,
                         "saved_pln": r.saved_pln, "saved_kwh": r.saved_kwh,
                         "explanation": r.explanation} for r in rows]}
+
+
+@router.get("/savings/summary")
+def savings_summary(request: Request,
+                    user: User = Depends(require_perm("module:finance", "read")),
+                    db=Depends(get_db)):
+    """Кумулятивна економіка «Saved this week» (R1): агрегат savings_log з БД
+    (відновлюється після рестарту) + перспектива місяця + стрічка подій."""
+    now = request.app.state.rt.clock.now()
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month0 = day0 - timedelta(days=30)
+    summary = week_savings(db, now)
+
+    # перспектива місяця: факт за 30 діб + чесна проекція, якщо даних менше
+    month_rows = db.query(SavingsLog).filter(SavingsLog.ts >= month0).all()
+    month_pln = round(sum(r.saved_pln for r in month_rows), 2)
+    data_days = len({r.ts.date() for r in month_rows})
+    projection = round(month_pln / data_days * 30, 2) if data_days else 0.0
+
+    recent = (db.query(SavingsLog).order_by(SavingsLog.id.desc()).limit(8).all())
+    return {**summary,
+            "month_pln": month_pln, "month_projection_pln": projection,
+            "data_days": data_days,
+            "events": [{"ts": r.ts, "device_id": r.device_id, "what": r.what,
+                        "saved_pln": r.saved_pln, "saved_kwh": r.saved_kwh,
+                        "explanation": r.explanation} for r in recent]}
 
 
 @router.get("/reports/weekly")
