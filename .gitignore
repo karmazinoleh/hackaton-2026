@@ -18,3 +18,7 @@ frontend/dist/
 .DS_Store
 .idea/
 .vscode/
+
+# worktree symlinks to the main checkout's deps
+backend/.venv
+frontend/node_modules
