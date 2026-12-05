@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto, roomEn, DeviceDto, RoomDto } from '../api/client'
 import { useRooms } from '../api/live'
@@ -165,8 +165,9 @@ export default function Rules() {
 
   // зміна поля тригера: оператор скидається, якщо він недоступний для нового типу
   const pickTField = (f: string) => {
-    const ops = opsFor(fieldType(manifests, devices, draft?.tDev ?? '', f))
-    setDraft(draft ? { ...draft, tField: f, tOp: ops.includes(draft.tOp) ? draft.tOp : (ops[0] ?? 'eq') } : draft)
+    if (!draft) return
+    const ops = opsFor(fieldSpecs(manifests, devices, draft.tDev)[f]?.type ?? null)
+    setDraft({ ...draft, tField: f, tOp: ops.includes(draft.tOp) ? draft.tOp : (ops[0] ?? 'eq'), tVal: '' })
   }
 
   const openEdit = (r: RuleDto) => {
@@ -364,21 +365,22 @@ export default function Rules() {
               {draft.triggerKind === 'telemetry' && (
                 <label className="full" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <DeviceSelect devices={devices} value={draft.tDev}
-                    onChange={(id) => setDraft({ ...draft, tDev: id, tField: '', tOp: 'eq' })} />
+                    onChange={(id) => setDraft({ ...draft, tDev: id, tField: '', tOp: 'eq', tVal: '' })} />
                   <select value={draft.tField}
                     onChange={(e) => pickTField(e.target.value)}>
                     <option value="">— Select field —</option>
-                    {stateFields(manifests, devices, draft.tDev).map((f) => <option key={f}>{f}</option>)}
+                    {Object.keys(fieldSpecs(manifests, devices, draft.tDev)).map((f) => <option key={f}>{f}</option>)}
                   </select>
-                  <select value={opsFor(fieldType(manifests, devices, draft.tDev, draft.tField)).includes(draft.tOp)
+                  <select value={opsFor(fieldSpecs(manifests, devices, draft.tDev)[draft.tField]?.type ?? null).includes(draft.tOp)
                     ? draft.tOp : 'eq'}
                     onChange={(e) => setDraft({ ...draft, tOp: e.target.value })}>
-                    {opsFor(fieldType(manifests, devices, draft.tDev, draft.tField)).map((o) =>
+                    {opsFor(fieldSpecs(manifests, devices, draft.tDev)[draft.tField]?.type ?? null).map((o) =>
                       <option key={o} value={o}>{OP_SYMBOL[o]}</option>)}
                   </select>
-                  <ValueInput manifests={manifests} devices={devices} device={draft.tDev}
-                    field={draft.tField} value={draft.tVal}
+                  <ValueInput spec={fieldSpecs(manifests, devices, draft.tDev)[draft.tField]}
+                    op={draft.tOp} value={draft.tVal} style={{ width: 80 }}
                     onChange={(v) => setDraft({ ...draft, tVal: v })} />
+                  <ValueHint spec={fieldSpecs(manifests, devices, draft.tDev)[draft.tField]} />
                 </label>
               )}
 
@@ -477,48 +479,114 @@ function DeviceSelect({ devices, value, onChange }:
 function CondRow({ devices, manifests, row, onChange, onDel }:
   { devices: { dev: DeviceDto; room: RoomDto }[]; manifests: any
     row: CondRow; onChange: (r: CondRow) => void; onDel: () => void }) {
-  const fields = stateFields(manifests, devices, row.device)
-  const ftype = fieldType(manifests, devices, row.device, row.field)
-  const ops = opsFor(ftype)
+  const specs = fieldSpecs(manifests, devices, row.device)
+  const ops = opsFor(specs[row.field]?.type ?? null)
   const op = ops.includes(row.op) ? row.op : (ops[0] ?? 'eq')
   const pickDevice = (id: string) =>
-    onChange({ ...row, device: id, field: '', op: 'eq' })
-  const pickField = (f: string) =>
-    onChange({ ...row, field: f, op: opsFor(fieldType(manifests, devices, row.device, f)).includes(row.op) ? row.op : 'eq' })
+    onChange({ ...row, device: id, field: '', op: 'eq', value: '' })
+  const pickField = (f: string) => {
+    const nextOps = opsFor(specs[f]?.type ?? null)
+    onChange({ ...row, field: f, op: nextOps.includes(row.op) ? row.op : (nextOps[0] ?? 'eq'), value: '' })
+  }
   return (
     <div className="act-edit-row">
       <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
       <select value={row.field} onChange={(e) => pickField(e.target.value)}>
         <option value="">— Select field —</option>
-        {fields.map((f) => <option key={f}>{f}</option>)}
+        {Object.keys(specs).map((f) => <option key={f}>{f}</option>)}
       </select>
       <select value={op} onChange={(e) => onChange({ ...row, op: e.target.value })}>
         {ops.map((o) => <option key={o} value={o}>{OP_SYMBOL[o]}</option>)}
       </select>
-      <ValueInput manifests={manifests} devices={devices} device={row.device}
-        field={row.field} value={row.value} onChange={(v) => onChange({ ...row, value: v })} />
+      <ValueInput spec={specs[row.field]} op={op} value={row.value}
+        onChange={(v) => onChange({ ...row, value: v })} style={{ width: 110 }} />
       <button className="act-btn" onClick={onDel}>✕</button>
+      <ValueHint spec={specs[row.field]} />
       <span className="dim">{manifests ? '' : '… Loading manifests'}</span>
     </div>
   )
 }
 
 // поля стану девайса: type з rooms-снапшота + state_schema з маніфеста
-function stateFields(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[], deviceId: string): string[] {
+type FieldSpec = { type?: string; values?: unknown[]; min?: number; max?: number; readonly?: boolean }
+
+function fieldSpecs(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[], deviceId: string): Record<string, FieldSpec> {
   const entry = devices.find(({ dev }) => dev.id === deviceId)
-  if (!entry) return []
+  if (!entry) return {}
   const man = (manifests ?? {})[entry.dev.type]
-  const state = man?.state ?? {}
-  return Object.keys(state)
+  return (man?.state ?? {}) as Record<string, FieldSpec>
 }
 
-// тип поля стану з маніфеста ('number' | 'enum' | 'string' | 'bool' | null)
-function fieldType(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[],
-  deviceId: string, field: string): string | null {
-  const entry = devices.find(({ dev }) => dev.id === deviceId)
-  if (!entry || !field) return null
-  const spec = (manifests ?? {})[entry.dev.type]?.state?.[field]
-  return spec?.type ?? null
+// людська підказка: які значення приймає поле (з маніфеста девайса)
+function fieldHint(spec?: FieldSpec | null): string {
+  if (!spec) return ''
+  if (spec.type === 'enum' && spec.values?.length) {
+    const vals = spec.values.map((v) => String(v)).join(' · ')
+    return `allowed: ${vals}`
+  }
+  if (spec.type === 'bool') return 'allowed: true · false'
+  if (spec.type === 'number') {
+    const lo = spec.min ?? '−∞'
+    const hi = spec.max ?? '∞'
+    const range = (spec.min != null || spec.max != null) ? `range: ${lo}…${hi}` : 'any number'
+    return spec.readonly ? `${range} (sensor)` : range
+  }
+  if (spec.type === 'string') return 'free text'
+  return ''
+}
+
+function valuePlaceholder(spec?: FieldSpec | null, op?: string): string {
+  if (spec?.type === 'enum' && spec.values?.length) {
+    const vals = spec.values.map((v) => String(v))
+    return op === 'in' ? vals.join(', ') : vals[0]
+  }
+  if (spec?.type === 'bool') return op === 'in' ? 'true, false' : 'true'
+  if (spec?.type === 'number') {
+    if (spec.min != null && spec.max != null) return `e.g. ${Math.round((spec.min + spec.max) / 2)}`
+    return 'e.g. 20'
+  }
+  if (op === 'in') return 'v1, v2'
+  return 'Value'
+}
+
+// поле value: список дозволених значень з маніфеста (select для eq/ne,
+// datalist-підказки для in / чисел / рядків)
+function ValueInput({ spec, op, value, onChange, style }:
+  { spec?: FieldSpec | null; op: string; value: string; onChange: (v: string) => void; style?: CSSProperties }) {
+  const listId = useId()
+  const allowed = (spec?.type === 'enum' && spec?.values?.length ? spec.values
+    : spec?.type === 'bool' ? [true, false] : []).map((v) => String(v))
+  const pickable = allowed.length > 0 && op !== 'in'
+
+  if (pickable) {
+    return (
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">— value —</option>
+        {allowed.map((v) => <option key={v} value={v}>{v}</option>)}
+      </select>
+    )
+  }
+
+  const datalist = allowed.length > 0 ? (
+    <datalist id={listId}>{allowed.map((v) => <option key={v} value={v} />)}</datalist>
+  ) : null
+  const isNum = spec?.type === 'number' && op !== 'in'
+  return (<>
+    <input className="target-in" style={style}
+      type={isNum ? 'number' : 'text'}
+      min={isNum ? spec?.min : undefined} max={isNum ? spec?.max : undefined}
+      list={datalist ? listId : undefined}
+      value={value} placeholder={valuePlaceholder(spec, op)}
+      onChange={(e) => onChange(e.target.value)} />
+    {datalist}
+  </>)
+}
+
+// підказка в рядку редагування (праворуч від value)
+function ValueHint({ spec }: { spec?: FieldSpec | null }) {
+  const hint = fieldHint(spec)
+  if (!hint) return null
+  return <span className="dim val-hint">{hint}</span>
 }
 
 // доступні оператори: для числових полів — всі, для решти — без >,<,≥,≤
@@ -526,38 +594,6 @@ function fieldType(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[],
 function opsFor(ftype: string | null): string[] {
   if (!ftype || ftype === 'number') return [...OPS]
   return OPS.filter((o) => !OPS_NUMERIC_ONLY.includes(o))
-}
-
-// значення залежить від типу поля: enum/bool — вибір зі списку, інакше текст
-function ValueInput({ manifests, devices, device, field, value, onChange }:
-  { manifests: any; devices: { dev: DeviceDto; room: RoomDto }[]
-    device: string; field: string; value: string; onChange: (v: string) => void }) {
-  const entry = devices.find(({ dev }) => dev.id === device)
-  const spec = ((manifests ?? {})[entry?.dev.type ?? '']?.state ?? {})[field] ?? {}
-  const values: string[] | undefined = spec.values
-  if (spec.type === 'enum' && values?.length) {
-    const opts = value && !values.includes(value) ? [value, ...values] : values
-    return (
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {opts.map((v) => <option key={v}>{v}</option>)}
-      </select>
-    )
-  }
-  if (spec.type === 'bool') {
-    return (
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        <option value="true">true</option>
-        <option value="false">false</option>
-      </select>
-    )
-  }
-  return (
-    <input className="target-in" style={{ width: 90 }} value={value}
-      placeholder="Value"
-      onChange={(e) => onChange(e.target.value)} />
-  )
 }
 
 function ActRowEdit({ devices, row, onChange, onDel }:
