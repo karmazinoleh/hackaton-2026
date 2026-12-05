@@ -45,6 +45,16 @@ export const VALUE_LABELS: Record<string, string> = {
   orange: 'Orange', teal: 'Teal',
 }
 
+// типи девайсів (спільні: Devices, Plan — тултіпи; новий тип → fallback t)
+export const TYPE_LABELS: Record<string, string> = {
+  boiler: 'Boiler', heater: 'Heater', light: 'Light', smart_plug: 'Smart plug',
+  coffee: 'Coffee maker', washer: 'Washer', speaker: 'Speaker', tv: 'TV',
+  smart_lock: 'Smart lock', motion_sensor: 'Motion sensor',
+  presence_sensor: 'Presence sensor', window_sensor: 'Window sensor',
+  temp_sensor: 'Temperature sensor', energy_meter: 'Energy meter',
+  water_meter: 'Water meter', battery: 'Battery',
+}
+
 // ключі параметрів дій
 export const PARAM_LABELS: Record<string, string> = {
   mode: 'Mode', target_c: 'Target °C', drink: 'Drink', minutes: 'Minutes',
