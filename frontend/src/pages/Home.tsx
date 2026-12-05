@@ -15,7 +15,21 @@ export default function Home() {
   const { data: sim } = useSim()
   const { data: me } = useQuery<any>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const { data: moods } = useQuery<any[]>({ queryKey: ['moods'], queryFn: () => api.get('/moods') })
-  const { totalW, saved } = useLive()
+  const { data: savingsSummary } = useQuery<any>({
+    queryKey: ['savings-summary'],
+    queryFn: () => api.get('/savings/summary'),
+    enabled: !!me?.permissions?.finance, // RBAC: як savings — тільки finance
+  })
+  const { totalW, saved, weekSavings } = useLive()
+
+  // WS-подія savings несе свіжий агрегат — показуємо її, доки не прийде refetch
+  const tot = weekSavings ?? savingsSummary
+  // остання подія зі стрічки: свіжа з WS (якщо є) поверх кешованих
+  const events = [
+    ...(saved ? [{ ts: (saved as any).at, what: saved.explanation,
+                   saved_pln: saved.saved_pln }] : []),
+    ...(savingsSummary?.events ?? []),
+  ].slice(0, 5)
 
   const rooms = roomsSnap?.rooms ?? []
   const devs = rooms.flatMap((r) => r.devices.map((d) => ({ dev: d, room: r })))
@@ -32,6 +46,35 @@ export default function Home() {
           Deterministic core · LLM at the edges · virtual time ×{sim?.speed ?? '—'}
         </div>
       </div>
+
+      {me?.permissions?.finance && tot && (
+        <Link to="/reports" className="savings-card">
+          <div className="t-head" style={{ marginBottom: 6 }}>
+            <Pix name="wallet" state="on" size={20} />
+            <b>SAVED THIS WEEK</b>
+            <span className="grow" />
+            <span className="t-sub">
+              {tot.data_days < 30
+                ? `30-day outlook · based on ${tot.data_days} day${tot.data_days === 1 ? '' : 's'} of data`
+                : '30-day outlook'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap' }}>
+            <span className="big">−{tot.week_pln ?? 0} PLN</span>
+            <span className="t-sub">today <b style={{ color: 'var(--green)' }}>−{tot.today_pln ?? 0} PLN</b></span>
+            <span className="t-sub">≈ {tot.month_projection_pln ?? 0} PLN / 30 days</span>
+          </div>
+          <div style={{ marginTop: 10 }}>
+            {events.map((e, i) => (
+              <div key={i} className="ev">
+                <span>{e.ts ? String(e.ts).slice(5, 16) : 'just now'}</span>
+                <span className="grow">{englishError(englishOptimizerText(String(e.what ?? '')), 'Energy savings')}</span>
+                {e.saved_pln != null && <b>−{e.saved_pln} PLN</b>}
+              </div>
+            ))}
+          </div>
+        </Link>
+      )}
 
       <div className="home-tiles">
         <Link to="/plan" className="home-tile">

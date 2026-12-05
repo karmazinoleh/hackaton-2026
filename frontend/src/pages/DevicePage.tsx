@@ -335,8 +335,15 @@ function deviceStateShort(d: DeviceDto): string {
   const s: any = d.state ?? {}
   const r = (v: number) => Math.round(v * 10) / 10
   switch (d.type) {
-    case 'boiler': case 'heater':
-      return `${r(s.temp_c ?? 0)}°C → ${s.target_c ?? '—'}°C · ${s.mode ?? '—'}`
+    case 'boiler': case 'heater': {
+      // R8: людський стан — «heating to» замість внутрішнього target
+      const tgt = Number(s.target_c ?? 0)
+      const mode = s.mode ?? '—'
+      if (s.power !== 'on' || mode === 'off') return `${r(s.temp_c ?? 0)}°C · off`
+      if (tgt && (s.temp_c ?? 0) < tgt - 0.05)
+        return `${r(s.temp_c ?? 0)}°C → heating to ${tgt}°C · ${mode}`
+      return `${r(s.temp_c ?? 0)}°C · hot water at ${tgt}°C · ${mode}`
+    }
     case 'light': return s.power === 'on' ? 'On' : 'Off'
     case 'smart_plug': return s.power === 'on' ? `On · ${s.load_w ?? '?'} W` : 'Off'
     case 'coffee': return s.brewing ? 'Brewing' : 'Ready'
