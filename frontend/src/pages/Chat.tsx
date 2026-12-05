@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
+import { useRooms } from '../api/live'
+import { actionsHuman, deviceEntries, toolArgsHuman } from '../api/labels'
 import { useHomeWs } from '../api/ws'
 import { Pix } from '../pix'
 import { englishError, englishPrompt, englishText } from '../i18n'
@@ -62,10 +64,10 @@ function dowLabel(dow: string, date?: string | null): string {
   return names.join('+') || dow
 }
 
-function describeOp(op: Op): string {
+function describeOp(op: Op, devices: ReturnType<typeof deviceEntries>): string {
   const base = op.op === 'update' ? (op.merged ?? {}) : (op.rule ?? {})
   const { time, dow } = parseCron(base.trigger?.cron ?? '')
-  const acts = (base.actions ?? []).map((a: any) => `${a.device} → ${a.action}`).join(', ')
+  const acts = actionsHuman(devices, base.actions ?? [])
   const head = op.op === 'update'
     ? `Update “${englishText(op.name ?? base.name ?? op.rule_id)}”`
     : `Create “${englishText(base.name)}”`
@@ -89,6 +91,8 @@ export default function Chat() {
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
+  const { data: snap } = useRooms()
+  const devices = useMemo(() => deviceEntries(snap), [snap])
 
   const loadHistory = () => api.get('/chat/history').then(setMessages).catch(() => {})
   const loadProposals = () =>
@@ -143,7 +147,7 @@ export default function Chat() {
                 {tc.map((t: any, j: number) => (
                   <div key={j} className="logline">
                     <span style={{ color: 'var(--blue)' }}>$</span> {t.tool}
-                    <span className="dim">({JSON.stringify(t.args).slice(0, 120)})</span> →{' '}
+                    <span className="dim">({toolArgsHuman(devices, t.args)})</span> →{' '}
                     {t.result?.error
                       ? <span className="st-skipped">{errText({ data: { detail: t.result } })}</span>
                       : <span className="st-executed">ok</span>}
@@ -180,6 +184,7 @@ export default function Chat() {
       {proposal && (
         <ProposalModal
           proposal={proposal}
+          devices={devices}
           onClose={loadProposals}
           onDone={(msg) => { setProposal(null); setBanner(msg); loadHistory() }}
         />
@@ -219,8 +224,9 @@ function rebuildOp(op: Op, ed: EditState): Op {
   return { ...op, changes: { ...(op.changes ?? {}), trigger, validity } }
 }
 
-function ProposalModal({ proposal, onClose, onDone }: {
+function ProposalModal({ proposal, devices, onClose, onDone }: {
   proposal: Proposal
+  devices: ReturnType<typeof deviceEntries>
   onClose: () => void
   onDone: (msg: string) => void
 }) {
@@ -363,7 +369,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
                   </>
                 ) : (
                   <>
-                    <div className="op-title">{describeOp(op)}</div>
+                    <div className="op-title">{describeOp(op, devices)}</div>
                     {base.explanation && (
                       <div className="dim op-note">
                         {englishError(base.explanation, 'Rule explanation')}

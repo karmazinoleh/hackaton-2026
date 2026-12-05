@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, can, DeviceDto, MeDto } from '../api/client'
+import { actionLabel, valueLabel } from '../api/labels'
 import { Pix, pixForType } from '../pix'
 import { englishError, englishText } from '../i18n'
 
@@ -30,7 +31,7 @@ export function deviceStateText(d: DeviceDto): string {
       return `${r(s.temp_c ?? 0)}°C → ${s.target_c ?? '—'}°C · ${s.mode ?? '—'}`
     case 'light':
       return s.power === 'on'
-        ? `On${s.color ? ' · ' + englishText(s.color) : ''}${s.brightness != null ? ' · ' + s.brightness + '%' : ''}`
+        ? `On${s.color ? ' · ' + valueLabel(s.color) : ''}${s.brightness != null ? ' · ' + s.brightness + '%' : ''}`
         : 'Off'
     case 'smart_plug':
       return s.power === 'on' ? `On · ${s.load_w ?? '?'} W` : 'Off'
@@ -57,7 +58,7 @@ export function deviceStateText(d: DeviceDto): string {
     case 'water_meter':
       return `${Math.round(s.total_liters ?? 0)} L · ${s.current_lpm ?? 0} L/min`
     case 'battery':
-      return `${Math.round((s.charge_pct ?? 0))}% · ${s.mode ?? 'idle'}`
+      return `${Math.round((s.charge_pct ?? 0))}% · ${valueLabel(s.mode ?? 'idle')}`
     default: {
       // fallback для майбутніх типів: перші 2 примітивні поля
       const parts = Object.entries(s).filter(([, v]) =>
@@ -67,23 +68,8 @@ export function deviceStateText(d: DeviceDto): string {
   }
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  turn_on: 'Turn on', turn_off: 'Turn off',
-  set_mode: 'Mode', set_target: 'Target °C',
-  set_standby_target: 'Standby °C', set_usage_target: 'Usage °C',
-  set_color: 'Color', set_brightness: 'Brightness',
-  brew: 'Brew', start_wash: 'Start wash',
-  lock: 'Lock', unlock: 'Unlock',
-  play: 'Play', stop: 'Stop', pause: 'Pause', set_volume: 'Volume',
-  charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
-  reset: 'Reset',
-}
-
-function actLabel(name: string): string {
-  return ACTION_LABELS[name] ?? name
-}
-
 // ── рендер дій З МАНІФЕСТА (A3: новий тип = 0 правок фронтенду) ──
+// лейбли дій/значень — зі спільного словника api/labels.ts
 
 export function DeviceActions({ dev, roomId, me, compact = false }:
   { dev: DeviceDto; roomId?: number; me?: MeDto; compact?: boolean }) {
@@ -136,7 +122,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
           className={`act-btn${active ? ' is-active' : ''}${need !== 'control' ? ' sensitive' : ''}${!allowed ? ' no-perm' : ''}`}
           title={allowed ? '' : `Permission required: ${need}`}
           onClick={() => run(name, {})}>
-          {actLabel(name)}
+          {actionLabel(name)}
         </button>)
       continue
     }
@@ -155,7 +141,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
                 setVals((o) => ({ ...o, [name]: { ...o[name], [k]: v } }))
                 run(name, filledParams(name, { [k]: v }))
               }}>
-              {v}
+              {valueLabel(v)}
             </button>))
         }
         return [(
@@ -164,7 +150,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
               setVals((o) => ({ ...o, [name]: { ...o[name], [k]: e.target.value } }))
               run(name, filledParams(name, { [k]: e.target.value }))
             }}>
-            {values.map((v) => <option key={v} value={v}>{v}</option>)}
+            {values.map((v) => <option key={v} value={v}>{valueLabel(v)}</option>)}
           </select>)]
       }
       if (p?.type === 'number') {
@@ -189,7 +175,7 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
 
     rows.push(
       <span key={name} className="act-row">
-        {!compact && <span className="act-lbl">{actLabel(name)}:</span>}
+        {!compact && <span className="act-lbl">{actionLabel(name)}:</span>}
         {controls}
       </span>)
   }

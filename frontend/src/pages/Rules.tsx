@@ -1,7 +1,9 @@
 import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, can, MeDto, roomEn, DeviceDto, RoomDto } from '../api/client'
+import { api, can, MeDto, roomEn } from '../api/client'
 import { useRooms } from '../api/live'
+import { actionLabel, actionsHuman, deviceEntries, deviceName, deviceType,
+         fieldLabel, valueLabel, DeviceEntry } from '../api/labels'
 import { Pix } from '../pix'
 import { englishError, englishOptimizerText, englishText } from '../i18n'
 
@@ -41,18 +43,15 @@ function cronHuman(cron: string): string {
   return `${when} at ${time}`
 }
 
-function trigHuman(r: RuleDto): string {
+function trigHuman(r: RuleDto, devices: DeviceEntry[], manifests: any): string {
   const t = r.trigger ?? {}
   if (t.kind === 'time') return `⏰ ${cronHuman(t.cron ?? '')}`
-  if (t.kind === 'telemetry')
-    return `📡 ${t.device}.${t.field} ${OP_SYMBOL[t.op] ?? t.op} ${JSON.stringify(t.value)}`
+  if (t.kind === 'telemetry') {
+    const man = manifests?.[deviceType(devices, t.device)] ?? {}
+    return `📡 ${deviceName(devices, t.device)} · ${fieldLabel(man, t.field)} ` +
+      `${OP_SYMBOL[t.op] ?? t.op} ${valueLabel(t.value)}`
+  }
   return '?'
-}
-
-function actionsHuman(actions: any[]): string {
-  return (actions ?? []).map((a) =>
-    `${a.device}.${a.action}(${Object.entries(a.params ?? {})
-      .map(([k, v]) => `${k}=${String(v)}`).join(', ')})`).join(' → ')
 }
 
 function guardHuman(g: any): { label: string; cls: string } | null {
@@ -146,9 +145,7 @@ export default function Rules() {
   const [logOf, setLogOf] = useState<{ id: string; name: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const devices: { dev: DeviceDto; room: RoomDto }[] = useMemo(() =>
-    (snap?.rooms ?? []).flatMap((r: RoomDto) => r.devices.map((d) => ({ dev: d, room: r }))),
-    [snap])
+  const devices: DeviceEntry[] = useMemo(() => deviceEntries(snap), [snap])
 
   const act = async (fn: () => Promise<unknown>, note?: string) => {
     setBusy(true); setErrors(null); setOkNote(null)
@@ -262,8 +259,8 @@ export default function Rules() {
                 {r.validity?.date && <span className="tag dynamic">One-time: {r.validity.date}</span>}
                 {r.priority >= 100 && <span className="tag">Safety · p{r.priority}</span>}
               </div>
-              <div className="rule-when">{trigHuman(r)}</div>
-              <div className="rule-actions-line">{actionsHuman(r.actions)}</div>
+              <div className="rule-when">{trigHuman(r, devices, manifests)}</div>
+              <div className="rule-actions-line">{actionsHuman(devices, r.actions)}</div>
               <div className="rule-tags">
                 {g && <span className={`tag ${g.cls}`}>{g.label}</span>}
                 {r.explanation && <span className="tag">{englishOptimizerText(r.explanation)}</span>}
@@ -369,7 +366,8 @@ export default function Rules() {
                   <select value={draft.tField}
                     onChange={(e) => pickTField(e.target.value)}>
                     <option value="">— Select field —</option>
-                    {Object.keys(fieldSpecs(manifests, devices, draft.tDev)).map((f) => <option key={f}>{f}</option>)}
+                    {Object.entries(fieldSpecs(manifests, devices, draft.tDev)).map(([k, spec]) =>
+                      <option key={k} value={k}>{spec?.label ?? k}</option>)}
                   </select>
                   <select value={opsFor(fieldSpecs(manifests, devices, draft.tDev)[draft.tField]?.type ?? null).includes(draft.tOp)
                     ? draft.tOp : 'eq'}
@@ -457,14 +455,14 @@ export default function Rules() {
         </div>
       )}
 
-      {logOf && <ExecLog rule={logOf} onClose={() => setLogOf(null)} />}
+      {logOf && <ExecLog rule={logOf} devices={devices} onClose={() => setLogOf(null)} />}
     </div>
   )
 }
 
 // ── Small editor controls ────────────────────────────────────────
 function DeviceSelect({ devices, value, onChange }:
-  { devices: { dev: DeviceDto; room: RoomDto }[]; value: string; onChange: (id: string) => void }) {
+  { devices: DeviceEntry[]; value: string; onChange: (id: string) => void }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">— Select device —</option>
@@ -477,7 +475,7 @@ function DeviceSelect({ devices, value, onChange }:
 }
 
 function CondRow({ devices, manifests, row, onChange, onDel }:
-  { devices: { dev: DeviceDto; room: RoomDto }[]; manifests: any
+  { devices: DeviceEntry[]; manifests: any
     row: CondRow; onChange: (r: CondRow) => void; onDel: () => void }) {
   const specs = fieldSpecs(manifests, devices, row.device)
   const ops = opsFor(specs[row.field]?.type ?? null)
@@ -493,7 +491,8 @@ function CondRow({ devices, manifests, row, onChange, onDel }:
       <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
       <select value={row.field} onChange={(e) => pickField(e.target.value)}>
         <option value="">— Select field —</option>
-        {Object.keys(specs).map((f) => <option key={f}>{f}</option>)}
+        {Object.entries(specs).map(([k, spec]) =>
+          <option key={k} value={k}>{spec?.label ?? k}</option>)}
       </select>
       <select value={op} onChange={(e) => onChange({ ...row, op: e.target.value })}>
         {ops.map((o) => <option key={o} value={o}>{OP_SYMBOL[o]}</option>)}
@@ -508,9 +507,9 @@ function CondRow({ devices, manifests, row, onChange, onDel }:
 }
 
 // поля стану девайса: type з rooms-снапшота + state_schema з маніфеста
-type FieldSpec = { type?: string; values?: unknown[]; min?: number; max?: number; readonly?: boolean }
+type FieldSpec = { type?: string; values?: unknown[]; min?: number; max?: number; readonly?: boolean; label?: string }
 
-function fieldSpecs(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[], deviceId: string): Record<string, FieldSpec> {
+function fieldSpecs(manifests: any, devices: DeviceEntry[], deviceId: string): Record<string, FieldSpec> {
   const entry = devices.find(({ dev }) => dev.id === deviceId)
   if (!entry) return {}
   const man = (manifests ?? {})[entry.dev.type]
@@ -521,7 +520,7 @@ function fieldSpecs(manifests: any, devices: { dev: DeviceDto; room: RoomDto }[]
 function fieldHint(spec?: FieldSpec | null): string {
   if (!spec) return ''
   if (spec.type === 'enum' && spec.values?.length) {
-    const vals = spec.values.map((v) => String(v)).join(' · ')
+    const vals = spec.values.map((v) => valueLabel(v)).join(' · ')
     return `allowed: ${vals}`
   }
   if (spec.type === 'bool') return 'allowed: true · false'
@@ -562,7 +561,7 @@ function ValueInput({ spec, op, value, onChange, style }:
     return (
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">— value —</option>
-        {allowed.map((v) => <option key={v} value={v}>{v}</option>)}
+        {allowed.map((v) => <option key={v} value={v}>{valueLabel(v)}</option>)}
       </select>
     )
   }
@@ -597,7 +596,7 @@ function opsFor(ftype: string | null): string[] {
 }
 
 function ActRowEdit({ devices, row, onChange, onDel }:
-  { devices: { dev: DeviceDto; room: RoomDto }[]; row: ActRow
+  { devices: DeviceEntry[]; row: ActRow
     onChange: (r: ActRow) => void; onDel: () => void }) {
   const entry = devices.find(({ dev }) => dev.id === row.device)
   const actions = entry?.dev.actions ?? {}
@@ -624,12 +623,13 @@ function ActRowEdit({ devices, row, onChange, onDel }:
       <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
       <select value={row.action} onChange={(e) => pickAction(e.target.value)}>
         <option value="">— Select action —</option>
-        {Object.keys(actions).map((a) => <option key={a}>{a}</option>)}
+        {Object.keys(actions).map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
       </select>
       {Object.entries(spec).map(([k, p]) => p?.type === 'enum' ? (
         <select key={k} value={String(row.params[k] ?? p.values?.[0] ?? '')}
           onChange={(e) => onChange({ ...row, params: { ...row.params, [k]: e.target.value } })}>
-          {(p.values ?? []).map((v: string) => <option key={v}>{v}</option>)}
+          {(p.values ?? []).map((v: unknown) =>
+            <option key={String(v)} value={String(v)}>{valueLabel(v)}</option>)}
         </select>
       ) : p?.type === 'number' ? (
         <input key={k} className="target-in" type="number" min={p.min} max={p.max}
@@ -642,7 +642,16 @@ function ActRowEdit({ devices, row, onChange, onDel }:
 }
 
 // ── Execution log: transparent deterministic behavior ───────────
-function ExecLog({ rule, onClose }: { rule: { id: string; name: string }; onClose: () => void }) {
+function execDetail(detail: any, devices: DeviceEntry[]): string {
+  if (!detail) return ''
+  if (typeof detail === 'string') return ` · ${detail}`
+  if (detail.actions?.length) return ` · ${actionsHuman(devices, detail.actions)}`
+  if (detail.precheck) return ` · pre-check: ${detail.precheck}`
+  return ''
+}
+
+function ExecLog({ rule, devices, onClose }:
+  { rule: { id: string; name: string }; devices: DeviceEntry[]; onClose: () => void }) {
   const { data } = useQuery<any[]>({
     queryKey: ['rule-exec', rule.id],
     queryFn: () => api.get(`/rules/${rule.id}/executions`),
@@ -660,7 +669,7 @@ function ExecLog({ rule, onClose }: { rule: { id: string; name: string }; onClos
             <div key={i} className="logline">
               <span className="dim">{String(e.ts).slice(5, 16)}</span>{' '}
               <span className={`st-${e.status}`}>{e.status}</span>
-              {e.detail ? ` · ${e.detail}` : ''}
+              {execDetail(e.detail, devices)}
             </div>
           ))}
         </div>

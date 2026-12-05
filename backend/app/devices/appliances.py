@@ -16,10 +16,10 @@ class Light(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "brightness": {"type": "number", "min": 0, "max": 100},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "brightness": {"type": "number", "min": 0, "max": 100, "label": "Brightness"},
             "color": {"type": "enum", "values": COLORS, "label": "Color"},
-            "power_w": {"type": "number", "readonly": True},
+            "power_w": {"type": "number", "readonly": True, "label": "Power draw"},
         },
         "actions": {
             "turn_on": {"params": {}},
@@ -63,7 +63,7 @@ class SmartPlug(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
             "power_w": {"type": "number", "readonly": True, "label": "Load"},
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
@@ -96,10 +96,10 @@ class CoffeeMachine(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "brewing": {"type": "bool", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "brewing": {"type": "bool", "readonly": True, "label": "Brewing"},
             "drink": {"type": "string", "readonly": True, "label": "Drink"},
-            "minutes_left": {"type": "number", "readonly": True},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Minutes left"},
         },
         "actions": {"brew": {"params": {
                         "drink": {"type": "enum", "values": DRINKS, "default": "espresso"},
@@ -139,9 +139,9 @@ class WashingMachine(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "running": {"type": "bool", "readonly": True},
-            "minutes_left": {"type": "number", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "running": {"type": "bool", "readonly": True, "label": "Running"},
+            "minutes_left": {"type": "number", "readonly": True, "label": "Minutes left"},
         },
         "actions": {"start_wash": {"params": {"program_minutes": {"type": "enum",
                                                                   "values": [60, 90, 120],

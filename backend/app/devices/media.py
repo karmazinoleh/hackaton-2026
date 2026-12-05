@@ -16,11 +16,11 @@ class Speaker(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "playing": {"type": "bool", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "playing": {"type": "bool", "readonly": True, "label": "Playing"},
             "track": {"type": "string", "readonly": True, "label": "Track / playlist"},
-            "volume": {"type": "number", "min": 0, "max": 100},
-            "power_w": {"type": "number", "readonly": True},
+            "volume": {"type": "number", "min": 0, "max": 100, "label": "Volume"},
+            "power_w": {"type": "number", "readonly": True, "label": "Power draw"},
         },
         "actions": {
             "play_music": {"params": {
@@ -63,10 +63,10 @@ class TV(BaseDevice):
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"]},
-            "playing": {"type": "bool", "readonly": True},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "playing": {"type": "bool", "readonly": True, "label": "Playing"},
             "title": {"type": "string", "readonly": True, "label": "Movie / show"},
-            "power_w": {"type": "number", "readonly": True},
+            "power_w": {"type": "number", "readonly": True, "label": "Power draw"},
         },
         "actions": {
             "play_movie": {"params": {"title": {"type": "string"}}},

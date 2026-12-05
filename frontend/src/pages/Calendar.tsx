@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
+import { useRooms } from '../api/live'
+import { actionsHuman, deviceEntries } from '../api/labels'
 import { Pix } from '../pix'
 
 // Calendar events (.ics) and date-specific rule override proposals.
@@ -15,6 +17,8 @@ export default function Calendar() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const { data: snap } = useRooms()
+  const devices = useMemo(() => deviceEntries(snap), [snap])
 
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true); setNote(null); setErr(null)
@@ -37,7 +41,7 @@ export default function Calendar() {
     const time = parts.length >= 2 ? `${parts[1]}:${parts[0]}` : '?'
     const date = rule?.validity?.date
     return `“${rule?.name}” — ${time}${date ? `, only ${date}` : ''}: ` +
-      (rule?.actions ?? []).map((a: any) => `${a.device}.${a.action}`).join(' → ')
+      actionsHuman(devices, rule?.actions ?? [])
   }
 
   return (
