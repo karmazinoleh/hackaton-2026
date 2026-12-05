@@ -18,11 +18,14 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..models import (ArbitrationRequest, CalendarProposal, ChatMessage,
-                      DailySummary, HabitProposal, Mood, Rule, RuleProposal)
+from ..models import (AccessKey, ArbitrationRequest, CalendarProposal,
+                      ChatMessage, DailySummary, HabitProposal, Mood, Rule,
+                      RuleProposal, User)
 
 LIMIT = 200          # максимальна довжина журналу відповіді
-TYPES = ("arbitrator", "proposal", "generation")
+# system (N3): детерміновані самозвані рішення системи без LLM — поки що
+# лише самознищення access-ключів за таймером (decided_by="system", tokens=0)
+TYPES = ("arbitrator", "proposal", "generation", "system")
 
 
 def _truncate(s: str | None, n: int = 160) -> str:
@@ -130,6 +133,22 @@ def collect(db: Session, now: datetime, days: int = 7,
                 {"digest": s.digest},
                 _truncate(s.summary_text, 200), s.tokens_spent, "ai", s.id))
     # (digest: tokens_spent зберігається в щоденній таблиці — R15 переюзує її)
+
+    # ---------- system (N3): самознищення access-ключів за таймером ----------
+    if kind in (None, "system"):
+        users = {u.id: u.display_name for u in db.query(User).all()}
+        for k in (db.query(AccessKey)
+                  .filter(AccessKey.expired_at.isnot(None),
+                          AccessKey.expired_at >= since).all()):
+            entries.append(_entry(
+                k.expired_at, "system", "key_expired",
+                f"Guest access key self-destructed: “{users.get(k.user_id, '?')}”",
+                {"profile": users.get(k.user_id, "?"),
+                 "valid_from": k.valid_from.isoformat() if k.valid_from else None,
+                 "valid_until": k.valid_until.isoformat() if k.valid_until else None,
+                 "key_hint": f"…{k.key_hint}"},
+                "key annulled (window over); live sessions die on next request",
+                0, "system", k.id))
 
     entries.sort(key=lambda e: e["ts"], reverse=True)
     shown = entries[:LIMIT]
