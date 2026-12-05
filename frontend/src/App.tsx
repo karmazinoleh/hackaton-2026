@@ -19,6 +19,8 @@ import Access from './pages/Access'
 import Calendar from './pages/Calendar'
 import Moods from './pages/Moods'
 import Chat from './pages/Chat'
+import FridgeTest from './pages/FridgeTest'
+import DevDevices from './pages/DevDevices'
 import PlannerPlayground from './pages/PlannerPlayground'
 import PrecheckTest from './pages/PrecheckTest'
 import Login from './pages/Login'
@@ -164,6 +166,8 @@ function Shell() {
           <Route path="/calendar" element={<Calendar />} />
           <Route path="/playground" element={<PlannerPlayground />} />
           <Route path="/precheck" element={<PrecheckTest />} />
+          <Route path="/fridge-test" element={<FridgeTest />} />
+          <Route path="/dev-devices" element={<DevDevices />} />
           <Route path="*" element={<Stub tab="?" owner="—" />} />
         </Routes>
       </RouteBoundary>
@@ -171,6 +175,8 @@ function Shell() {
       <div className="dev-tools">
         dev: <a href="/playground">Planner sandbox</a> ·{' '}
         <a href="/precheck">Pre-check demo</a> ·{' '}
+        <a href="/fridge-test">Fridge test</a> ·{' '}
+        <a href="/dev-devices">Devices console</a> ·{' '}
         <span>Session: {me ? englishText(me.display_name) : '…'}</span>
       </div>
     </div>

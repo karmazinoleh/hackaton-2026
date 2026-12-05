@@ -91,7 +91,9 @@ def summaries(days: int = 7, request: Request = None, db=Depends(get_db)):
     rt = request.app.state.rt if request else None
     rows = (db.query(DailySummary).order_by(DailySummary.date.desc())
             .limit(days).all())
+    from ..prefs import use_llm_descriptions
     return {"days": [{"date": r.date, "text": r.summary_text} for r in rows],
+            "llm_descriptions": use_llm_descriptions(db),
             "ai_stats": rt.llm.stats() if rt else {}}
 
 
@@ -166,6 +168,25 @@ def savings_summary(request: Request,
             "events": [{"ts": r.ts, "device_id": r.device_id, "what": r.what,
                         "saved_pln": r.saved_pln, "saved_kwh": r.saved_kwh,
                         "explanation": r.explanation} for r in recent]}
+
+
+@router.get("/reports/ai-decisions")
+def ai_decisions(request: Request, days: int = 7, type: str | None = None,
+                 user: User = Depends(require_perm("module:ai", "read")),
+                 db=Depends(get_db)):
+    """R15: лічильник рішень ШІ + журнал усіх рішень за період.
+
+    Окремий perm module:ai (не finance): прозорість ШІ відкрита мешканцю
+    (Аліса 200), гість — 403. Токени — per-рішення (дельта llm.tokens_est)."""
+    if days < 1 or days > 30:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                  "errors": ["days must be between 1 and 30"]})
+    if type is not None and type not in ("arbitrator", "proposal", "generation"):
+        raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                  "errors": ["type must be one of: "
+                                             "arbitrator, proposal, generation"]})
+    from ..ai.decisions import collect
+    return collect(db, request.app.state.rt.clock.now(), days=days, kind=type)
 
 
 # ---------- календар ----------

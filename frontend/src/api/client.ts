@@ -55,6 +55,7 @@ export const api = {
   get: (p: string) => req('GET', p),
   post: (p: string, b?: unknown) => req('POST', p, b ?? {}),
   patch: (p: string, b?: unknown) => req('PATCH', p, b ?? {}),
+  put: (p: string, b?: unknown) => req('PUT', p, b ?? {}),
   del: (p: string) => req('DELETE', p),
 }
 

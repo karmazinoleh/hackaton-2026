@@ -24,6 +24,10 @@ export const ACTION_LABELS: Record<string, string> = {
   play: 'Play', stop: 'Stop', pause: 'Pause', set_volume: 'Volume',
   charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
   reset: 'Reset',
+  // A8/A9: розумне вікно, ручні тригери сенсорів, лічильники
+  open: 'Open', close: 'Close',
+  mark_home: 'I am home', mark_away: 'I am away',
+  trigger: 'Motion!',
 }
 
 // термо-виняток за типом девайса: у бойлера set_target — це «нагріти зараз»,
@@ -155,4 +159,22 @@ export function toolArgsHuman(devices: DeviceEntry[] | undefined, args: unknown)
     if (v && typeof v === 'object') return `${k}: ${JSON.stringify(v)}`
     return `${k}: ${valueLabel(v)}`
   }).join(', ')
+}
+
+// ── R14 подвійний запобіжник ─────────────────────────────────────
+
+// У тексті з бекенду (fallback-звича, підсумки дня, LLM) просочилось
+// «light_bathroom.turn_off» → проганяємо через словники: «Bathroom Light →
+// Turn off». Замінюємо ЛИШЕ пари id.action, де id — відомий девайс зі
+// снапшота: дати/числа/дроби (5.2) не чіпаються.
+export function humanizeDeviceActionText(text: string | null | undefined,
+                                         devices: DeviceEntry[] | undefined): string {
+  const s = text ?? ''
+  if (!s) return s
+  const byId = new Map((devices ?? []).map(({ dev }) => [dev.id, dev]))
+  return s.replace(/([a-z0-9_]+)\.([a-z_]+)/g, (m, id: string, action: string) => {
+    const dev = byId.get(id)
+    if (!dev) return m
+    return `${deviceName(devices, id)} → ${actionLabel(action)}`
+  })
 }

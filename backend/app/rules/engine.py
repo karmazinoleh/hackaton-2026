@@ -254,8 +254,10 @@ class RulesEngine:
             decided_by = "fallback"
         else:
             try:
+                before = self.llm.tokens_est
                 res = await asyncio.to_thread(
                     self.llm.arbiter_decide, rule.name, expected, observed, now)
+                req.tokens = self.llm.tokens_est - before   # R15: ціна рішення
                 decision, reason = res.decision, res.reason
                 options = [o.value for o in res.options] if res.options else None
                 decided_by = "ai"
