@@ -18,7 +18,10 @@ from .tariffs import minute_of_day, tariff_at
 
 AMBIENT_BASE, AMBIENT_AMP = 20.5, 2.5
 FLUSH_EVERY_MIN = 5
-FLUSH_EVERY_MIN_BATCH = 30  # R13: у batch-прогоні рідший flush (тотали доби ті самі)
+# R13: у batch-прогоні flush що-ві годину (по-денні тотали ті самі;
+# гранулярність рядків ResourceUsage — годинна) — 2 коміти/год замість
+# 4 (flush 30 хв + persist_buffer 60 хв)
+FLUSH_EVERY_MIN_BATCH = 60
 
 
 class HomeEngine:
@@ -158,13 +161,16 @@ class HomeEngine:
                 finally:
                     db.close()
 
-        # лічильники: кожні 5 хвилин (у batch-прогоні — кожні 15)
+        # лічильники: кожні 5 хвилин (у batch-прогоні — що-ві годину разом
+        # із скиданням буфера станів девайсів)
         cadence = FLUSH_EVERY_MIN_BATCH if self.batch_mode else FLUSH_EVERY_MIN
         if (self._last_flush_minute < 0
                 or (minute_of_day(now) - self._last_flush_minute) % cadence == 0):
             if any(self._kwh_acc.values()):
                 self._flush_usage(now, total_w)
             self._last_flush_minute = minute_of_day(now)
+            if self.batch_mode:
+                self._persist_buffer()
 
         em = self.devices.get("energy_meter_main")
         if em:
