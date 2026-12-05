@@ -226,20 +226,26 @@ export default function DevicePage() {
 
       {/* ---------- денний графік (playground-стиль) ---------- */}
       <div className="card" style={{ marginBottom: 12 }}>
-        <div className="row" style={{ marginBottom: 8 }}>
-          <div className="sec-title" style={{ margin: 0 }}>══════ <b>PLANNED WORK</b> ══════</div>
-          <span className="grow" />
-          <button className="btn ghost tiny" disabled={dayOffset <= -MAX_BACK_DAYS}
-                  title="Previous day"
-                  onClick={() => setDayOffset(dayOffset - 1)}>←</button>
-          <b style={{ fontSize: 14 }}>
-            {dayOffset === 0 ? 'TODAY · ' : ''}{dayLabel(chartDate)}
-          </b>
-          <button className="btn ghost tiny" disabled={dayOffset >= MAX_FWD_DAYS}
-                  title="Next day"
-                  onClick={() => setDayOffset(dayOffset + 1)}>→</button>
-          <button className="btn ghost tiny" disabled={dayOffset === 0}
-                  onClick={() => setDayOffset(0)}>Today</button>
+        <div className="sec-title" style={{ margin: '0 0 8px' }}>══════ <b>PLANNED WORK</b> ══════</div>
+        {/* день: «Today» ліворуч, перемикач дня по центру (не зсувається) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <div style={{ flex: 1 }}>
+            <button className="btn ghost tiny" disabled={dayOffset === 0}
+                    title="Back to today"
+                    onClick={() => setDayOffset(0)}>Today</button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button className="btn ghost tiny" disabled={dayOffset <= -MAX_BACK_DAYS}
+                    title="Previous day"
+                    onClick={() => setDayOffset(dayOffset - 1)}>←</button>
+            <b style={{ fontSize: 14, minWidth: 150, textAlign: 'center' }}>
+              {dayOffset === 0 ? 'TODAY · ' : ''}{dayLabel(chartDate)}
+            </b>
+            <button className="btn ghost tiny" disabled={dayOffset >= MAX_FWD_DAYS}
+                    title="Next day"
+                    onClick={() => setDayOffset(dayOffset + 1)}>→</button>
+          </div>
+          <div style={{ flex: 1 }} />
         </div>
         {dayQ.isLoading || !dayQ.data ? (
           <div className="dim">… simulating {chartIso}</div>
