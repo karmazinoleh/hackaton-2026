@@ -411,6 +411,21 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .banner { background: #0f1f14; border: 2px solid var(--green); color: var(--green);
   padding: 10px 12px; font-size: 14px; }
 
+/* ── Moods (A6): галерея настроїв ─────────────────────────────
+   Відновлено після pixel-terminal rewrite (блок загубився —
+   Moods.tsx посилається на ці класи). */
+.moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px; }
+.mood-card { background: var(--card); border: 2px solid var(--line); padding: 12px; }
+.mood-card.mood-active { border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green); }
+.mood-icon { font-size: 24px; line-height: 1; }
+.slot-form { border: 1px solid var(--line); padding: 8px 10px; margin-top: 8px; }
+.slot-form label { display: flex; align-items: center; gap: 6px; font-size: 13px;
+  color: var(--dim); }
+.slot-form .row { margin-top: 6px; }
+.st-restored { color: var(--amber); }
+
 /* ════════════════════════════════════════════════════════════════
    Ниже — сумісність готових сторінок (Chat/Moods/PlannerPlayground/
    PrecheckTest): класи збережено, лише «пікселізовано» (radius → 0).
