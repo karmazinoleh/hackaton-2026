@@ -233,6 +233,7 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
   const [editing, setEditing] = useState(false)
   const [edits, setEdits] = useState<EditState[]>(() => proposal.operations.map(initEdit))
   const [details, setDetails] = useState<Record<number, any>>({})
+  const [considerDraws, setConsiderDraws] = useState(false)   // #46: враховувати забори
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -241,6 +242,13 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
   const opTarget = (base: any): number | null => {
     const a = (base.actions ?? []).find((x: any) => x.action === 'set_target')
     return a ? Number(a.params?.target_c) : null
+  }
+
+  const heatActionOf = (i: number): any => {
+    const op = proposal.operations[i]
+    const base = op.op === 'update' ? (op.merged ?? {}) : (op.rule ?? {})
+    return (base.actions ?? []).find(
+      (a: any) => a.action === 'set_mode' && ['boost', 'eco'].includes(a.params?.mode))
   }
 
   const expectedStartTemp = (i: number): number | null => {
@@ -256,7 +264,8 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
     return exp
   }
 
-  const fetchPreview = async (i: number, heatAct: any, target: number | null) => {
+  const fetchPreview = async (i: number, heatAct: any, target: number | null,
+                              useDraws: boolean = considerDraws) => {
     const [h, m] = edits[i].time.split(':').map(Number)
     const readyMin = readyMinutes(proposal.operations[i].outcome, edits[i].time)
     // горизонт мусить покривати ready_at (+год) — вікно плану може бути раніше
@@ -266,10 +275,41 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
     if (target != null) url += `&target_c=${target}`
     const ft = expectedStartTemp(i)
     if (ft != null && (target == null || ft > target)) url += `&from_temp=${ft}`
+    // #46: майбутні водозабори у прогнозі (демо-забори + заплановані якорі)
+    if (useDraws) {
+      url += '&consider_draws=1'
+      if (readyMin != null) url += `&ready_min=${(h * 60 + m + readyMin) % 1440}`
+    }
     const seq = (seqRef.current[i] = (seqRef.current[i] ?? 0) + 1)
     const res = await api.get(url)
     if (seqRef.current[i] !== seq) return          // останнє введення виграє
-    setDetails((d) => ({ ...d, [i]: { ...res, editTarget: target ?? res.target_c } }))
+    const prev = details[i]
+    const det: any = { ...res, editTarget: target ?? res.target_c }
+    const adj = useDraws ? res.adjusted : null
+    if (adj?.applied) {
+      // автоматичне застосування скоригованого плану (перемикач on):
+      // зсув тригера назад + піднята ціль (set_target) + mode
+      if (!prev?.adjustedApplied) det.shiftedFrom = edits[i].time
+      if (adj.start_shift_min) setEdit(i, { time: addTime(edits[i].time, -adj.start_shift_min) })
+      det.editTarget = adj.target_c
+      det.adjustedApplied = true
+      det.adjustedMode = adj.mode
+    } else if (prev?.adjustedApplied && prev?.shiftedFrom) {
+      setEdit(i, { time: prev.shiftedFrom })       // перемикач off: час назад
+    }
+    setDetails((d) => ({ ...d, [i]: det }))
+  }
+
+  const flipDraws = () => {
+    const next = !considerDraws
+    setConsiderDraws(next)
+    // перекреслити відкриті деталі з новим прапорцем
+    proposal.operations.forEach((_op, i) => {
+      if (details[i]) {
+        const heatAct = heatActionOf(i)
+        if (heatAct) fetchPreview(i, heatAct, details[i].editTarget ?? null, next)
+      }
+    })
   }
 
   const toggleDetails = async (i: number, heatAct: any, base: any) => {
@@ -301,20 +341,41 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
     try {
       // редаговану в деталях цільову t°C запікаємо в правило як set_target —
       // режим лишається самодостатнім (не залежить від цілі девайса «на зараз»)
+      // #46: перемикач on + скоригований план — час тригера вже зсунутий в edits
+      // (rebuildOp), mode замінюється в наявному set_mode, ціль — set_target
       let body: any = {}
       if (ops) {
         body = { operations: ops }
       } else {
         const baked = proposal.operations.map((op, i) => {
           const det = details[i]
-          if (!det?.editTarget || det.editTarget === det.target_c) return op
-          const setT = { device: det.device, action: 'set_target',
-                         params: { target_c: det.editTarget } }
-          if (op.op === 'create') {
-            return { ...op, rule: { ...op.rule, actions: [...(op.rule?.actions ?? []), setT] } }
+          let cur = op
+          if (considerDraws && det?.adjustedApplied) cur = rebuildOp(cur, edits[i])
+          if (!det) return cur
+          let acts: any[] = (cur.op === 'update'
+            ? (cur.merged?.actions ?? []) : (cur.rule?.actions ?? []))
+          const extra: any[] = []
+          if (det.editTarget && det.editTarget !== det.target_c) {
+            extra.push({ device: det.device, action: 'set_target',
+                         params: { target_c: det.editTarget } })
           }
-          const acts = op.merged?.actions ?? []
-          return { ...op, changes: { ...(op.changes ?? {}), actions: [...acts, setT] } }
+          if (considerDraws && det.adjustedApplied && det.adjustedMode) {
+            const hit = acts.find((a: any) => a.action === 'set_mode' && a.device === det.device)
+            if (hit && hit.params?.mode !== det.adjustedMode) {
+              acts = acts.map((a: any) => a === hit
+                ? { ...a, params: { ...a.params, mode: det.adjustedMode } } : a)
+            } else if (!hit) {
+              extra.push({ device: det.device, action: 'set_mode',
+                           params: { mode: det.adjustedMode } })
+            }
+          }
+          if (extra.length || acts !== (cur.op === 'update'
+              ? (cur.merged?.actions ?? []) : (cur.rule?.actions ?? []))) {
+            cur = cur.op === 'create'
+              ? { ...cur, rule: { ...cur.rule, actions: [...acts, ...extra] } }
+              : { ...cur, changes: { ...(cur.changes ?? {}), actions: [...acts, ...extra] } }
+          }
+          return cur
         })
         if (baked.some((o, i) => o !== proposal.operations[i])) {
           body = { operations: baked }
@@ -343,6 +404,16 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
           {proposal.explanation && <div className="dim">
             {englishError(proposal.explanation, 'AI-generated mode proposal.')}
           </div>}
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className={`chip${considerDraws ? ' on' : ''}`}
+                    title="#46: future water draws (demo + scheduled) affect the heat forecast"
+                    onClick={flipDraws}>
+              ⚖️ Consider demo draws: {considerDraws ? 'ON' : 'OFF'}
+            </button>
+            <span className="dim" style={{ fontSize: 11 }}>
+              heat forecast accounts for future water draws (demo + scheduled)
+            </span>
+          </div>
         </div>
 
         <div className="ops">
@@ -411,6 +482,12 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
                       {details[i].editTarget !== details[i].target_c &&
                         ' — target will be added to the rule (set_target)'}
                     </div>
+                    {details[i].adjusted && (
+                      <div className="dim" style={{ fontSize: 12, marginTop: 2,
+                        color: details[i].adjusted.applied ? 'var(--ok)' : 'var(--warn)' }}>
+                        ⚖️ {details[i].adjusted.note}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -494,8 +571,12 @@ function HeatChart({ p, startLabel, readyMin, readyAt }: {
   const [hover, setHover] = useState<{ min: number; temp_c: number } | null>(null)
   const W = 560, H = 190, PL = 48, PR = 20, PT = 26, PB = 30
   const pts: { min: number; temp_c: number }[] = p.points ?? []
-  const xMax = pts[pts.length - 1]?.min ?? 180
-  const temps = pts.map((q) => q.temp_c)
+  // #46: скоригований план (з урахуванням заборів) — пунктирна крива поруч
+  const adj: any = p.adjusted?.applied ? p.adjusted : null
+  const adjPts: { min: number; temp_c: number }[] = adj?.points ?? []
+  const xMax = Math.max(pts[pts.length - 1]?.min ?? 180,
+                        adjPts[adjPts.length - 1]?.min ?? 0)
+  const temps = [...pts, ...adjPts].map((q) => q.temp_c)
   const yMin = Math.min(...temps, 50) - 4
   const yMax = Math.max(...temps, 50) + 4
   const x = (m: number) => PL + (m / xMax) * (W - PL - PR)
@@ -550,6 +631,25 @@ function HeatChart({ p, startLabel, readyMin, readyAt }: {
         Comfort threshold: 50°C
       </text>
       <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+      {adj && adjPts.length > 1 && (
+        <>
+          <path d={adjPts.map((q, j) => `${j ? 'L' : 'M'} ${x(q.min)} ${y(q.temp_c)}`).join(' ')}
+                fill="none" stroke="var(--ok)" strokeWidth={2} strokeDasharray="6 3" />
+          <text x={x(adjPts[adjPts.length - 1].min) - 6}
+                y={y(adjPts[adjPts.length - 1].temp_c) - 6} fontSize={11}
+                fill="var(--ok)" textAnchor="end">⚖️ adjusted plan</text>
+        </>
+      )}
+      {/* #46: хвилини заборів води (провали кривої) */}
+      {(p.draws ?? []).map((d: any, k: number) => (
+        <g key={`draw${k}`}>
+          <circle cx={x(d.min)} cy={y(d.temp_after_c)} r={4} fill="var(--blue)" />
+          <text x={x(d.min)} y={y(d.temp_after_c) - 9} fontSize={11}
+                textAnchor="middle" fill="var(--blue)">
+            💧{Math.round(d.liters)}L
+          </text>
+        </g>
+      ))}
       <circle cx={x(0)} cy={y(pts[0]?.temp_c ?? 40)} r={3.5} fill="var(--accent)" />
       {p.reaches_target_min != null && (
         <text x={x(p.reaches_target_min)} y={y(p.target_c) + 18} fontSize={11}
