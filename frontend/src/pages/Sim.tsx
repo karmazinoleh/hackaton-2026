@@ -15,6 +15,7 @@ export default function Sim() {
   })
   const { data: sim, refetch } = useSim()
   const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
   const [days, setDays] = useState(7)
   const [genDays, setGenDays] = useState<number | null>(null)
   const [genPct, setGenPct] = useState<number | null>(null)
@@ -42,7 +43,13 @@ export default function Sim() {
 
   const post = async (path: string, body: unknown = {}) => {
     setBusy(true)
-    try { await api.post(path, body) } finally { setBusy(false); refetch() }
+    setNote(null)
+    try {
+      const res: any = await api.post(path, body)
+      if (res?.note) setNote(res.note)
+    } catch (e: any) {
+      setNote(`Error: ${e?.data?.errors?.join('; ') ?? e?.message ?? 'failed'}`)
+    } finally { setBusy(false); refetch() }
   }
 
   const generating = genDays !== null || !!sim?.generating
@@ -55,7 +62,10 @@ export default function Sim() {
     finally { refetch() }
   }
 
-  const today = new Date().toISOString().slice(0, 10)
+  // ДЕМО-важливо: кнопки сценаріїв йдуть самодостатнім шляхом (без date) —
+  // бекенд сам обирає найближчий будній ранок і промотує туди. Раніше тут
+  // надсилали today з Date.now() (РЕАЛЬНА дата замість віртуальної) —
+  // сценарій «в минуле» мовчки нічого не робив.
 
   return (
     <div>
@@ -122,13 +132,29 @@ export default function Sim() {
         <h3>Arbitrator demo scenarios</h3>
         <div className="sim-controls">
           <button disabled={busy}
-            onClick={() => post('/sim/scenario/stay_home', { date: today })}>
-            “Home today” (context mismatch → prompt in Chat)
+            onClick={() => post('/sim/scenario/arbiter_demo')}>
+            “Why did the AI decide that?” — full LLM demo (one click)
           </button>
           <button disabled={busy}
-            onClick={() => post('/sim/scenario/leave_early', { date: today, at: '09:15' })}>
+            onClick={() => post('/sim/scenario/stay_home')}>
+            “Home today” (pre-check prompt in Chat)
+          </button>
+          <button disabled={busy}
+            onClick={() => post('/sim/scenario/leave_early')}>
             “Leaving early” (5-minute pre-check)
           </button>
+        </div>
+        {note && (
+          <div className="dim" style={{ marginTop: 10, fontSize: 12.5,
+            border: '1px solid var(--line)', padding: '8px 10px', whiteSpace: 'pre-wrap' }}>
+            {note}
+          </div>
+        )}
+        <div className="dim" style={{ marginTop: 8, fontSize: 12 }}>
+          Scenarios pick the next weekday morning automatically, fast-forward
+          there and run at ×300 — the prompt appears within seconds. After the
+          banner shows up, open Reports → AI DECISIONS and click the row for
+          the “Why did the AI decide that?” trace.
         </div>
       </div>
     </div>

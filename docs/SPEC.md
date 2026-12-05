@@ -116,7 +116,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
    Відповідь зберігається одразу, застосовується о T; без відповіді — `on_no_answer`
    (дефолт execute). У `fast` пре-чеки не створюються.
 4. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
-5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
+5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed + **reasoning/inputs/tokens_est/cost_usd** — N2 Decision Trace) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
 6. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
 7. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
 8. Спрацювання learning-правила (guard.source=learning) пише `context_snapshots`;
@@ -192,7 +192,7 @@ erDiagram
 | `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
 | `rules` | type, origin, created_by, trigger/conditions/actions/context_guard[JSON], on_mismatch, validity, priority, is_active | правила = ДАНІ |
 | `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed/precheck), detail | доказ детермінізму |
-| `arbitration_requests` | expected, observed, decision, decided_by, status | робота арбітра |
+| `arbitration_requests` | expected, observed, decision, decided_by, status, **reasoning, inputs, tokens_est, cost_usd** (N2 Decision Trace) | робота арбітра + повний слід рішення для картки «Чому AI так вирішив?» (reasoning пишеться і на fallback; inputs — снапшот сигналів+календаря; tokens — дельта лічильника llm.py) |
 | `quick_prompts` | question, options, answer, status(pending/answered/consumed), fire_at | «в один клік»; fire_at = пре-чек, відповідь застосовується о T |
 | `context_snapshots` | ts, rule_id, observed | «пам'ять» dynamic-правила: контекст у момент спрацювання (learning + аудит) |
 | `habit_proposals` | pattern, explanation, confidence, suggested_rule, status, accepted_as | звича-пропозиції |

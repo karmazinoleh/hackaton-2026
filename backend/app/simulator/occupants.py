@@ -68,8 +68,18 @@ class Occupants:
         self._applied: set[tuple[str, str]] = set()
         self.stay_home_dates: set[str] = set()   # демо-сценарій арбітра
         self.leave_early: dict[str, int] = {}    # демо-сценарій пре-чеку {date: хвилина}
+        # демо LLM-арбітражу: мешканець ПОВЕРТАЄТЬСЯ в нестандартний час
+        # (напр. 09:57) -> контекст ламається МІЖ пре-чеком (T−5) і спрацюванням
+        # -> динамічне правило йде напряму до AI-арбітра о T
+        self.come_home: dict[str, int] = {}
         # R13: детермінований план сценаріїв генерації історії {date: kind}
         self.scenario_plan: dict[str, str] = {}
+
+    def stay_home(self, date_str: str) -> None:
+        self.stay_home_dates.add(date_str)
+
+    def come_home_at(self, date_str: str, at_min: int) -> None:
+        self.come_home[date_str] = at_min
 
     # ---------- план сценаріїв (детермінований, R13) ----------
     def plan_window(self, start: date, days: int) -> dict[str, str]:
@@ -114,9 +124,6 @@ class Occupants:
         self.scenario_plan = plan
         return plan
 
-    def stay_home(self, date_str: str) -> None:
-        self.stay_home_dates.add(date_str)
-
     def leave_early_on(self, date_str: str, at_min: int) -> None:
         """Вийти з дому в нестандартний час (напр. 17:50 замість звичного вечора
         вдома) -> presence=away -> пре-чек dynamic-правила побачить відхилення."""
@@ -156,6 +163,13 @@ class Occupants:
             if minute == le and key not in self._applied:
                 self._applied.add(key)
                 self._run("leave", None, now, eng)
+        # демо LLM-арбітражу: повернення додому між пре-чеком і спрацюванням
+        ch = self.come_home.get(date_str)
+        if ch is not None:
+            key = (date_str, "come_home")
+            if minute == ch and key not in self._applied:
+                self._applied.add(key)
+                eng.sim_presence("home", now)
 
         # R13: додаткові події сценаріїв (гість / «забув»), поверх основного
         # розкладу — prefixed-ключі не конфліктують зі звичайними подіями

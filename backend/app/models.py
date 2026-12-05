@@ -171,6 +171,12 @@ class ArbitrationRequest(Base):
     reason: Mapped[str] = mapped_column(String(512), default="")
     decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+    # Decision Trace Inspector (N2): reasoning пишеться і на fallback
+    # (детермінований текст), inputs — снапшот сигналів на момент арбітражу
+    # (правило, сенсори зі свіжістю, календар дня); cost_usd — оцінна вартість.
+    reasoning: Mapped[str] = mapped_column(String(2048), default="")
+    inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # R15: скільки estimated-токенів коштувало це рішення (дельта llm.tokens_est;
     # fallback/пре-чек без LLM = 0)
     tokens: Mapped[int] = mapped_column(Integer, default=0)

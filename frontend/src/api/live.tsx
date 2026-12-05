@@ -96,6 +96,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         qc.invalidateQueries({ queryKey: ['savings-summary'] })
         setWeekSavings(null) // після перемикання плану суму рахує свіжий refetch
         break
+      case 'arbitration':
+        // нове рішення арбітра → рядок з'являється в журналі Reports миттєво
+        qc.invalidateQueries({ queryKey: ['arbitrations'] })
+        break
     }
   }, [qc])
 
