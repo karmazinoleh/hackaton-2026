@@ -134,9 +134,9 @@ def fixup_heat_triggers(db: Session, rt, normalized: list[dict]) -> None:
                 # чесно кажемо, що вікно найдешевше СЕРЕД ПРИДАТНИХ
                 saved = None
                 rule["explanation"] = (
-                    f"Найдешевше придатне вікно {best['hhmm']} "
-                    f"({best['price']:.2f} PLN/кВт·год): дешевші слоти не "
-                    f"встигають прогрітись. {res.get('explanation', '')}").strip()[:256]
+                    f"Cheapest feasible window is {best['hhmm']} "
+                    f"({best['price']:.2f} PLN/kWh): cheaper slots do not have enough "
+                    f"time to heat. {res.get('explanation', '')}").strip()[:256]
             op["outcome"] = {**outcome, "heat_min": int(best.get("tau_min", 0)),
                              "cost_pln": best.get("cost_pln"),
                              "saved_pln": saved,
@@ -160,12 +160,12 @@ def validate_operations(db: Session, user: User,
     errors: list[str] = []
     normalized: list[dict] = []
     if not operations:
-        return False, ["operations порожні — нема що пропонувати"], []
+        return False, ["operations is empty; there is nothing to propose"], []
 
     for i, op in enumerate(operations or []):
         pre = f"operations[{i}]"
         if not isinstance(op, dict):
-            errors.append(f"{pre}: має бути обʼєктом")
+            errors.append(f"{pre}: must be an object")
             continue
         kind = op.get("op")
         if kind == "create":
@@ -179,11 +179,11 @@ def validate_operations(db: Session, user: User,
             rid = op.get("rule_id")
             row = db.query(Rule).get(rid) if rid else None
             if not row:
-                errors.append(f"{pre}: правило '{rid}' не існує в БД")
+                errors.append(f"{pre}: rule '{rid}' does not exist")
                 continue
             changes = op.get("changes") or {}
             if not any(f in changes for f in CONTENT_FIELDS):
-                errors.append(f"{pre}.changes порожні — нема що змінювати")
+                errors.append(f"{pre}.changes is empty; there is nothing to update")
                 continue
             merged = merged_rule_dict(row, changes)
             merged["actions"] = fill_action_defaults(db, merged["actions"])
@@ -228,7 +228,7 @@ def apply_operations(db: Session, rt, user: User, mode_name: str,
         if op["op"] == "create":
             d = op["rule"]
             rule = Rule(
-                id=_slug(d.get("name", "rule")), name=d.get("name", "Правило"),
+                id=_slug(d.get("name", "rule")), name=d.get("name", "Rule"),
                 type=d.get("type", "mandatory"), origin="mode", created_by=user.id,
                 trigger=d.get("trigger", {}), conditions=d.get("conditions", []),
                 actions=d.get("actions", []), context_guard=d.get("context_guard"),

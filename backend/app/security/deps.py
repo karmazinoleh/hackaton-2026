@@ -11,8 +11,7 @@ from .rbac import has_perm
 def bearer_token(authorization: str | None = Header(default=None)) -> str:
     """Витягти обов'язковий Bearer-токен (login-сесія E3) або 401."""
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "BAD_TOKEN: потрібен Bearer-токен — увійдіть "
-                                  "через /api/auth/login")
+        raise HTTPException(401, "BAD_TOKEN: A Bearer token is required. Sign in at /api/auth/login.")
     return authorization[7:].strip()
 
 
@@ -25,12 +24,11 @@ def get_current_user(request: Request,
     if authorization and authorization.lower().startswith("bearer "):
         sess = tokens.resolve(authorization[7:].strip())
         if sess is None:
-            raise HTTPException(401, "BAD_TOKEN: сесію не знайдено або вона "
-                                      "прострочена — увійдіть знову")
+            raise HTTPException(401, "BAD_TOKEN: Session not found or expired. Please sign in again.")
         u = db.get(User, sess.user_id)
         if u:
             return u
-        raise HTTPException(401, "BAD_TOKEN: акаунт сесії більше не існує")
+        raise HTTPException(401, "BAD_TOKEN: The session account no longer exists.")
     # 2) demo-fallback: X-User-Id (смоук-скрипти, curl-демо)
     if x_user_id is not None:
         u = db.get(User, x_user_id)
@@ -46,8 +44,8 @@ def require_perm(resource: str, action: str):
     def dep(request: Request, user: User = Depends(get_current_user),
              db=Depends(get_db)) -> User:
         if not has_perm(db, user.id, resource, action):
-            raise HTTPException(403, f"ACCESS_DENIED: {user.display_name} не має права "
-                                      f"'{action}' на '{resource}'")
+            raise HTTPException(403, f"ACCESS_DENIED: {user.display_name} does not have "
+                                      f"permission '{action}' for '{resource}'.")
         return user
     return dep
 
@@ -55,6 +53,6 @@ def require_perm(resource: str, action: str):
 def require_owner(user: User = Depends(get_current_user)) -> User:
     """Керування правами користувачів — лише Owner (E3: PATCH/preset)."""
     if user.role != "owner":
-        raise HTTPException(403, f"ACCESS_DENIED: лише Owner керує правами "
-                                  f"({user.display_name} — {user.role})")
+        raise HTTPException(403, f"ACCESS_DENIED: Only an Owner can manage permissions "
+                                  f"({user.display_name} is {user.role}).")
     return user

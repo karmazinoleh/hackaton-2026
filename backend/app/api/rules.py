@@ -13,8 +13,8 @@ router = APIRouter(prefix="/api/rules", tags=["rules"])
 
 def _require_rules_perm(db, user: User) -> None:
     if not has_perm(db, user.id, "module:rules", "create_rule"):
-        raise HTTPException(403, "ACCESS_DENIED: право керування правилами "
-                                 f"відсутнє у '{user.display_name}'")
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 "permission to manage rules.")
 
 
 @router.get("")
@@ -141,8 +141,8 @@ def learn_rule_guard(rule_id: str, request: Request,
     if not rule:
         raise HTTPException(404, "rule not found")
     if rule.type != "dynamic":
-        raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                   "errors": ["guard навчається лише для dynamic-правил"]})
+            raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                                      "errors": ["A context guard can only be learned for dynamic rules."]})
     rule.context_guard = learn_guard(db, rule, request.app.state.rt.clock.now())
     db.commit()
     return {"ok": True, "id": rule.id, "context_guard": rule.context_guard}

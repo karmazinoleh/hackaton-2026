@@ -25,6 +25,7 @@ async def lifespan(app: FastAPI):
         from .models import User
         if db.query(User).first() is None:
             seed_mod.seed_all(db)
+        seed_mod.localize_legacy_demo_data(db)
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
         seed_mod.seed_moods(db)     # ідемпотентно: 5 дефолтних настроїв (A6)
     finally:

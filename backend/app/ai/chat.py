@@ -29,7 +29,7 @@ def _actions_compact(d: dict) -> dict:
                 params[k] = p.get("values", [])
             else:
                 params[k] = {"min": p.get("min"), "max": p.get("max")}
-        out[name] = params or "без параметрів"
+        out[name] = params or "no parameters"
     return out
 
 
@@ -56,59 +56,60 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         [{"id": m.id, "name": m.name, "icon": m.icon, "is_active": m.is_active}
          for m in db.query(Mood).all()], ensure_ascii=False)
     return (
-        f"Ти — AI-асистент розумного дому «Дім», спілкуєшся з користувачем "
-        f"{user.display_name}. Поточна дата/час дому: {rt.clock.now()} "
-        f"(«завтра»/«у п'ятницю» рахуй від цієї дати).\n"
-        f"ДОСТУПНІ ЙОМУ ДЕВАЙСИ (лише ці!): {dev_desc}\n"
-        f"Параметри дій: використовуй ЛИШЕ допустимі значення зі списків вище "
-        f"(напр. mode: eco|boost|off — «comfort» не існує).\n"
-        f"Дефолти бойлера: standby_target_c = підтримувана t°C (стан спокою), "
-        f"usage_target_c = t°C ДЛЯ ВИКОРИСТАННЯ. У нових правилах нагріву "
-        f"(душ/посуд) став set_target(usage_target_c), якщо користувач не назвав "
-        f"іншу температуру; після використання додай окреме правило повернення: "
+        f"You are the Ambient Smart Home AI assistant, speaking with {user.display_name}. "
+        f"The home's current date and time is {rt.clock.now()} (interpret “tomorrow” "
+        f"and weekdays relative to this date).\n"
+        f"DEVICES AVAILABLE TO THIS USER (only these): {dev_desc}\n"
+        f"Use only action parameter values from the lists above (for example, mode "
+        f"can be eco|boost|off; “comfort” is not a valid value).\n"
+        f"Boiler defaults: standby_target_c is the standby temperature; "
+        f"usage_target_c is the temperature for use. For new heating rules (shower "
+        f"or dishes), use set_target(usage_target_c) unless the user specifies another "
+        f"temperature. Add a separate follow-up rule to return to standby using "
         f"set_target(standby_target_c) + set_mode(eco).\n"
-        f"НАСТРОЇ ДОМУ (вмикаються одним кліком mood_on, вимикаються mood_off): "
+        f"HOME MOODS (activate existing moods with mood_on, deactivate with mood_off): "
         f"{mood_desc}\n"
-        f"АКТИВНІ ПРАВИЛА: {rules_desc}\n"
-        f"Правила безпеки автоматично страхують дім (напр., бойлер жорстко "
-        f"обмежений 85°C) — це НЕ привід відмовляти у розкладах: пропонуй "
-        f"спокійно все в межах маніфестів, зайву небезпеку відсіче рушій.\n"
-        f"Права користувача обмежені: якщо щось не в списку — не виконуй і чесно "
-        f"скажи, що бракує прав (без деталей чужих даних).\n"
-        f"Ти можеш керувати девайсами, створювати режими (набори правил) і настрої "
-        f"природною мовою. Настрій — разова композиція (світло+музика+напій+"
-        f"фільм) одним кліком: існуючий вмикай mood_on, новий створюй create_mood. "
-        f"Після цього настрій виконується детерміністично без ШІ.\n"
-        f"РОЗКЛАДИ І РЕЖИМИ (опис тижня/дня/конкретної дати):\n"
-        f"— ПЕРЕД пропозицією звір з АКТИВНИМИ ПРАВИЛАМИ: якщо прохання перекриває "
-        f"існуюче правило (той самий девайс і час) — запропонуй ОНОВЛЕННЯ існуючого "
-        f"(op:update з його rule_id), а не дубль (op:create).\n"
-        f"— повторюваний розклад → день тижня в 5-му полі cron: 'хв год * * 1-5' "
-        f"= пн–пт, 'хв год * * 6' = сб, 'хв год * * *' = щодня; validity НЕ задавай.\n"
-        f"— правило на конкретну дату → validity={{'date':'YYYY-MM-DD'}} і той день "
-        f"тижня у cron (напр. '0 19 * * 5' + validity={{'date':'2026-12-11'}}). "
-        f"Фрази «сьогодні», «завтра», «у п'ятницю N-го» — ОДНОРАЗОВІ: обов'язково "
-        f"додай validity з конкретною датою (рахуй від поточної дати дому).\n"
-        f"— УСІ операції ОДНИМ tool_call propose_mode — він нічого не застосовує до "
-        f"дому: користувач побачить вікно з кнопками Підтвердити/Скасувати/Редагувати. "
-        f"Пропозиція БЕЗПЕЧНА, тому НЕ задавай уточнювальних питань у чаті: сформулюй "
-        f"найрозумніший варіант одразу, користувач відредагує деталі у вікні. "
-        f"Після успіху дай коротке резюме українською і скажи, що відкрито вікно "
-        f"пропозиції.\n"
-        f"— ЧАС ПРАВИЛА ≠ час події користувача: якщо правило ПІДГОТОВЧЕ (напр. "
-        f"бойлер гріється ~1 год), став час спрацювання ЗАРАНИТИ (душ о 12:00 → "
-        f"boost о 11:00) і обов'язково заповни outcome: "
-        f"{{\"ready_at\":\"12:00\",\"goal\":\"Гаряча вода до душу\"}} — ready_at "
-        f"це час ПОДІЇ КОРИСТУВАЧА (душ), UI показує його головним. Також "
-        f"поясни зв'язок у explanation правила і у фінальній відповіді. "
-        f"Не мовчи про зсув часу — інакше користувач подумає, що "
-        f"час підмінено.\n"
-        f"— негайна дія без розкладу → control_device; окреме правило без розкладу "
-        f"→ create_rule.\n"
-        f"ІНСТРУМЕНТИ: {tools}\n"
-        'Відповідай ЛИШЕ JSON: {"reply":"текст для користувача українською",'
-        '"tool_calls":[{"name":"...","args":{...}}]}. '
-        "Якщо інструменти не потрібні — порожній масив tool_calls.")
+        f"ACTIVE RULES: {rules_desc}\n"
+        f"Safety rules protect the home (for example, the boiler has a hard 85°C limit). "
+        f"This is not a reason to refuse schedules: propose valid actions within the "
+        f"manifests; the engine handles safety limits.\n"
+        f"User permissions are restricted. If an item is not in the allowed lists, do "
+        f"not execute it; explain that permission is missing without revealing other "
+        f"users' data.\n"
+        f"You can control devices, create modes (groups of rules), and create moods "
+        f"using natural language. A mood is a one-time scene (lights, music, drink, "
+        f"movie): activate an existing mood with mood_on or create a new one with "
+        f"create_mood. Moods then run deterministically without AI.\n"
+        f"SCHEDULES AND MODES (week, day, or specific-date requests):\n"
+        f"- Before proposing changes, compare them with ACTIVE RULES. If a request "
+        f"overlaps an existing rule (same device and time), propose updating that rule "
+        f"(op:update with its rule_id), not creating a duplicate (op:create).\n"
+        f"- Recurring schedule: encode weekdays in cron's fifth field: 'min hour * * 1-5' "
+        f"means Mon–Fri, 'min hour * * 6' means Saturday, and 'min hour * * *' means "
+        f"every day. Do not set validity.\n"
+        f"- Specific-date schedule: set validity={{'date':'YYYY-MM-DD'}} and the "
+        f"matching weekday in cron (for example, '0 19 * * 5' plus "
+        f"validity={{'date':'2026-12-11'}}). Requests for today, tomorrow, or a named "
+        f"date are one-time: always set validity to the exact date based on the home's "
+        f"current date.\n"
+        f"- Put all operations into one propose_mode tool call. It does not apply "
+        f"changes immediately; the user reviews them in a modal with Accept, Cancel, "
+        f"and Edit buttons. The proposal is safe, so do not ask follow-up questions in "
+        f"chat. Choose the most sensible option; the user can edit it in the modal. "
+        f"After success, briefly summarize in English and say that the proposal is open.\n"
+        f"- RULE TRIGGER TIME IS NOT THE USER'S EVENT TIME. If a rule prepares in "
+        f"advance (for example, the boiler needs about an hour), schedule it early "
+        f"(shower at 12:00 → boost at 11:00) and always fill outcome, e.g. "
+        f"{{\"ready_at\":\"12:00\",\"goal\":\"Hot water ready for the shower\"}}. "
+        f"ready_at is the user's event time and is emphasized in the UI. Explain this "
+        f"relationship in the rule explanation and final reply. Do not hide the timing "
+        f"offset.\n"
+        f"- Immediate action without a schedule → control_device; a standalone rule "
+        f"without a schedule → create_rule.\n"
+        f"TOOLS: {tools}\n"
+        'Return ONLY JSON: {"reply":"user-facing text in English",'
+        '"tool_calls":[{"name":"...","args":{...}]}. '
+        "If no tools are needed, return an empty tool_calls array.")
 
 
 async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
@@ -117,16 +118,16 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
     db.commit()
 
     if not rt.llm.available:
-        reply = ("AI-модуль тимчасово офлайн (OpenCode-сервіс недоступний). "
-                 "Автоматизації дому продовжують працювати за детерміністичними правилами.")
+        reply = ("The AI module is temporarily offline (OpenCode service unavailable). "
+                 "Home automations continue to run using deterministic rules.")
         _save(db, user, rt, reply, [])
         return {"reply": reply, "tool_log": []}
 
     history = (db.query(ChatMessage).filter(ChatMessage.user_id == user.id)
                .order_by(ChatMessage.id.desc()).limit(8).all())
-    convo = "\n".join(f"{'Користувач' if m.role == 'user' else 'Асистент'}: {m.content}"
+    convo = "\n".join(f"{'User' if m.role == 'user' else 'Assistant'}: {m.content}"
                       for m in reversed(history))
-    prompt = _system_prompt(db, user, rt) + f"\nРОЗМОВА:\n{convo}\nАсистент:"
+    prompt = _system_prompt(db, user, rt) + f"\nCONVERSATION:\n{convo}\nAssistant:"
 
     tool_log: list[dict] = []
     reply = "…"
@@ -136,7 +137,7 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
         except Exception as e:
             import logging
             logging.getLogger("ai.chat").exception("chat LLM call failed")
-            reply = f"AI не відповів коректно ({type(e).__name__}), спробуй ще раз."
+            reply = f"AI returned an invalid response ({type(e).__name__}). Please try again."
             break
         if turn.tool_calls:
             results = []
@@ -155,15 +156,15 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
             if step == 2:
                 # бюджет LLM-викликів вичерпано: інструменти виконали, підсумок
                 # формулюємо детерміновано (філософія: ядро не залежить від ШІ)
-                reply = ("Інструменти виконано, але вичерпано ліміт ітерацій ШІ — "
-                         "подивіться результати або спробуйте переформулювати запит.")
+                reply = ("Tools were executed, but the AI iteration limit was reached. "
+                         "Review the results or rephrase your request.")
                 break
-            prompt = (prompt + "\nАсистент виконав інструменти: " + results_json
-                      + "\nЯкщо в результатах є помилки (VALIDATION_FAILED) — "
-                        "ВИПРАВ їх і виклик інструмент ще раз. Інакше сформулюй "
-                        'фінальну відповідь JSON {"reply":"...","tool_calls":[]}')
+            prompt = (prompt + "\nAssistant tool results: " + results_json
+                      + "\nIf any result contains errors (VALIDATION_FAILED), fix them "
+                        "and call the tool again. Otherwise, write the final response "
+                        'as JSON {"reply":"...","tool_calls":[]}.')
             continue
-        reply = turn.reply or "Готово."
+        reply = turn.reply or "Done."
         break
     _save(db, user, rt, reply, tool_log)
     return {"reply": reply, "tool_log": tool_log}

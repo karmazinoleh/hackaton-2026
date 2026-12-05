@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..models import Device, Permission, User
 
-MODULES = {"rules": "керування правилами", "finance": "фінанси, тарифи та економія",
-           "moods": "настрої дому (світло+музика+напій+фільм одним кліком)"}
+MODULES = {"rules": "Rule management", "finance": "Finance, tariffs, and savings",
+           "moods": "Home moods (lights, music, drinks, and movies)"}
 
 
 def permissions_of(db: Session, user_id: int) -> list[Permission]:

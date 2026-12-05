@@ -118,7 +118,7 @@ def test_update_op_unknown_rule_rejected():
     db = _db(); oleg = db.get(User, 1)
     ops = [{"op": "update", "rule_id": "no_such_rule", "changes": {"validity": None}}]
     ok, errors, _ = validate_operations(db, oleg, ops)
-    assert not ok and any("не існує" in e for e in errors), errors
+    assert not ok and any("does not exist" in e for e in errors), errors
 
 
 # ---------- галюцинації та RBAC ----------

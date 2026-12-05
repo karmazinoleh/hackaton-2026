@@ -20,10 +20,10 @@ def make_daily_summary(db: Session, llm, now: datetime) -> DailySummary:
     if llm and llm.available:
         try:
             out: DailySummaryText = llm.generate_json(
-                "Зведення дня розумного дому (JSON):\n" + str(digest) +
-                "\nНапиши короткий (3-5 речень) підсумок дня для мешканця українською, "
-                'згадавши головні події, витрати і забуті прилади. Формат {"text":"..."}\n'
-                "Лише JSON.", DailySummaryText)
+                "Smart home daily digest (JSON):\n" + str(digest) +
+                "\nWrite a brief (3–5 sentence) summary for the resident in English, "
+                'mentioning key events, costs, and devices left on. Format: {"text":"..."}\n'
+                "Return JSON only.", DailySummaryText)
             row.summary_text = out.text
         except Exception:
             row.summary_text = _fallback_text(digest)
@@ -35,7 +35,7 @@ def make_daily_summary(db: Session, llm, now: datetime) -> DailySummary:
 
 
 def _fallback_text(d: dict) -> str:
-    forgotten = ", ".join(f["device"] for f in d.get("forgotten_devices", [])) or "не виявлено"
-    return (f"День {d['date']}: {d['actions_count']} подій, "
-            f"споживання {d['total_kwh']} кВт·год ({d['total_cost_pln']} PLN), "
-            f"вода {d['total_liters']} л. Забуті прилади: {forgotten}.")
+    forgotten = ", ".join(f["device"] for f in d.get("forgotten_devices", [])) or "none detected"
+    return (f"Day {d['date']}: {d['actions_count']} events, "
+            f"energy use {d['total_kwh']} kWh ({d['total_cost_pln']} PLN), "
+            f"water use {d['total_liters']} L. Devices left on: {forgotten}.")

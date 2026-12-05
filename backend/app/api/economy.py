@@ -50,7 +50,7 @@ def switch_plan(body: SwitchIn, request: Request,
                 db: Session = Depends(get_db)):
     plan = db.get(ProviderPlan, body.plan_id)
     if not plan:
-        raise HTTPException(404, "План не знайдено")
+        raise HTTPException(404, "Plan not found.")
     errors = check_slots_cover(plan.slots)
     if errors:
         raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})

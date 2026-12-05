@@ -68,11 +68,11 @@ def test_user_case_70c_at_noon():
     # найдальші дешеві слоти фізично не можуть доставити 70°C
     far = [c for c in sim["candidates"] if c["start_rel"] >= 465]
     assert far and all(not c["feasible"] for c in far)
-    assert all("максимуму" in (c["reject_reason"] or "") for c in far)
+    assert all("the maximum" in (c["reject_reason"] or "") for c in far)
     # а сусідній слот доставки — рівно на стелі 85°C (компенсація впирається у фізику)
     cap = next(c for c in sim["candidates"] if c["start_rel"] == 450)
     assert cap["feasible"] and cap["heat_end_c"] == BOILER_MAX_C
-    assert any("компенсаці" in w.lower() or "закінчимо нагрів" in w.lower()
+    assert any("cooling compensation" in w.lower() or "heating ends" in w.lower()
                for w in sim["why"])
 
 
@@ -81,14 +81,14 @@ def test_unreachable_target_no_plan():
     sim = simulate_slots(temp_c=30.0, target_c=85.0, volume_l=80, watts=2000,
                          demand_min=720, slots=G12D)
     assert sim["best"] is None
-    assert any("не встигає" in (c["reject_reason"] or "")
-               or "максимуму" in (c["reject_reason"] or "")
+    assert any("not enough time" in (c["reject_reason"] or "").lower()
+               or "the maximum" in (c["reject_reason"] or "")
                for c in sim["candidates"])
 
     sim2 = simulate_slots(temp_c=30.0, target_c=90.0, volume_l=80, watts=2000,
                           demand_min=720, slots=G12D)
     assert sim2["best"] is None and sim2["candidates"] == []
-    assert "максимум" in "".join(sim2["why"])
+    assert "physical maximum" in "".join(sim2["why"])
 
 
 def test_ready_boiler_no_plan():
@@ -96,7 +96,7 @@ def test_ready_boiler_no_plan():
     sim = simulate_slots(temp_c=60.0, target_c=55.0, volume_l=80, watts=2000,
                          demand_min=440, slots=G12W)
     assert sim["best"] is None and sim["candidates"] == []
-    assert "не купуємо" in "".join(sim["why"])
+    assert "Avoid heating extra water" in "".join(sim["why"])
 
 
 def test_straddle_price_integration():
@@ -127,7 +127,7 @@ def test_flat_plan_latest_slot_wins():
     feasible = [c for c in sim["candidates"] if c["feasible"]]
     assert best["cost_pln"] == min(c["cost_pln"] for c in feasible)
     assert best["start_rel"] == min(c["start_rel"] for c in feasible)
-    assert any("дорожчий слот" in (c["reject_reason"] or "") for c in feasible)
+    assert any("More expensive slot" in (c["reject_reason"] or "") for c in feasible)
     # інваріант компенсації: дальший слот гріє вище і споживає більше
     by_rel = {c["start_rel"]: c for c in feasible}
     rels = sorted(by_rel, reverse=True)
@@ -150,7 +150,7 @@ def test_slot_helpers_and_physics_mirror():
     assert price_at(G12W, 360) == 0.85 and price_at(G12W, 1439) == 0.45
     assert price_at([{"starts_min": 0, "ends_min": 100, "price": 1.0}], 200) is None
     assert check_slots_cover([]) != []
-    assert "Діра" in check_slots_cover([{"starts_min": 0, "ends_min": 600,
+    assert "Gap" in check_slots_cover([{"starts_min": 0, "ends_min": 600,
                                          "price": 0.5}])[0]
     # дзеркало: 80 л / 2000 Вт -> ~0.36°C/хв мінус невелике охолодження під час нагріву
     tau, kwh = heat_with_cooling(32.0, 55.0, 20.0, 80, 2000)

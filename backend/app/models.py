@@ -45,6 +45,9 @@ class Room(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     home_id: Mapped[int] = mapped_column(Integer, default=1)
     name: Mapped[str] = mapped_column(String(32))
+    # Геометрія плану квартири для UI: {"x":0,"y":0,"w":16,"h":3} — клітинки
+    # сітки 16×12 (1 клітинка ≈ 32px на екрані). None = кімната без розміщення.
+    plan_rect: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Device(Base):

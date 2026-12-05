@@ -8,7 +8,7 @@ from .registry import register
 @register
 class MotionSensor(BaseDevice):
     type = "motion_sensor"
-    display = "Датчик руху"
+    display = "Motion Sensor"
 
     manifest = {
         "state": {"state": {"type": "enum", "values": ["motion", "clear"], "readonly": True},
@@ -33,7 +33,7 @@ class MotionSensor(BaseDevice):
 @register
 class PresenceSensor(BaseDevice):
     type = "presence_sensor"
-    display = "Датчик присутності"
+    display = "Presence Sensor"
 
     manifest = {
         "state": {"presence": {"type": "enum", "values": ["home", "away"], "readonly": True}},
@@ -52,7 +52,7 @@ class PresenceSensor(BaseDevice):
 @register
 class WindowSensor(BaseDevice):
     type = "window_sensor"
-    display = "Датчик вікна"
+    display = "Window Sensor"
 
     manifest = {
         "state": {"open": {"type": "bool", "readonly": True}},
@@ -71,7 +71,7 @@ class WindowSensor(BaseDevice):
 @register
 class TempSensor(BaseDevice):
     type = "temp_sensor"
-    display = "Датчик температури"
+    display = "Temperature Sensor"
 
     manifest = {
         "state": {"temp_c": {"type": "number", "readonly": True}},
@@ -90,7 +90,7 @@ class TempSensor(BaseDevice):
 @register
 class EnergyMeter(BaseDevice):
     type = "energy_meter"
-    display = "Лічильник електроенергії"
+    display = "Energy Meter"
 
     manifest = {
         "state": {"total_kwh": {"type": "number", "readonly": True},
@@ -109,7 +109,7 @@ class EnergyMeter(BaseDevice):
 @register
 class WaterMeter(BaseDevice):
     type = "water_meter"
-    display = "Лічильник води"
+    display = "Water Meter"
 
     manifest = {
         "state": {"total_liters": {"type": "number", "readonly": True}},

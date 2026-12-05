@@ -219,14 +219,15 @@ def _det_confidence(cand: dict) -> float:
 
 def _fallback_explanation(cand: dict) -> str:
     dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
-    when = {"weekday": "будні", "weekend": "вихідні"}.get(cand["day_class"], "щодня")
-    return (f"Цю дію ви робите стабільно: {dev_list} о {cand['approx_time']} "
-            f"({when}), {cand['streak']} дні поспіль.")
+    when = {"weekday": "on weekdays", "weekend": "on weekends"}.get(
+        cand["day_class"], "every day")
+    return (f"You regularly perform this action: {dev_list} at {cand['approx_time']} "
+            f"{when}, for {cand['streak']} consecutive days.")
 
 
 def _deterministic_draft(cand: dict) -> dict:
     return {
-        "name": f"Звича {cand['approx_time']}",
+        "name": f"Daily habit at {cand['approx_time']}",
         "type": "dynamic",
         "trigger": {"kind": "time", "cron": _cron(cand)},
         "conditions": [],
@@ -242,21 +243,20 @@ def _compose(llm, cand: dict) -> tuple[str, float, dict]:
     if llm and llm.available:
         try:
             dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
-            when = {"weekday": "будні", "weekend": "вихідні"}.get(
-                cand["day_class"], "будні та вихідні")
+            when = {"weekday": "weekdays", "weekend": "weekends"}.get(
+                cand["day_class"], "weekdays and weekends")
             sug: HabitSuggestion = llm.generate_json(
-                f"Розумний дім зафіксував повторювану дію мешканця: {dev_list} "
-                f"о {cand['approx_time']} ({when}), {cand['streak']} днів поспіль. "
-                "Сформулюй коротке дружнє пояснення звички українською та запропонуй "
-                "правило-автоматизацію. "
-                f"Тригер обов'язково рівно такий: {{\"kind\": \"time\", "
+                f"The smart home detected a recurring resident action: {dev_list} "
+                f"at {cand['approx_time']} ({when}), for {cand['streak']} consecutive days. "
+                "Write a brief, friendly explanation in English and propose an automation rule. "
+                f"The trigger must be exactly: {{\"kind\": \"time\", "
                 f"\"cron\": \"{_cron(cand)}\"}}. "
-                f"Дії — лише з цього списку: {cand['sequence']}. "
+                f"Actions must come only from this list: {cand['sequence']}. "
                 'JSON: {"explanation":"...","confidence":0.8,'
                 '"rule":{"name":"...","type":"mandatory|dynamic",'
                 '"trigger":{"kind":"time","cron":"..."},'
                 '"actions":[{"device":"...","action":"...","params":{}}],'
-                '"context_guard":null,"explanation":"..."}}\nЛише JSON.',
+                '"context_guard":null,"explanation":"..."}}\nReturn JSON only.',
                 HabitSuggestion)
             rule_draft = sug.rule.model_dump()
             # час і день тижня — тільки з даних, LLM їх не зсуває

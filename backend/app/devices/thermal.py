@@ -39,20 +39,20 @@ class ThermalDevice(BaseDevice):
 @register
 class Boiler(ThermalDevice):
     type = "boiler"
-    display = "Бойлер"
+    display = "Boiler"
 
     manifest = {
         "state": {
-            "power": {"type": "enum", "values": ["on", "off"], "label": "Живлення"},
-            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Режим"},
-            "target_c": {"type": "number", "min": 30, "max": 85, "label": "Цільова t°C"},
-            "temp_c": {"type": "number", "readonly": True, "label": "Температура"},
-            "power_w": {"type": "number", "readonly": True, "label": "Потужність зараз"},
+            "power": {"type": "enum", "values": ["on", "off"], "label": "Power"},
+            "mode": {"type": "enum", "values": ["eco", "boost", "off"], "label": "Mode"},
+            "target_c": {"type": "number", "min": 30, "max": 85, "label": "Target temperature"},
+            "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
+            "power_w": {"type": "number", "readonly": True, "label": "Current power"},
             # E2: два незалежні дефолти (НЕ гріють бойлер при зміні):
             "standby_target_c": {"type": "number", "min": 30, "max": 85,
-                                  "readonly": True, "label": "Підтримувана t°C"},
+                                  "readonly": True, "label": "Standby target"},
             "usage_target_c": {"type": "number", "min": 30, "max": 85,
-                                "readonly": True, "label": "t°C для використання"},
+                                "readonly": True, "label": "Usage target"},
         },
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
@@ -104,7 +104,7 @@ class Boiler(ThermalDevice):
 @register
 class ClimateHeater(ThermalDevice):
     type = "heater"
-    display = "Обігрівач"
+    display = "Heater"
 
     manifest = {
         "state": {

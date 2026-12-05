@@ -44,7 +44,7 @@ def login(body: LoginBody, db: Session = Depends(get_db)):
     bearer-сесія, підключена до акаунта Owner з тестовими даними."""
     if (body.username != settings.admin_username
             or body.password != settings.admin_password):
-        raise HTTPException(401, "ACCESS_DENIED: невірний логін або пароль")
+        raise HTTPException(401, "ACCESS_DENIED: Invalid username or password.")
     owner = (db.query(User).filter(User.role == "owner").first()
              or db.query(User).first())
     if owner is None:
@@ -66,11 +66,10 @@ def attach(body: AttachBody, token: str = Depends(bearer_token),
     до обраного демо-користувача (RBAC-демо як і раніше на боці API/чату)."""
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(404, f"USER_NOT_FOUND: користувача id={body.user_id} немає")
+        raise HTTPException(404, f"USER_NOT_FOUND: User with id={body.user_id} was not found.")
     sess = tokens.attach(token, target.id)
     if sess is None:
-        raise HTTPException(401, "BAD_TOKEN: сесію не знайдено або вона "
-                                  "прострочена — увійдіть знову")
+        raise HTTPException(401, "BAD_TOKEN: Session not found or expired. Please sign in again.")
     return {"ok": True, "user": me_payload(db, target)}
 
 
@@ -119,7 +118,7 @@ def patch_permissions(body: PermissionPatch,
                      user: User = Depends(require_owner), db=Depends(get_db)):
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(404, f"USER_NOT_FOUND: користувача id={body.user_id} немає")
+        raise HTTPException(404, f"USER_NOT_FOUND: User with id={body.user_id} was not found.")
     row = (db.query(Permission)
            .filter(Permission.user_id == body.user_id,
                    Permission.resource == body.resource).first())
@@ -144,16 +143,15 @@ def preset(body: PresetApply,
            user: User = Depends(require_owner), db: Session = Depends(get_db)):
     target = db.get(User, body.user_id)
     if not target:
-        raise HTTPException(404, f"USER_NOT_FOUND: користувача id={body.user_id} немає")
+        raise HTTPException(404, f"USER_NOT_FOUND: User with id={body.user_id} was not found.")
     if body.role not in ROLE_PRESETS:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                   "errors": [f"невідома роль «{body.role}»; "
-                                              f"доступні: {', '.join(ROLE_PRESETS)}"]})
+                                   "errors": [f"Unknown role “{body.role}”; "
+                                              f"available roles: {', '.join(ROLE_PRESETS)}"]})
     if body.user_id == user.id and body.role != "owner":
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                   "errors": ["Owner не може зняти права "
-                                              "з самого себе — призначте "
-                                              "іншого Owner спершу"]})
+                                   "errors": ["An Owner cannot remove their own Owner access. "
+                                              "Assign another Owner first."]})
     apply_preset(db, target, body.role)
     db.commit()
     return {"ok": True, "user_id": target.id, "role": target.role,

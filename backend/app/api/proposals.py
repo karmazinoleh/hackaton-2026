@@ -30,8 +30,8 @@ def _serialize(p: RuleProposal) -> dict:
 
 def _require_rules_perm(db, user: User) -> None:
     if not has_perm(db, user.id, "module:rules", "create_rule"):
-        raise HTTPException(403, "ACCESS_DENIED: право керування правилами "
-                                 f"відсутнє у '{user.display_name}'")
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' does not have "
+                                 "permission to manage rules.")
 
 
 @router.get("")
@@ -55,7 +55,7 @@ def accept(pid: int, body: AcceptIn, request: Request,
     if not p:
         raise HTTPException(404, "proposal not found")
     if p.status != "pending":
-        raise HTTPException(409, f"пропозиція вже {p.status}")
+        raise HTTPException(409, f"Proposal has already been {p.status}.")
 
     ops = body.operations if body.operations is not None else p.operations
     ok, errors, norm = validate_operations(db, user, ops)
@@ -82,7 +82,7 @@ def reject(pid: int, request: Request,
     if not p:
         raise HTTPException(404, "proposal not found")
     if p.status != "pending":
-        raise HTTPException(409, f"пропозиція вже {p.status}")
+        raise HTTPException(409, f"Proposal has already been {p.status}.")
     p.status = "rejected"
     db.commit()
     request.app.state.rt.hub.broadcast_sync(

@@ -1,16 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import { Pix } from '../pix'
+import { englishError, englishPrompt, englishText } from '../i18n'
 
 /* E2 Mode Builder: чат — єдиний інтерфейс будування режиму.
    ШІ пропонує зміни НЕ текстом, а модалкою (Підтвердити/Скасувати/Редагувати);
-   редагування з модалки проходить той самий валідатор на бекенді. */
+   редагування з модалки проходить той самий валідатор на бекенді.
+   FE4: pixel-terminal лог — таймстемпи, піксель-аватарки, швидкі промпти. */
 
 type Msg = { role: string; content: string; ts?: string; tool_calls?: any[] }
 type Op = { op: 'create' | 'update'; rule?: any; rule_id?: string; name?: string; merged?: any; changes?: any; outcome?: { ready_at: string; goal?: string; heat_min?: number; cost_pln?: number; saved_pln?: number; window_start?: number } }
 type Proposal = { id: number; name: string; kind: string; explanation: string; operations: Op[] }
 
-const DAYS: [string, number][] = [['пн', 1], ['вт', 2], ['ср', 3], ['чт', 4], ['пт', 5], ['сб', 6], ['нд', 0]]
+const DAYS: [string, number][] = [['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6], ['Sun', 0]]
+
+// Demo Mode Builder prompts — click to send.
+const QUICK_PROMPTS = [
+  'I work from 9 to 6 on weekdays. Set up hot water and cozy lighting for the evening.',
+  'On Saturday, let me sleep until 10 — keep the lights and coffee off until then.',
+  'Prepare hot water for a shower today at 8 PM.',
+  'How much did we spend on electricity this week?',
+]
 
 function pad(n: number) { return String(n).padStart(2, '0') }
 
@@ -43,9 +54,9 @@ function buildDow(sel: Set<number>): string {
 }
 
 function dowLabel(dow: string, date?: string | null): string {
-  if (date) return `лише ${date}`
-  if (dow === '*') return 'щодня'
-  if (dow === '1-5') return 'пн–пт'
+  if (date) return `only ${date}`
+  if (dow === '*') return 'every day'
+  if (dow === '1-5') return 'Mon–Fri'
   const sel = parseDow(dow)
   const names = DAYS.filter(([, n]) => sel.has(n)).map(([l]) => l)
   return names.join('+') || dow
@@ -56,15 +67,19 @@ function describeOp(op: Op): string {
   const { time, dow } = parseCron(base.trigger?.cron ?? '')
   const acts = (base.actions ?? []).map((a: any) => `${a.device} → ${a.action}`).join(', ')
   const head = op.op === 'update'
-    ? `Оновити «${op.name ?? base.name ?? op.rule_id}»`
-    : `Створити «${base.name}»`
+    ? `Update “${englishText(op.name ?? base.name ?? op.rule_id)}”`
+    : `Create “${englishText(base.name)}”`
   return `${head}: ${acts} — ${time} (${dowLabel(dow, base.validity?.date)})`
 }
 
 function errText(e: any): string {
   const d = e?.data?.detail ?? e?.data
-  if (d?.errors) return `${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`
-  return typeof d === 'string' ? d : (e?.message ?? 'помилка')
+  if (d?.errors)
+    return englishError(`${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`,
+      'Validation failed. Review the submitted values and try again.')
+  return typeof d === 'string'
+    ? englishError(d, 'The request could not be completed.')
+    : (e?.message ?? 'Error')
 }
 
 export default function Chat() {
@@ -86,7 +101,7 @@ export default function Chat() {
     if (m.type === 'proposal_ready') loadProposals()
     if (m.type === 'proposal_rejected') loadProposals()
     if (m.type === 'proposal_accepted') {
-      setBanner(`✅ Режим «${m.data.name}» активовано (${m.data.created ?? 0} нових правил, ${m.data.updated ?? 0} оновлено)`)
+      setBanner(`✅ Mode “${englishText(m.data.name)}” activated (${m.data.created ?? 0} rules created, ${m.data.updated ?? 0} updated)`)
       loadProposals()
     }
   })
@@ -99,9 +114,9 @@ export default function Chat() {
     try {
       const res = await api.post('/chat/message', { text })
       setMessages((ms) => [...ms, { role: 'assistant', content: res.reply, tool_calls: res.tool_log }])
-      loadProposals() // propose_mode міг відкрити модалку
+      loadProposals() // propose_mode may have created a modal proposal.
     } catch (e: any) {
-      setMessages((ms) => [...ms, { role: 'assistant', content: `Помилка: ${errText(e)}` }])
+      setMessages((ms) => [...ms, { role: 'assistant', content: `Error: ${errText(e)}` }])
     } finally { setSending(false) }
   }
 
@@ -112,16 +127,23 @@ export default function Chat() {
       <div className="chat-log">
         {messages.map((m, i) => {
           const tc = m.tool_calls ?? []
+          const isUser = m.role === 'user'
           return (
-          <div key={i} className={m.role === 'user' ? 'chat-msg user' : 'chat-msg ai'}>
-            <b>{m.role === 'user' ? 'Ви' : '🤖 Дім'}</b>
-            <div>{m.content}</div>
+          <div key={i} className={isUser ? 'chat-msg user' : 'chat-msg ai'}>
+            <div className="who">
+              {m.ts && <span className="chat-ts">[{String(m.ts).slice(5, 16).replace('T', ' ')}]</span>}
+              {isUser
+                ? <><Pix name="user" state="blue" size={13} />YOU</>
+                : <><Pix name="home" state="on" size={13} />HOME<span className="cursor">▌</span></>}
+            </div>
+            <div>{isUser ? m.content : englishPrompt(m.content)}</div>
             {tc.length > 0 && (
               <details className="chat-tools">
-                <summary>інструменти ({tc.length})</summary>
+                <summary>tool_calls ({tc.length}) — tools permitted by RBAC</summary>
                 {tc.map((t: any, j: number) => (
                   <div key={j} className="logline">
-                    {t.tool}({JSON.stringify(t.args).slice(0, 120)}) →{' '}
+                    <span style={{ color: 'var(--blue)' }}>$</span> {t.tool}
+                    <span className="dim">({JSON.stringify(t.args).slice(0, 120)})</span> →{' '}
                     {t.result?.error
                       ? <span className="st-skipped">{errText({ data: { detail: t.result } })}</span>
                       : <span className="st-executed">ok</span>}
@@ -135,15 +157,23 @@ export default function Chat() {
         <div ref={bottom} />
       </div>
 
+      <div className="chat-quick">
+        {QUICK_PROMPTS.map((q) => (
+          <span key={q} className="chip"
+            onClick={() => { if (!sending) { setInput(q) } }}>
+            {q.length > 46 ? q.slice(0, 44) + '…' : q}
+          </span>))}
+      </div>
+
       <div className="chat-input">
         <input
           value={input}
-          placeholder="Опишіть свій день, тиждень або план на дату…"
+          placeholder="Describe your day, week, or a plan for a specific date…"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && send()}
         />
         <button className="btn" disabled={sending || !input.trim()} onClick={send}>
-          {sending ? '…' : 'Надіслати'}
+          {sending ? '⣿ Sending…' : 'SEND ⏎'}
         </button>
       </div>
 
@@ -158,7 +188,7 @@ export default function Chat() {
   )
 }
 
-/* ---------- Модалка пропозиції: Підтвердити / Скасувати / Редагувати ---------- */
+/* ---------- Proposal modal: accept / cancel / edit ---------- */
 
 type EditState = { time: string; days: Set<number>; date: string }
 
@@ -256,7 +286,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
     setBusy(true)
     try {
       await api.post(`/proposals/${proposal.id}/reject`)
-      onDone(`Скасовано: «${proposal.name}» — дім не змінено`)
+      onDone(`Cancelled: “${englishText(proposal.name)}” — no changes made`)
     } catch (e: any) { setErr(errText(e)) } finally { setBusy(false) }
   }
 
@@ -286,10 +316,10 @@ function ProposalModal({ proposal, onClose, onDone }: {
       }
       const res = await api.post(`/proposals/${proposal.id}/accept`, body)
       const parts = [
-        res.created?.length ? `${res.created.length} нових правил` : '',
-        res.updated?.length ? `${res.updated.length} оновлено` : '',
+        res.created?.length ? `${res.created.length} rules created` : '',
+        res.updated?.length ? `${res.updated.length} updated` : '',
       ].filter(Boolean).join(', ')
-      onDone(`✅ «${proposal.name}» активовано: ${parts || 'без змін'}`)
+      onDone(`✅ “${englishText(proposal.name)}” activated: ${parts || 'no changes'}`)
     } catch (e: any) { setErr(errText(e)) } finally { setBusy(false) }
   }
 
@@ -300,8 +330,13 @@ function ProposalModal({ proposal, onClose, onDone }: {
     <div className="modal-backdrop">
       <div className="modal">
         <div className="modal-head">
-          <b>{proposal.kind === 'update' ? '🛠 Пропозиція змін' : '🗓 Пропозиція режиму'}: {proposal.name}</b>
-          {proposal.explanation && <div className="dim">{proposal.explanation}</div>}
+          <div className="row" style={{ marginBottom: 4 }}>
+            <Pix name={proposal.kind === 'update' ? 'rule' : 'mood'} state="blue" size={18} />
+            <b>{proposal.kind === 'update' ? 'CHANGE PROPOSAL' : 'MODE PROPOSAL'}: {englishText(proposal.name)}</b>
+          </div>
+          {proposal.explanation && <div className="dim">
+            {englishError(proposal.explanation, 'AI-generated mode proposal.')}
+          </div>}
         </div>
 
         <div className="ops">
@@ -316,20 +351,23 @@ function ProposalModal({ proposal, onClose, onDone }: {
                 {op.outcome ? (
                   <>
                     <div className="op-outcome">
-                      ✅ {op.outcome.goal || 'Буде готово'} — <b>о {op.outcome.ready_at}</b>
+                      ✅ {englishText(op.outcome.goal || 'Ready')} — <b>at {op.outcome.ready_at}</b>
                     </div>
                     <div className="dim op-note">
-                      спрацює о {time} · {dowLabel(dow, base.validity?.date)}
+                      Triggers at {time} · {dowLabel(dow, base.validity?.date)}
                       {op.outcome?.saved_pln != null &&
-                        ` · 💰 план: ${op.outcome.cost_pln} PLN (економія ~${op.outcome.saved_pln} PLN)`}
-                      {base.explanation ? ` — ${base.explanation}` : ''}
+                        ` · 💰 plan: ${op.outcome.cost_pln} PLN (saves ~${op.outcome.saved_pln} PLN)`}
+                      {base.explanation
+                        ? ` — ${englishError(base.explanation, 'Rule explanation')}` : ''}
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="op-title">{describeOp(op)}</div>
                     {base.explanation && (
-                      <div className="dim op-note">{base.explanation}</div>
+                      <div className="dim op-note">
+                        {englishError(base.explanation, 'Rule explanation')}
+                      </div>
                     )}
                   </>
                 )}
@@ -337,7 +375,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
                 {targetAct && !editing && (
                   <div className="row" style={{ marginTop: 4 }}>
                     <span className="chip on">
-                      🔥 нагрів до {targetAct.params?.target_c}°C
+                      🔥 Heat to {targetAct.params?.target_c}°C
                     </span>
                   </div>
                 )}
@@ -345,7 +383,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
                 {heatAct && !editing && (
                   <button className="btn ghost tiny" style={{ marginTop: 8 }}
                     onClick={() => toggleDetails(i, heatAct, base)}>
-                    {details[i] ? 'сховати деталі' : 'деталі 📈'}
+                    {details[i] ? 'Hide details' : 'Details 📈'}
                   </button>
                 )}
                 {details[i] && (
@@ -355,17 +393,17 @@ function ProposalModal({ proposal, onClose, onDone }: {
                       readyAt={op.outcome?.ready_at ?? ''} />
                     <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
                       {details[i].from_temp != null
-                        ? <>стартує з ~{details[i].from_temp}°C (стан після
-                           попередньої дії режиму), ціль{' '}</>
-                        : <>за актуальних умов: зараз {details[i].current_temp_c}°C, ціль{' '}</>}
+                         ? <>Starts at ~{details[i].from_temp}°C (after the
+                            previous mode action); target{' '}</>
+                         : <>With current conditions: now {details[i].current_temp_c}°C; target{' '}</>}
                       <input className="target-in" type="number" min={30} max={85}
                         value={details[i].editTarget}
                         onChange={(e) => changeTarget(i, heatAct, e.target.value)} /> °C
                       {details[i].reaches_target_min
-                        ? `, до цілі ~${details[i].reaches_target_min} хв` : ''}
-                      {' '}· горизонт до {addTime(time, details[i].points?.[details[i].points.length - 1]?.min ?? 180)}
+                        ? `, reaches target in ~${details[i].reaches_target_min} min` : ''}
+                      {' '}· forecast through {addTime(time, details[i].points?.[details[i].points.length - 1]?.min ?? 180)}
                       {details[i].editTarget !== details[i].target_c &&
-                        ' — ціль потрапить у правило (set_target)'}
+                        ' — target will be added to the rule (set_target)'}
                     </div>
                   </div>
                 )}
@@ -373,7 +411,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
                 {editing && (
                   <div className="op-edit">
                     <label>
-                      час{' '}
+                      Time{' '}
                       <input type="time" value={edits[i].time}
                         onChange={(e) => setEdit(i, { time: e.target.value })} />
                     </label>
@@ -389,15 +427,15 @@ function ProposalModal({ proposal, onClose, onDone }: {
                       ))}
                     </div>
                     <label>
-                      лише конкретна дата{' '}
+                      Specific date only{' '}
                       <input type="date" value={edits[i].date}
                         onChange={(e) => setEdit(i, { date: e.target.value })} />
                     </label>
                     {(edits[i].days.size === 0 && !edits[i].date) && (
-                      <div className="op-warn">оберіть хоча б один день або дату</div>
+                      <div className="op-warn">Select at least one weekday or date.</div>
                     )}
                     <div className="dim" style={{ fontSize: 12 }}>
-                      (базу дій не редагуємо — захист валідатора: {base.name})
+                      (Actions are locked by validator safeguards: {englishText(base.name)})
                     </div>
                   </div>
                 )}
@@ -414,20 +452,20 @@ function ProposalModal({ proposal, onClose, onDone }: {
               <button className="btn" disabled={busy}
                 onClick={() => {
                   if (edits.some((e) => e.days.size === 0 && !e.date)) {
-                    setErr('VALIDATION_FAILED: в одній з операцій не обрано день тижня/дату')
+                    setErr('VALIDATION_FAILED: A weekday or date is missing from one of the operations.')
                     return
                   }
                   accept(proposal.operations.map((op, i) => rebuildOp(op, edits[i])))
-                }}>Підтвердити зміни</button>
+                }}>Apply changes</button>
               <button className="btn ghost" disabled={busy} onClick={() => setEditing(false)}>
-                Назад</button>
+                Back</button>
             </>
           ) : (
             <>
-              <button className="btn" disabled={busy} onClick={() => accept()}>Підтвердити</button>
+              <button className="btn" disabled={busy} onClick={() => accept()}>Accept</button>
               <button className="btn ghost" disabled={busy} onClick={() => setEditing(true)}>
-                Редагувати</button>
-              <button className="btn ghost" disabled={busy} onClick={reject}>Скасувати</button>
+                Edit</button>
+              <button className="btn ghost" disabled={busy} onClick={reject}>Cancel</button>
             </>
           )}
         </div>
@@ -436,7 +474,7 @@ function ProposalModal({ proposal, onClose, onDone }: {
   )
 }
 
-/* ---------- «Деталі»: крива нагріву/охолодження (дзеркало тіку з бекенду) ---------- */
+/* ---------- Details: heating/cooling curve (mirrors backend tick) ---------- */
 
 function addTime(t: string, mins: number): string {
   const [h, m] = t.split(':').map(Number)
@@ -503,14 +541,14 @@ function HeatChart({ p, startLabel, readyMin, readyAt }: {
       <line x1={PL} x2={W - PR} y1={y(50)} y2={y(50)} stroke="#c34f4f"
             strokeDasharray="6 4" strokeWidth={1.2} />
       <text x={PL + 4} y={y(50) - 4} fontSize={11} fill="#c34f4f">
-        поріг комфорту 50°C
+        Comfort threshold: 50°C
       </text>
       <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
       <circle cx={x(0)} cy={y(pts[0]?.temp_c ?? 40)} r={3.5} fill="var(--accent)" />
       {p.reaches_target_min != null && (
         <text x={x(p.reaches_target_min)} y={y(p.target_c) + 18} fontSize={11}
               fill="var(--dim)" textAnchor="middle">
-          до {p.target_c}°C ~{p.reaches_target_min}хв
+          to {p.target_c}°C in ~{p.reaches_target_min} min
         </text>
       )}
       {readyPoint && (

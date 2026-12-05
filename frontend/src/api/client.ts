@@ -64,10 +64,51 @@ export interface DeviceDto {
   type: string
   state: Record<string, unknown>
   actions?: Record<string, { params?: Record<string, unknown> }>
+  plan_pos?: { x: number; y: number } | null
 }
 
 export interface RoomDto {
   id: number
   name: string
+  plan_rect?: { x: number; y: number; w: number; h: number } | null
   devices: DeviceDto[]
+}
+
+export interface RoomsSnap { rooms: RoomDto[] }
+
+// /auth/me — коротке описання прав (див. backend security/rbac.perm_summary)
+export interface MeDto {
+  id: number
+  display_name: string
+  role: string
+  permissions: {
+    grants: { resource: string; actions: string[] }[]
+    finance: boolean
+    rules: boolean
+    moods: boolean
+  }
+}
+
+// Дзеркало backend rbac._row_grants/has_perm: default deny;
+// '*' покриває все; room:<id> покриває девайси кімнати.
+export function can(me: MeDto | undefined, resource: string, action: string,
+                    roomId?: number): boolean {
+  for (const g of me?.permissions.grants ?? []) {
+    const resOk = g.resource === '*' || g.resource === resource ||
+      (resource.startsWith('device:') && roomId != null && g.resource === `room:${roomId}`)
+    const actOk = (g.actions ?? []).includes('*') || (g.actions ?? []).includes(action)
+    if (resOk && actOk) return true
+  }
+  return false
+}
+
+// Room names from the database are English; retain compatibility with existing demo DBs.
+export const ROOM_EN: Record<string, string> = {
+  Hallway: 'Hallway', Kitchen: 'Kitchen', Bathroom: 'Bathroom',
+  'Living Room': 'Living Room', Bedroom: 'Bedroom',
+  Хол: 'Hallway', Кухня: 'Kitchen', Ванна: 'Bathroom',
+  Вітальня: 'Living Room', Спальня: 'Bedroom',
+}
+export function roomEn(name: string): string {
+  return ROOM_EN[name] ?? name
 }
