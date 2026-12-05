@@ -57,6 +57,8 @@ export default function Access() {
   const [note, setNote] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // помилка валідації форми створення — показуємо ПРЯМО в картці CREATE PROFILE
+  const [formErr, setFormErr] = useState<string | null>(null)
 
   // R12: форма створення профілю
   const [createOpen, setCreateOpen] = useState(false)
@@ -134,7 +136,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
   }
 
   const createProfile = async () => {
-    setBusy(true); setNote(null); setErr(null); setCopied(false)
+    setBusy(true); setNote(null); setErr(null); setFormErr(null); setCopied(false)
     try {
       const dateTo = pDate2 || pDate
       const body: Record<string, unknown> = {
@@ -155,7 +157,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
       setPWindow(false); setPDate(''); setPFrom(''); setPDate2(''); setPUntil('')
       refetch(); refetchKeys()
     } catch (e: any) {
-      setErr('✗ ' + apiErrorText(e, 'Unable to create this profile.'))
+      setFormErr('✗ ' + apiErrorText(e, 'Unable to create this profile.'))
     } finally { setBusy(false) }
   }
 
@@ -180,7 +182,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
         <span style={{ float: 'right' }}>
           {!createOpen && (
             <button className="btn tiny" disabled={busy}
-              onClick={() => { setCreateOpen(true); setNote(null); setErr(null) }}>
+              onClick={() => { setCreateOpen(true); setNote(null); setErr(null); setFormErr(null) }}>
               + New profile
             </button>)}
         </span>
@@ -243,6 +245,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
             “22:00 → next day 06:00” (pick a separate end date): before it is “not
             active yet”, after it self-destructs and its session dies.</>}
           </div>
+          {formErr && <div className="err-list" style={{ marginTop: 8 }}>{formErr}</div>}
         </div>
       )}
 
