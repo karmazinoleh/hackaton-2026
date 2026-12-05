@@ -23,6 +23,40 @@
 }
 
 * { box-sizing: border-box; }
+
+/* ── A4: світла тема «паперовий термінал» (миттєве перемикання) ── */
+[data-theme="light"] {
+  --bg: #eceadd;          /* папір */
+  --bg-2: #e2ddca;        /* сітка/панелі */
+  --card: #f6f3e7;        /* картки */
+  --line: #b3ab92;        /* рамки */
+  --text: #22262e;
+  --dim: #6a7182;
+  --accent: #2456c8;     /* (сумісність) */
+  --blue: #2456c8;
+  --green: #1a7a40;
+  --ok: #1a7a40;
+  --amber: #9a6410;
+  --warn: #9a6410;
+  --red: #c22f36;
+}
+/* тоновані класи, де колір був «запечений» під темну тему */
+[data-theme="light"] .banner,
+[data-theme="light"] .pg-best,
+[data-theme="light"] .ok-note
+  { background: #e3efe2; border-color: #9ccfa8; }
+[data-theme="light"] .px-banner.save { background: #e3efe2; }
+[data-theme="light"] .px-banner.arb { background: #f7edd8; }
+[data-theme="light"] .chat-msg.user { background: #e0e7f7; }
+[data-theme="light"] .chip.on { background: #e0e7f7; color: var(--text); }
+[data-theme="light"] .act-btn.is-active { background: #e3efe2; }
+[data-theme="light"] .devcard.is-on { border-color: #9ccfa8; }
+[data-theme="light"] .rp-table tr.cur { background: #e3efe2; }
+[data-theme="light"] .habit-card.accepted { border-color: #9ccfa8; }
+[data-theme="light"] .plan-room:hover rect.room-body { fill: #dcd6bd; }
+[data-theme="light"] .pg-error { background: #f5e0e0; border-color: #d8a3a3; }
+[data-theme="light"] .devcard-err { color: var(--red); }
+
 html { background: var(--bg); }
 body {
   margin: 0;

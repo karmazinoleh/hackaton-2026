@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
+import { Pix } from '../pix'
 
 /* =====================================================================
-   Тестова сторінка настроїв дому (A6, docs/MOODS_PLAN.md).
+   НАСТРОЇ ДОМУ (A6, docs/MOODS_PLAN.md) — pixel-terminal редакція.
 
    Галерея настроїв → активація одним кліком → видно усе, що зробив рушій:
    applied/skipped (з RBAC-поясненнями) → живі стани девайсів по WS →
@@ -25,7 +26,13 @@ const errText = (e: any): string => {
   return e?.message ?? 'невідома помилка'
 }
 
-const SLOT_ICON: Record<string, string> = { lights: '💡', music: '🎵', drink: '☕', movie: '📺' }
+// слоти настрою — піксельними іконками (замість емодзі)
+const SLOT_PIX: Record<string, string> = {
+  lights: 'light', music: 'speaker', drink: 'coffee', movie: 'tv',
+}
+function SlotIcon({ slot, state = 'text' as const }: { slot: string; state?: 'text' | 'on' | 'off' }) {
+  return <Pix name={SLOT_PIX[slot] ?? 'grid'} state={state} size={12} />
+}
 
 function itemText(it: MoodItem): string {
   const p = it.params
@@ -225,23 +232,27 @@ export default function Moods() {
 
   return (
     <div>
+      <div className="sec-title">══════ <b>НАСТРОЇ ДОМУ</b> ══════
+        <span style={{ float: 'right' }}>
+          світло + музика + напій + фільм — одним кліком
+        </span>
+      </div>
+
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>🧪 Настрої дому (A6)</b>
-        <div className="dim" style={{ marginTop: 4 }}>
-          Один клік = узгоджений стан дому: світло + музика + напій + фільм.
-          Слот lights задає світло ВСЬОГО дому: кімнати з room_hint отримують
-          запитаний вигляд, а увімкнене світло поза ними гаситься. Уважно
-          дивіться applied/skipped — це прозорий доказ, що недозволені слоти
-          чесно пропускаються (RBAC), а не тихо ігноруються.
-        </div>
-        <div className="row" style={{ marginTop: 8 }}>
-          <span className="dim">Активний:</span>
+        <div className="row">
+          <span className="dim">активний:</span>
           {active
-            ? <span className="badge">{active.icon} {active.name}</span>
+            ? <span className="badge on">{active.icon} {active.name}</span>
             : <span className="badge">—</span>}
           {active && <button className="btn ghost" disabled={busy} onClick={deactivate}>
-            ⏹ Вимкнути (відкат)
+            ⏹ ВІДКАТ (повернути стан «до»)
           </button>}
+        </div>
+        <div className="dim" style={{ marginTop: 6 }}>
+          Слот lights задає світло ВСЬОГО дому: кімнати з room_hint отримують
+          запитаний вигляд, а увімкнене світло поза ними гаситься. Дивіться
+          applied/skipped — це прозорий доказ, що недозволені слоти (RBAC)
+          чесно пропускаються, а не тихо ігноруються.
         </div>
         {error && <div className="pg-error" style={{ marginTop: 8, padding: '6px 10px' }}>{error}</div>}
       </div>
@@ -253,26 +264,26 @@ export default function Moods() {
             <div className="row">
               <span className="mood-icon">{m.icon}</span>
               <b>{m.name}</b>
-              <span className="badge">{m.origin}</span>
-              {m.is_active && <span className="badge on">активний</span>}
+              <span className={`tag ${m.origin === 'default' ? '' : 'origin'}`}>{m.origin}</span>
+              {m.is_active && <span className="tag learned">АКТИВНИЙ</span>}
             </div>
             <div className="dim" style={{ margin: '4px 0 6px' }}>{m.description}</div>
             <div className="row chips">
               {m.items.map((it, i) => (
                 <span className="chip" key={i}>
-                  {SLOT_ICON[it.slot] ?? '•'} {itemText(it)}
+                  <SlotIcon slot={it.slot} /> {itemText(it)}
                 </span>
               ))}
             </div>
             <div className="row" style={{ marginTop: 8 }}>
               {!m.is_active && (
                 <button className="btn" disabled={busy} onClick={() => activate(m)}>
-                  ▶ Увімкнути
+                  ▶ УВІМКНУТИ
                 </button>
               )}
               {m.origin !== 'default' && (
                 <button className="btn ghost" disabled={busy} onClick={() => remove(m)}>
-                  🗑
+                  ✕
                 </button>
               )}
             </div>
@@ -318,7 +329,7 @@ export default function Moods() {
       <div className="grid2">
         {/* ---------- створення руками ---------- */}
         <div className="card">
-          <b>Створити настрій руками</b>
+          <b>СТВОРИТИ НАСТРІЙ РУКАМИ</b>
           <div className="row" style={{ marginTop: 8 }}>
             <input placeholder="назва" value={form.name}
                    onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -332,7 +343,7 @@ export default function Moods() {
             <label>
               <input type="checkbox" checked={form.lights.on}
                      onChange={(e) => setForm({ ...form, lights: { ...form.lights, on: e.target.checked } })} />
-              💡 світло
+              <SlotIcon slot="lights" state={form.lights.on ? 'on' : 'off'} /> світло
             </label>
             <div className="row">
               <select value={form.lights.room}
@@ -355,7 +366,7 @@ export default function Moods() {
             <label>
               <input type="checkbox" checked={form.music.on}
                      onChange={(e) => setForm({ ...form, music: { ...form.music, on: e.target.checked } })} />
-              🎵 музика
+              <SlotIcon slot="music" state={form.music.on ? 'on' : 'off'} /> музика
             </label>
             <div className="row">
               <input placeholder="трек / плейлист" value={form.music.track}
@@ -369,7 +380,7 @@ export default function Moods() {
             <label>
               <input type="checkbox" checked={form.drink.on}
                      onChange={(e) => setForm({ ...form, drink: { ...form.drink, on: e.target.checked } })} />
-              ☕ напій
+              <SlotIcon slot="drink" state={form.drink.on ? 'on' : 'off'} /> напій
             </label>
             <div className="row">
               <select value={form.drink.drink}
@@ -385,7 +396,7 @@ export default function Moods() {
             <label>
               <input type="checkbox" checked={form.movie.on}
                      onChange={(e) => setForm({ ...form, movie: { ...form.movie, on: e.target.checked } })} />
-              📺 фільм
+              <SlotIcon slot="movie" state={form.movie.on ? 'on' : 'off'} /> фільм
             </label>
             <div className="row">
               <input placeholder="назва" style={{ flex: 1 }} value={form.movie.title}
@@ -394,13 +405,13 @@ export default function Moods() {
           </div>
 
           <button className="btn" style={{ marginTop: 10 }} disabled={busy} onClick={createFromForm}>
-            💾 Зберегти настрій
+            ЗБЕРЕГТИ НАСТРІЙ
           </button>
         </div>
 
         {/* ---------- ШІ-генерація ---------- */}
         <div className="card">
-          <b>🤖 Створити з ШІ</b>
+          <b>СТВОРИТИ З ШІ</b>
           <div className="dim" style={{ marginTop: 4 }}>
             Опиши настрій словами — модель зберіть чернетку (LLM офлайн →
             детермінований fallback за ключовими словами). Чернетку видно нижче,
@@ -410,7 +421,7 @@ export default function Moods() {
             <input placeholder="напр.: тихий вечір для двох з фільмом" style={{ flex: 1 }}
                    value={prompt} onChange={(e) => setPrompt(e.target.value)} />
             <button className="btn" disabled={genBusy || !prompt.trim()} onClick={generate}>
-              {genBusy ? '…думає' : '✨ Згенерувати'}
+              {genBusy ? '…думає' : '✨ ЗГЕНЕРУВАТИ'}
             </button>
           </div>
 
@@ -424,7 +435,7 @@ export default function Moods() {
               <div className="dim">{gen.draft.description}</div>
               <div className="row chips" style={{ marginTop: 6 }}>
                 {gen.draft.items.map((it: MoodItem, i: number) => (
-                  <span className="chip" key={i}>{SLOT_ICON[it.slot]} {itemText(it)}</span>
+                  <span className="chip" key={i}><SlotIcon slot={it.slot} /> {itemText(it)}</span>
                 ))}
               </div>
               {gen.explanation && <div className="dim" style={{ marginTop: 6 }}>{gen.explanation}</div>}
@@ -439,7 +450,7 @@ export default function Moods() {
                 </div>
               )}
               <button className="btn" style={{ marginTop: 8 }} disabled={busy} onClick={saveGen}>
-                💾 Зберегти чернетку
+                ЗБЕРЕГТИ ЧЕРНЕТКУ
               </button>
             </div>
           )}
@@ -449,7 +460,7 @@ export default function Moods() {
       <div className="grid2" style={{ marginTop: 12 }}>
         {/* ---------- живі девайси ---------- */}
         <div className="card">
-          <b>Живі стани (слоти настроїв)</b>
+          <b>ЖИВІ СТАНИ (слоти настроїв · WS)</b>
           <div className="devices" style={{ marginTop: 8 }}>
             {Object.entries(devs).map(([id, d]) => (
               <div className="dev" key={id}>
@@ -463,7 +474,7 @@ export default function Moods() {
 
         {/* ---------- подієвий лог ---------- */}
         <div className="card">
-          <b>Подієвий лог (WS, живий)</b>
+          <b>ПОДІЄВИЙ ЛОГ (WS · ЖИВИЙ)</b>
           {feed.length === 0 && (
             <div className="dim" style={{ marginTop: 6 }}>
               Порожньо — події прилітають тут у реальному часі.

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, attachUser, currentToken, logout, MeDto } from './api/client'
 import { LiveProvider, useLive, useSim } from './api/live'
 import { Pix } from './pix'
+import { applyTheme, currentTheme, type Theme } from './theme'
 import Home from './pages/Home'
 import Plan from './pages/Plan'
 import Room from './pages/Room'
@@ -40,6 +41,13 @@ function Shell() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const { data: sim } = useSim()
   const { totalW } = useLive()
+  const [theme, setTheme] = useState<Theme>(currentTheme())
+
+  const flipTheme = () => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    applyTheme(next)
+    setTheme(next)
+  }
 
   const nav = useNavigate()
 
@@ -72,6 +80,12 @@ function Shell() {
         <span className="badge">
           LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
         </span>
+        <button className="logout" title="перемкнути тему"
+          onClick={flipTheme}>
+          {theme === 'dark'
+            ? <><Pix name="sun" state="warn" size={13} /> світла</>
+            : <><Pix name="mood" state="blue" size={13} /> темна</>}
+        </button>
         <div className="spacer" />
         <span className="dim">
           {me ? `${me.display_name} (${me.role})` : '…'}
