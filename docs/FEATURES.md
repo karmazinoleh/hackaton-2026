@@ -799,9 +799,11 @@ name/explanation.
   yet — it becomes valid at …»; **після вікна** — «This access key has
   expired — it was valid until …» («ключ прострочений» за AC).
 - **Самознищення** — хвилинний детермінований sweep у `jobs.py::_key_sweep`
-  (перед `if fast: return`, тож sim skip / generate_history чесно гинуть
-  ключі): `expired_at = now` → `tokens.revoke_by_key_id()` (усі живі key-
-  сесії вмирають) → WS `key_expired {keys:[…]}`. Чистий алгоритм —
+  (у fast — кожні 10 хв: 43k тіків 30-денного skip не прощають
+  кожнохвилинний DB-sweep, CI-поріг тесту), тож sim skip / generate_history
+  чесно гинуть ключі: `expired_at = valid_until` (ТОЧНА межа вікна, не час
+  sweep-а) → `tokens.revoke_by_key_id()` (усі живі key-сесії вмирають) →
+  WS `key_expired {keys:[…]}`. Чистий алгоритм —
   `security/keys.py::expire_due_keys(db, now)` (ідемпотентний).
 - **Смерть сесії**: наступний запит key-сесії → 401 → `client.ts` повертає
   на логін (існуючий шлях); проактивно LiveProvider ловить `key_expired` і
