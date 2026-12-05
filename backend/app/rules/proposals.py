@@ -210,16 +210,18 @@ def _slug(name: str) -> str:
 
 
 def apply_operations(db: Session, rt, user: User, mode_name: str,
-                    normalized: list[dict]) -> dict:
+                    normalized: list[dict], origin: str = "mode") -> dict:
     """Застосовує ВЖЕ перевірений пакет (validate_operations вернув ok=True).
 
-    Створені правила: origin='mode', спільний mode_id (режим = група),
+    origin: 'mode' (E2 Mode Builder, чат) або 'calendar' (R7: подія з
+    UI-календаря — і чат, і календар входять до одного proposal-ядра).
+    Створені правила: origin=<origin>, спільний group_id (mode_id), 
     is_active=True — користувач підтвердив у модалці. Update — запис
     merged-чернетки. Кожна зміна пушить WS rule_created.
     """
-    mode_id = None
+    group_id = None
     if any(op["op"] == "create" for op in normalized):
-        mode_id = "mode_" + _slug(mode_name)
+        group_id = ("cal_" if origin == "calendar" else "mode_") + _slug(mode_name)
 
     created: list[dict] = []
     updated: list[dict] = []
@@ -229,19 +231,19 @@ def apply_operations(db: Session, rt, user: User, mode_name: str,
             d = op["rule"]
             rule = Rule(
                 id=_slug(d.get("name", "rule")), name=d.get("name", "Rule"),
-                type=d.get("type", "mandatory"), origin="mode", created_by=user.id,
+                type=d.get("type", "mandatory"), origin=origin, created_by=user.id,
                 trigger=d.get("trigger", {}), conditions=d.get("conditions", []),
                 actions=d.get("actions", []), context_guard=d.get("context_guard"),
-                validity=d.get("validity"), mode=mode_id,
+                validity=d.get("validity"), mode=group_id,
                 explanation=d.get("explanation", ""))
             if rule.type == "dynamic" and not (rule.context_guard or {}).get("expect"):
                 rule.context_guard = learn_guard(db, rule, now)
             db.add(rule)
             db.commit()
             rt.hub.broadcast_sync("rule_created",
-                                  {"id": rule.id, "name": rule.name, "mode": mode_id,
-                                   "by": user.display_name})
-            created.append({"id": rule.id, "name": rule.name, "mode": mode_id})
+                                  {"id": rule.id, "name": rule.name, "mode": group_id,
+                                   "origin": origin, "by": user.display_name})
+            created.append({"id": rule.id, "name": rule.name, "mode": group_id})
         else:  # update
             row = db.query(Rule).get(op["rule_id"])
             m = op["merged"]
@@ -258,4 +260,4 @@ def apply_operations(db: Session, rt, user: User, mode_name: str,
                                    "by": user.display_name})
             updated.append({"id": row.id, "name": row.name})
 
-    return {"created": created, "updated": updated, "mode_id": mode_id}
+    return {"created": created, "updated": updated, "mode_id": group_id}

@@ -8,8 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import seed as seed_mod
 from . import mcp_server as mcp_mod
-from .api import (auth, chat, devices, economy, fridge, insights, moods,
-                  proposals, reports, rules, sim)
+from .api import (auth, calendar, chat, devices, economy, fridge, insights,
+                  moods, proposals, reports, rules, sim)
 from .api import settings as settings_api
 from .api import device_insights
 from .config import settings
@@ -78,6 +78,7 @@ app.include_router(device_insights.router)
 app.include_router(rules.router)
 app.include_router(chat.router)
 app.include_router(insights.router)
+app.include_router(calendar.router)
 app.include_router(settings_api.router)
 app.include_router(reports.router)
 app.include_router(sim.router)

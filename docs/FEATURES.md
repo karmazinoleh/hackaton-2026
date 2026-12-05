@@ -404,6 +404,72 @@ websocket-роуті не інжектиться) — тепер `ws.app.state.r
 
 ---
 
+## R7. Календар як головний інструмент планування (P0, issue #23)
+
+> Флоу узгоджено власником 2026-12-05 (коментар в issue). Реалізація — гілка
+> `feature/calendar-planner`. Чат і календар — два входи до ОДНОГО
+> proposal-ядра (rule_proposals), нуль дублювання Mode Builder.
+
+**Флоу (describe-first):**
+1. На /calendar одне поле «PLAN AN EVENT» + кнопки **✨ PLAN WITH AI** (describe)
+   і **✎ MANUAL** (ручна порожня заготовка, без LLM).
+2. `POST /api/calendar/describe {description}` → 1–2 LLM-виклики
+   (`CalendarDescribeOut`: подія + пак operations, той самий контракт, що
+   `propose_mode`; промпт бачить дозволені девайси/дії й активні правила —
+   пропонує op:update замість дубля) → `RuleProposal(kind='calendar')` → WS
+   `proposal_ready`.
+3. Модалка (спільний компонент ProposalModal): **Підтвердити / Скасувати /
+   Редагувати**. Edit: час, чіпи днів тижня («Repeat»), конкретна дата АБО
+   **діапазон** (date_from→date_to — одна подія-відпустка = одне правило);
+   для календарних паків — ще й білдер дій з маніфестів девайсів + заголовок
+   події (meta.event). AI-офлайн → порожня заготовка → той самий ручний шлях.
+4. Accept через спільний `POST /api/proposals/{id}/accept`: валідатор
+   (маніфести + RBAC автора на КОЖНУ дію) → правила `origin='calendar'` →
+   ЛИШЕ тепер створюється `CalendarEvent(source='user')` з meta (reject не
+   лишає сліду в гріді).
+
+**Місяць-грід:** `GET /api/calendar/grid?month=` — події всіх джерел
+(ics/mock/user) з розгортанням діапазонів по днях + оверайди дня (активні
+правила з validity). Клік по дню → панель «події + оверайди». Навігація ‹ ›.
+
+**Рекурентність:** день тижня в cron (5-те поле), без validity — нуль змін
+рушія. **Діапазони:** `validity {date_from, date_to}` — розширення контракту
+SPEC §6 (валідатор: формати, from≤to, взаємна ексклюзивність із `date`;
+рушій `engine._valid_today`).
+
+**RBAC:** мутації (describe/manual/accept/reject, включно з legacy
+calendar_proposals) — `module:rules create_rule` (owner + member; Марк → 403).
+Валідатор далі перевіряє права автора на кожну дію пакета.
+
+**Seed:** демо-події «Vacation: cabin trip» (діапазон 7 днів) і «House
+cleaning» (субота 14:00) — грід не порожній на чистій БД.
+
+**Технічні нотатки:**
+- `rule_proposals.meta` (JSON) — нова колонка → **потрібен reset демо-БД**.
+- `apply_operations(..., origin='calendar')` — група правил `cal_*` замість `mode_*`.
+- WS: `calendar_changed` (event_created / proposal_rejected) для інвалідації кешу гріду.
+- Чат не показує kind='calendar' пропозиції (їх показує Calendar-сторінка);
+  MCP-тули pending_proposals/proposal_decide працюють з обома видами.
+- Fix дрібного бага харнесу: retry-повідомлення generate_json більше не падає
+  на dict-відповіді `_extract_json` (str() перед слайсом).
+
+**AC:**
+- [x] «Vacation Dec 14–20» через UI-календар → пропозиція режиму на ДІАПАЗОН
+  (одне правило date_from/date_to) → прийняття → правило origin=calendar у /rules
+  (смок B)
+- [x] правило спрацьовує лише всередині діапазону (13-го тихо, 16-го executed,
+  21-го тихо — смок C)
+- [x] «кожну суботу 14:00» → cron-рекурентність (смок D)
+- [x] події видно в місяць-гріді, клік по дню → події + оверайди (смок E)
+- [x] невалідна дія відсікається валідатором з читабельною помилкою в модалці
+- [x] Аліса створює подію на своїх девайсах, Марк — 403 (смок F)
+- [x] AI-офлайн → порожня заготовка → ручний шлях працює без LLM (смок A)
+
+Тести: `backend/tests/test_calendar_flow.py` (15) · смоук
+`backend/scripts/smoke_calendar.py` (A–F детерміновано 0 токенів, G — SMOKE_LLM=1).
+
+---
+
 ## 👥 Спільні
 
 
