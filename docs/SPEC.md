@@ -116,7 +116,8 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
     "on_no_answer": "execute"             // нема відповіді до T: execute | skip | arbitrate
   },
   "on_mismatch": "arbitrate",            // arbitrate | skip
-  "validity": {"date": "2026-12-04"},    // calendar-оверайди на конкретну дату
+  "validity": {"date": "2026-12-04"},    // одноразове; АБО {"date_from": "...",
+  // "date_to": "..."} — подія-діапазон (R7: відпустка 10–17 = одне правило)
   "priority": 10, "is_active": true
 }
 ```
@@ -124,14 +125,14 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 ### Потік виконання (усі кроки без LLM, крім останнього)
 
 1. Кожна віртуальна хвилина: time-тригери через `croniter`, телеметрія-тригери з cooldown 10 хв.
-2. `validity.date` не збігається → тихо ігнорується (одноразові правила).
+2. `validity` не покриває сьогодні (одноразова дата або діапазон `date_from..date_to`, R7) → тихо ігнорується.
 3. **Пре-чек (T−5, тільки dynamic з time-тригером і непорожнім guard):** за
    `pre_check_min` хв до спрацювання guard звіряється з сенсорами; розбіжність →
    `quick_prompts` з `fire_at` + питання в чаті (`rule_executions.status=precheck`).
    Відповідь зберігається одразу, застосовується о T; без відповіді — `on_no_answer`
    (дефолт execute). У `fast` пре-чеки не створюються.
 4. `conditions` (чисті предикати) fail → `rule_executions.status=skipped`.
-5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
+5. Dynamic + `context_guard` fail → **арбітраж**: рядок у `arbitration_requests` (expected/observed + **reasoning/inputs/tokens_est/cost_usd** — N2 Decision Trace) → LLM (structured output) → `execute | skip | delay(20хв) | ask_user` → `ask_user` створює `quick_prompts` (кнопки «в один клік»).
 6. Дії виконуються через `engine.do_action(source='rule'|'optimizer')` — кожна дія пише `event_log` + `rule_executions.status=executed`.
 7. Правило з `origin='optimizer'` при виконанні списує очікувану економію з `optimizer_plans` у `savings_log` + WS-подія `savings` (банер UI).
 8. Спрацювання learning-правила (guard.source=learning) пише `context_snapshots`;
@@ -157,8 +158,13 @@ POST /api/experimental/generate/text
 
 - Модель: рядки `permissions(user_id, resource, actions[])`. Ресурси: `device:<id>` · `room:<id>` (покриває девайси кімнати) · `module:rules` · `module:finance` · `module:moods` · `*`. Дії: `control` · `read` · `create_rule` · `unlock` · `*`. Default deny; Owner має `('*','*')`.
 - **Три рубежі**: (1) API-dep `require_perm` (403 до бізнес-логіки); (2) валідатор правил (не впустить правило з девайсами поза правами автора); (3) чат: system-prompt містить лише дозволені девайси/дії, а кожен tool-handler перевіряє право ще раз — галюцинація виклику забороненого інструмента відбивається бекендом, модель чесно пояснює відмову.
-- Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня).
+- Демо-користувачі: **Олег** (owner, все) · **Аліса** (member: спальня, бойлер/кава/вітальня-світло, правила; **без фінансів і дверей**) · **Марк** (guest: лише спальня) · **Typical User** (пресет `full`: усі кімнати + всі модулі, але **без `module:sim`** — інтерфейс без фіч симуляції; issue #50). Симуляція (`/api/sim/*` мутації, чат-тули `sim_*`) — під правом `module:sim control`; власник має його через маску, іншим видається сторінкою Access.
 - Auth демо: заголовок `X-User-Id` (перемикач у шапці UI). Задача E3 — замінити на токени.
+- **R12, сесії (`security/tokens.py`)**: bearer-сесії мають тип — `admin`
+  (демо-оператор, attach до будь-якого акаунта) · `password` (профіль з
+  логіном) · `key` (вхід за ключем доступу, **прив'язана** до профілю: attach
+  → 403, селектор у UI приховано). TTL 12 год реального часу + revocation
+  list. Нові профілі — owner-only через Access (CRUD + ключі, див. FEATURES R12).
 
 ## 9. Оптимізатор (`app/optimizer/`)
 
@@ -168,13 +174,39 @@ POST /api/experimental/generate/text
 
 ## 10. Календар (`app/calendar/`)
 
-`sync_ics` читає `backend/demo/mock_calendar.ics` (сумісно з Google/Apple експортом) у `calendar_events`; job 12:00 для подій без пропозицій створює `calendar_proposals` (детермінована чернетка правила-оверайда на дату події + LLM-пояснення). Прийняття → валідатор → правило `origin='calendar'` з `validity.date`.
+**R7 — головний інструмент планування.** Чат і календар — два входи до ОДНОГО
+proposal-ядра (`rule_proposals`, валідатор, модалка Підтвердити/Скасувати/
+Редагувати — спільний ProposalModal на фронті).
+
+- **Describe-first** (`POST /api/calendar/describe {description}`): одне поле
+  «що за подія» → 1–2 LLM-виклики (схема `CalendarDescribeOut`: подія + пак
+  operations у контракті propose_mode) → `RuleProposal(kind='calendar',
+  meta.event=...)` → WS `proposal_ready`. Fallback при AI-офлайн або двічі
+  невалідному паку — **порожня заготовка** → модалка в ручному режимі
+  («що має статися» з маніфестів + час/дата, без LLM: `POST /calendar/manual`).
+- **Прийняття** — через спільний `POST /api/proposals/{id}/accept` (з
+  відредагованим паком і meta): правила компілюються з `origin='calendar'`
+  (валідатор + RBAC автора на кожну дію), і ЛИШЕ при accept створюється
+  `CalendarEvent(source='user')` з meta пропозиції (reject не лишає сліду в гріді).
+- **Діапазони**: `validity {date_from, date_to}` — одна подія-діапазон = одне
+  правило (рушій `engine._valid_today` пропускає дні поза діапазоном).
+- **Рекурентність**: день тижня в cron (5-те поле), без validity; UI-чіп «Repeat».
+- **Місяць-грід** (`GET /api/calendar/grid?month=`): події всіх джерел
+  (ics/mock/user) з розгортанням діапазонів по днях + оверайди дня (активні
+  правила з validity, що перетинає місяць).
+- **Legacy .ics-шлях** лишився: `sync_ics` читає `backend/demo/mock_calendar.ics`
+  (сумісно з Google/Apple експортом) у `calendar_events` (source=ics); job 12:00
+  для подій на найближчі 24 год створює `calendar_proposals` (детермінована
+  чернетка правила-оверайда на дату події + LLM-пояснення), accept → правило
+  `origin='calendar'` з `validity.date`. RBAC accept/reject —
+  `module:rules create_rule`.
 
 ## 11. Схема БД (SQLite, `app/models.py`)
 
 ```mermaid
 erDiagram
     USER ||--o{ PERMISSION : granted
+    USER ||--o{ ACCESS_KEY : issued
     USER ||--o{ RULE : creates
     USER ||--o{ CHAT_MESSAGE : writes
     ROOM ||--o{ DEVICE : contains
@@ -191,7 +223,8 @@ erDiagram
 
 | Таблиця | Ключові поля | Призначення |
 |---|---|---|
-| `users` | name, display_name, role(owner/member/guest) | мешканці |
+| `users` | name, display_name, role(owner/member/guest), login?, password_hash? (R12: профілі з входом паролем) | мешканці |
+| `access_keys` (R12) | user_id, key_hash, key_hint, revoked_at | ключі доступу: показ один раз, у БД лише хеш; ревокація з Access |
 | `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
 | `homes`, `rooms` | name | один дім, 5 кімнат |
 | `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
@@ -201,7 +234,7 @@ erDiagram
 | `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
 | `rules` | type, origin, created_by, trigger/conditions/actions/context_guard[JSON], on_mismatch, validity, priority, is_active | правила = ДАНІ |
 | `rule_executions` | ts, rule_id, status(executed/skipped/arbitrated/delayed/precheck), detail | доказ детермінізму |
-| `arbitration_requests` | expected, observed, decision, decided_by, status | робота арбітра |
+| `arbitration_requests` | expected, observed, decision, decided_by, status, **reasoning, inputs, tokens_est, cost_usd** (N2 Decision Trace) | робота арбітра + повний слід рішення для картки «Чому AI так вирішив?» (reasoning пишеться і на fallback; inputs — снапшот сигналів+календаря; tokens — дельта лічильника llm.py) |
 | `quick_prompts` | question, options, answer, status(pending/answered/consumed), fire_at | «в один клік»; fire_at = пре-чек, відповідь застосовується о T |
 | `context_snapshots` | ts, rule_id, observed | «пам'ять» dynamic-правила: контекст у момент спрацювання (learning + аудит) |
 | `habit_proposals` | pattern, explanation, confidence, suggested_rule, status, accepted_as | звича-пропозиції |
@@ -209,8 +242,8 @@ erDiagram
 | `savings_log` | what, saved_kwh/pln, explanation | Live Feedback |
 | `optimizer_plans` | window_start/end, expected_saving_pln, status, explanation | вікна оптимізатора |
 | `chat_messages` | user_id, role, content, tool_calls | чат |
-| `rule_proposals` | user_id, kind(mode/update), name, operations[JSON], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2): пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
-| `calendar_events`, `calendar_proposals` | title/starts_at; proposed_rule, status | .ics + пропозиції |
+| `rule_proposals` | user_id, kind(mode/update/calendar), name, operations[JSON], meta[JSON: event-чернетка R7], status(pending/accepted/rejected) | пропозиції ШІ з чату (E2) і з календаря (R7): один proposal-хаб, пакет create/update-операцій, застосовується лише після підтвердження через валідатор |
+| `calendar_events`, `calendar_proposals` | title/starts_at (source: ics | mock | **user** — R7); proposed_rule, status | .ics + події, створені з UI-календаря, + пропозиції |
 | `moods` | name, icon, items[JSON-слоти], origin(default/user/ai), created_by, is_active, snapshot | настрої дому (див. MOODS_PLAN.md) |
 | `mood_executions` | ts, mood_id, status(executed/partial/restored), applied/skipped[JSON] | доказ активацій/відкатів настроїв |
 | `sim_state` | key/value | персист віртуального часу |
@@ -219,7 +252,10 @@ erDiagram
 
 | Метод, шлях | Право | Призначення |
 |---|---|---|
-| GET /auth/users, /auth/me | — | список користувачів, свої права |
+| GET /auth/users, /auth/me | — | список користувачів, свої права (+ session_kind) |
+| POST /auth/login | — | вхід: admin / логін+пароль профілю / ключ доступу (R12) |
+| POST /auth/users, DELETE /auth/users/{id} | owner | створення/видалення профілів (R12; ключ — в одній відповіді) |
+| GET /auth/keys, POST /auth/keys/revoke | owner | список ключів і ревокація одним кліком (R12) |
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан (+config+settings) |
@@ -239,7 +275,10 @@ erDiagram
 | GET /habits/proposals, POST …/{id}/accept {as_type}, POST …/{id}/reject | — | звича |
 | POST /habits/run-daily | — | форс-прогін AI-задач дня |
 | GET /savings, GET /reports/weekly | module:finance read | **ізольований модуль** |
-| GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | — | календар |
+| GET /calendar/grid?month=YYYY-MM | — | R7 місяць-грід: події всіх джерел + оверайди дня одним запитом |
+| POST /calendar/describe {description} | module:rules create_rule | R7 describe-first: опис → ШІ → RuleProposal(kind=calendar) (fallback — порожня заготовка) |
+| POST /calendar/manual {title} | module:rules create_rule | R7 ручна порожня заготовка (без LLM) |
+| GET /calendar/events, /calendar/proposals, POST …/{id}/accept, …/reject | мутації: module:rules create_rule | календар (.ics + user-події) |
 | GET /sim/time, POST /sim/speed, /sim/skip, /sim/generate_history, /sim/scenario/stay_home, /sim/scenario/leave_early | — | Time Machine |
 | WS /ws | — | snapshot + події дому |
 

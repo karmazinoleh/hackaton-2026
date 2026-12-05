@@ -92,7 +92,7 @@ function Shell() {
     { to: '/calendar', label: 'Calendar', icon: 'calendar' },
     { to: '/reports', label: 'Reports', icon: 'wallet', if: me?.permissions.finance },
     { to: '/access', label: 'Access', icon: 'user', if: me?.role === 'owner' },
-    { to: '/sim', label: 'Time', icon: 'clock' },
+    { to: '/sim', label: 'Time', icon: 'clock', if: me?.permissions.sim },
   ]
 
   return (
@@ -103,14 +103,16 @@ function Shell() {
           AMBIENT <span className="logo-ext">// SMART HOME</span>
         </h1>
         <span className="clock dim">{sim ? String(sim.now).slice(5, 16) : '…'}</span>
-        <span className="badge hide-sm">×{sim?.speed ?? '—'}</span>
+        {me?.permissions.sim && <span className="badge hide-sm">×{sim?.speed ?? '—'}</span>}
         <span className={`badge${totalW ? ' watts' : ''}`}
           title="Current net power draw of the whole home: the sum of all device loads minus any battery discharge.">
           <span className="form-text">load</span> {totalW != null ? Math.round(totalW) + ' W' : '— W'}
         </span>
-        <span className="badge hide-sm">
-          LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
-        </span>
+        {me?.permissions.sim && (
+          <span className="badge hide-sm">
+            LLM: {sim?.ai ? `${sim.ai.calls} calls` : '—'}
+          </span>
+        )}
         <button className="logout" title="Toggle theme"
           onClick={flipTheme}>
           {theme === 'dark'
@@ -124,11 +126,15 @@ function Shell() {
         <span className="dim">
           {me ? `${englishText(me.display_name)} (${englishRole(me.role)})` : '…'}
         </span>
-        <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
-          {(users ?? []).map((u: any) => (
-            <option key={u.id} value={u.id}>{englishText(u.display_name)}</option>
-          ))}
-        </select>
+        {/* R12: key-сесія прив'язана до профілю — селектор користувачів приховано,
+            а спроба attach на боці API все одно повертає 403 */}
+        {me?.session_kind !== 'key' && (
+          <select value={me?.id ?? ''} onChange={(e) => attachUser(Number(e.target.value))}>
+            {(users ?? []).map((u: any) => (
+              <option key={u.id} value={u.id}>{englishText(u.display_name)}</option>
+            ))}
+          </select>
+        )}
         <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 
@@ -169,10 +175,13 @@ function Shell() {
       </RouteBoundary>
 
       <div className="dev-tools">
-        dev: <a href="/playground">Planner sandbox</a> ·{' '}
-        <a href="/precheck">Pre-check demo</a> ·{' '}
-        <a href="/fridge-test">Fridge test</a> ·{' '}
-        <a href="/dev-devices">Devices console</a> ·{' '}
+        dev:{' '}
+        {me?.permissions.sim && <>
+          <a href="/playground">Planner sandbox</a> ·{' '}
+          <a href="/precheck">Pre-check demo</a> ·{' '}
+          <a href="/fridge-test">Fridge test</a> ·{' '}
+          <a href="/dev-devices">Devices console</a> ·{' '}
+        </>}
         <span>Session: {me ? englishText(me.display_name) : '…'}</span>
       </div>
     </div>

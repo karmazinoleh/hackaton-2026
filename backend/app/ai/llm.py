@@ -23,6 +23,15 @@ from pydantic import BaseModel, ValidationError
 
 from ..config import settings
 
+# Ціна рішення для Decision Trace Inspector (N2): tokens_est — оцінка
+# chars/4, тому і вартість оцінна. 142 токени ≈ $0.0002, як у картці демо.
+TOKENS_COST_USD_PER_1K = 0.0014
+
+
+def cost_of(tokens: int) -> float:
+    """Оцінна вартість виклику в $ за константою моделі (детерміновано)."""
+    return round(tokens / 1000.0 * TOKENS_COST_USD_PER_1K, 6)
+
 
 def _discover_base_url() -> str:
     if settings.opencode_base_url:
@@ -100,8 +109,9 @@ class LLMClient:
                 return cls.model_validate(_extract_json(text))
             except (ValidationError, ValueError) as e:
                 last_err = e
+                prev = str(_extract_json(text))[:400]
                 p = (prompt + "\n\nYOUR PREVIOUS RESPONSE WAS INVALID JSON: "
-                     f"{_extract_json(text)[:400]}\nERROR: {e}\n"
+                     f"{prev}\nERROR: {e}\n"
                      "Return ONLY corrected valid JSON, with no explanation.")
         raise last_err
 
@@ -114,18 +124,27 @@ class LLMClient:
 
     # ---------- арбітр (викликається з RulesEngine) ----------
     def arbiter_decide(self, rule_name: str, expected: dict, observed: dict,
-                       now: datetime):
+                       now: datetime, context: dict | None = None):
         from .schemas import ArbitrationDecision
+        extra = ""
+        if context:
+            extra = ("\nAdditional context:\n"
+                     + json.dumps(context, ensure_ascii=False))
         prompt = (
             "You are a smart home AI arbitrator. A rule was not executed automatically "
             "because the sensor state differs from its expected context.\n"
             f"Rule: {rule_name}\nExpected: {json.dumps(expected, ensure_ascii=False)}\n"
             f"Observed: {json.dumps(observed, ensure_ascii=False)}\n"
-            f"Time: {now}\nChoose one decision: execute (run anyway), skip (skip today), "
+            f"Time: {now}\n"
+            f"{extra}"
+            "Choose one decision: execute (run anyway), skip (skip today), "
             "delay (check later), or ask_user (ask the user with one-click options). "
-            "Give a brief reason in English.\n"
-            'Format: {"decision":"execute|skip|delay|ask_user","reason":"...","options":'
-            '[{"value":"execute","label":"..."}]}\nReturn JSON only.')
+            "In 'reasoning' explain in 1-3 sentences WHY you chose it, referring to "
+            "the concrete signals (sensors, time, calendar); 'reason' stays a short "
+            "summary.\n"
+            'Format: {"decision":"execute|skip|delay|ask_user","reason":"...",'
+            '"reasoning":"...","options":[{"value":"execute","label":"..."}]}\n'
+            "Return JSON only.")
         return self.generate_json(prompt, ArbitrationDecision)
 
 

@@ -29,6 +29,15 @@ ROLE_PRESETS: dict[str, list[tuple[str, list[str]]]] = {
     "guest": [
         ("room:5", ["read", "control"]),
     ],
+    # профіль «Typical User»: УСІ права дому, але БЕЗ фіч симуляції
+    # (issue #50) — перелік ресурсів замість маски '*', щоб не отримати
+    # module:sim; симуляція видається окремим грантом module:sim.
+    "full": [(f"room:{i}", ["*"]) for i in range(1, 6)] + [
+        ("module:rules", ["*"]),
+        ("module:finance", ["*"]),
+        ("module:moods", ["*"]),
+        ("module:ai", ["*"]),   # журнал рішень ШІ — теж «усі права» (не симуляція)
+    ],
 }
 
 

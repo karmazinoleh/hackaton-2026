@@ -161,7 +161,11 @@ def seed_all(db) -> None:
         oleg = User(id=1, name="oleg", display_name="Oleg", role="owner")
         alisa = User(id=2, name="alisa", display_name="Alice", role="member")
         mark = User(id=3, name="mark", display_name="Mark (Guest)", role="guest")
-        db.add_all([oleg, alisa, mark])
+        # issue #50: профіль з УСІМА правами, але БЕЗ фіч симуляції —
+        # повний вигляд інтерфейсу без демо-керування часом.
+        typical = User(id=4, name="typical", display_name="Typical User",
+                       role="full")
+        db.add_all([oleg, alisa, mark, typical])
         db.flush()
         # набори прав — спільні з API пресетами (E3): одне джерело правди.
         # Права настроїв для Аліси (tv/speaker/module:moods) — усередині
@@ -170,7 +174,9 @@ def seed_all(db) -> None:
         apply_preset(db, oleg, "owner")
         apply_preset(db, alisa, "member")
         apply_preset(db, mark, "guest")
+        apply_preset(db, typical, "full")
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
+        # Типовий користувач має все, КРІМ module:sim (Time Machine) — default deny
 
     # ---------- кімнати ----------
     # plan_rect — геометрія на сітці плану 16×12 (клітинки); 0,0 = лівий верх.
@@ -376,7 +382,71 @@ def seed_all(db) -> None:
                              starts_at=beer.replace(hour=9, minute=0) + timedelta(days=1),
                              ends_at=beer.replace(hour=10, minute=0) + timedelta(days=1),
                              source="mock"))
+        # R7: подія-ДІАПАЗОН для місяць-гріду (відпустка наступного тижня) +
+        # рекурентна побутова подія (кожна субота) — describe-first демо-сценарій
+        vac = (now + timedelta(days=7)).replace(hour=0, minute=0, second=0,
+                                                microsecond=0)
+        db.add(CalendarEvent(title="Vacation: cabin trip", starts_at=vac,
+                             ends_at=vac + timedelta(days=6), source="mock"))
+        days_to_sat = (5 - now.weekday()) % 7 or 7
+        sat = (now + timedelta(days=days_to_sat)).replace(
+            hour=14, minute=0, second=0, microsecond=0)
+        db.add(CalendarEvent(title="House cleaning", starts_at=sat,
+                             ends_at=sat + timedelta(hours=2), source="mock"))
     db.commit()
+
+    # ---------- calendar-оверайд (демо фічі calendar) ----------
+    # Дзеркало того, що створює accept_calendar при прийнятті пропозиції з
+    # календаря (api/insights.py): dynamic-правило origin=calendar з
+    # validity.date на дату події «Drinks with friends downtown» (о 14:00 —
+    # за 5 год до події, як у детерміністичній чернетці calendar/proposals.py).
+    # (після commit — session має autoflush=False, pending insert не видно)
+    drinks = db.query(CalendarEvent).filter(
+        CalendarEvent.title == "Drinks with friends downtown").first()
+    if drinks:
+        date_str = drinks.starts_at.date().isoformat()
+        rule_name = f"Out for the Evening {date_str} (Drinks with friends downtown)"
+        rule = db.query(Rule).filter(Rule.id == "rule_calendar_evening").first()
+        if not rule:
+            db.add(Rule(
+                id="rule_calendar_evening", name=rule_name,
+                type="dynamic", origin="calendar", created_by=1,
+                trigger={"kind": "time", "cron": "0 14 * * *"},
+                conditions=[],
+                actions=[
+                    {"device": "plug_tv", "action": "turn_off", "params": {}},
+                    {"device": "light_living", "action": "turn_off", "params": {}},
+                    {"device": "heater_living", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                    {"device": "boiler_bath", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                ],
+                context_guard=None, validity={"date": date_str}, priority=20,
+                explanation=("Calendar override: residents are out this evening — "
+                             "turn off non-essential devices.")))
+        else:
+            # Стара БД (переїзд без reset): правило ще не спрацювало, але
+            # вказує на минулу дату події -> оновлюємо validity на актуальну.
+            from .models import RuleExecution
+            fired = db.query(RuleExecution).filter(
+                RuleExecution.rule_id == rule.id).first()
+            if not fired and (rule.validity or {}).get("date") != date_str:
+                rule.validity = {"date": date_str}
+                rule.name = rule_name
+    db.commit()
+
+
+def ensure_r12_columns(engine) -> None:
+    """R12: додати нові колонки users у СТАРІ демо-БД (create_all не додає
+    колонки до існуючих таблиць). Ідемпотентно — дивиться PRAGMA table_info."""
+    from sqlalchemy import text
+    from .models import User
+    wanted = {"login": "VARCHAR(64)", "password_hash": "VARCHAR(256)"}
+    with engine.begin() as conn:
+        existing = [row[1] for row in conn.execute(text("PRAGMA table_info(users)"))]
+        for col, ddl in wanted.items():
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
 
 
 def localize_legacy_demo_data(db) -> None:

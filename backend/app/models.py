@@ -20,6 +20,25 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(64))
     display_name: Mapped[str] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(16), default="member")  # owner | member | guest
+    # R12: профіль може мати власний логін для входу паролем (у сид-юзерів — None,
+    # вони «підключаються» з admin-сесії через attach, як і раніше).
+    login: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+
+class AccessKey(Base):
+    """R12: унікальний ключ доступу до профілю (вхід без пароля і без логіна).
+
+    У БД зберігається ЛИШЕ хеш — сам ключ показують власнику один раз при
+    створенні ( або ротації ). key_hint — останні 4 символи для списку в UI.
+    """
+    __tablename__ = "access_keys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    key_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    key_hint: Mapped[str] = mapped_column(String(8), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Permission(Base):
@@ -172,6 +191,12 @@ class ArbitrationRequest(Base):
     reason: Mapped[str] = mapped_column(String(512), default="")
     decided_by: Mapped[str] = mapped_column(String(16), default="ai")  # ai | user | fallback
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | resolved
+    # Decision Trace Inspector (N2): reasoning пишеться і на fallback
+    # (детермінований текст), inputs — снапшот сигналів на момент арбітражу
+    # (правило, сенсори зі свіжістю, календар дня); cost_usd — оцінна вартість.
+    reasoning: Mapped[str] = mapped_column(String(2048), default="")
+    inputs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # R15: скільки estimated-токенів коштувало це рішення (дельта llm.tokens_est;
     # fallback/пре-чек без LLM = 0)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -293,6 +318,10 @@ class RuleProposal(Base):
     operations: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|accepted|rejected
     tokens: Mapped[int] = mapped_column(Integer, default=0)  # R15: токени ходу чату-джерела (0: атрибуція на ході)
+    # R7 календар: чернетка події, з якої створена пропозиція ({"event": {
+    #   "title": ..., "date"/"date_from"/"date_to": "YYYY-MM-DD", "time": "HH:MM"}}).
+    # CalendarEvent(source='user') створюється лише при accept пропозиції.
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class CalendarEvent(Base):
@@ -301,7 +330,7 @@ class CalendarEvent(Base):
     title: Mapped[str] = mapped_column(String(256))
     starts_at: Mapped[datetime] = mapped_column(DateTime)
     ends_at: Mapped[datetime] = mapped_column(DateTime)
-    source: Mapped[str] = mapped_column(String(16), default="ics")  # ics | mock
+    source: Mapped[str] = mapped_column(String(16), default="ics")  # ics | mock | user
 
 
 class CalendarProposal(Base):

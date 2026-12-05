@@ -4,22 +4,40 @@ import { api, MeDto, roomEn } from '../api/client'
 import { Pix } from '../pix'
 import { englishError, englishRole, englishText } from '../i18n'
 
-// ── ДОСТУП (E3) ───────────────────────────────────────────────────
+// ── ДОСТУП (E3 + R12) ─────────────────────────────────────────────
 // Матриця прав для Owner: чекбокси grantів (PATCH /auth/permissions)
 // і пресети ролей (POST /auth/preset) — дія без рестарту, перевіряється
 // одразу в API і чаті. Default deny; '*'-рядок Owner — недоторканний.
+// R12: створення ПРОФІЛІВ (імʼя + пресет, опційний пароль) — разом із
+// профілем генерується унікальний КЛЮЧ доступу, який показується ОДИН
+// РАЗ (потім у БД лише хеш) + список ключів із ревокацією одним кліком.
 
 type MatrixUser = {
   id: number; display_name: string; role: string
   grants: { resource: string; actions: string[] }[]
 }
 
+type KeyRow = {
+  id: number; user_id: number; user: string; role: string
+  key_hint: string; created_at: string | null; revoked_at: string | null
+  active_sessions: number
+}
+
 export default function Access() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const { data: mx, refetch } = useQuery<any>({ queryKey: ['matrix'], queryFn: () => api.get('/auth/matrix') })
+  const { data: keyList, refetch: refetchKeys } = useQuery<any>({ queryKey: ['keys'], queryFn: () => api.get('/auth/keys') })
   const [note, setNote] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // R12: форма створення профілю
+  const [createOpen, setCreateOpen] = useState(false)
+  const [pName, setPName] = useState('')
+  const [pRole, setPRole] = useState('guest')
+  const [pPassword, setPPassword] = useState('')
+  const [issuedKey, setIssuedKey] = useState<{ name: string; key: string } | null>(null)
+  const [copied, setCopied] = useState(false)
 
   if (me && me.role !== 'owner') return (
     <div>
@@ -70,13 +88,155 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
     } finally { setBusy(false) }
   }
 
+  const deleteProfile = async (u: MatrixUser) => {
+    if (!window.confirm(`Delete profile “${englishText(u.display_name)}”? Its sessions and access keys die with it.`)) return
+    setBusy(true); setNote(null); setErr(null)
+    try {
+      await api.del(`/auth/users/${u.id}`)
+      setNote(`✓ Profile “${englishText(u.display_name)}” deleted (sessions closed).`)
+      refetch(); refetchKeys()
+    } catch (e: any) {
+      setErr('✗ ' + englishError(e?.data?.detail ?? e?.message, 'Unable to delete this profile.'))
+    } finally { setBusy(false) }
+  }
+
+  const createProfile = async () => {
+    setBusy(true); setNote(null); setErr(null); setCopied(false)
+    try {
+      const d: any = await api.post('/auth/users', {
+        display_name: pName.trim(),
+        role: pRole,
+        ...(pPassword ? { password: pPassword } : {}),
+      })
+      // Ключ видно ОДИН РАЗ — далі в БД лише хеш (ревокація з Access).
+      setIssuedKey({ name: d.user.display_name, key: d.access_key })
+      setPName(''); setPRole('guest'); setPPassword(''); setCreateOpen(false)
+      refetch(); refetchKeys()
+    } catch (e: any) {
+      setErr('✗ ' + englishError(e?.data?.errors?.join('; ')
+        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
+        'Unable to create this profile.'))
+    } finally { setBusy(false) }
+  }
+
+  const revokeKey = async (k: KeyRow) => {
+    setBusy(true); setNote(null); setErr(null)
+    try {
+      const r: any = await api.post('/auth/keys/revoke', { key_id: k.id })
+      setNote(`✓ Access key of “${englishText(k.user)}” revoked (${r.sessions_closed} session${r.sessions_closed === 1 ? '' : 's'} closed).`)
+      refetchKeys()
+    } catch (e: any) {
+      setErr('✗ ' + englishError(e?.data?.detail ?? e?.message, 'Unable to revoke this key.'))
+    } finally { setBusy(false) }
+  }
+
   const grantOf = (u: MatrixUser, resource: string): string[] =>
     u.grants.find((g) => g.resource === resource)?.actions ?? []
   const starRow = (u: MatrixUser) => u.grants.find((g) => g.resource === '*')
 
   return (
     <div>
-      <div className="sec-title">══════ <b>PERMISSIONS MATRIX</b> ══════
+      <div className="sec-title">══════ <b>CREATE PROFILE</b> ══════
+        <span style={{ float: 'right' }}>
+          {!createOpen && (
+            <button className="btn tiny" disabled={busy}
+              onClick={() => { setCreateOpen(true); setNote(null); setErr(null) }}>
+              + New profile
+            </button>)}
+        </span>
+      </div>
+
+      {createOpen && (
+        <div className="card" style={{ margin: '10px 0', padding: 12 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input placeholder="Profile name (e.g. “Flower waterer”)"
+              value={pName} onChange={(e) => setPName(e.target.value)}
+              style={{ minWidth: 220 }} />
+            <select value={pRole} onChange={(e) => setPRole(e.target.value)}>
+              {(mx?.presets ?? []).map((p: string) => (
+                <option key={p} value={p}>{englishRole(p)}</option>))}
+            </select>
+            <input placeholder="Password (optional)" type="password"
+              value={pPassword} onChange={(e) => setPPassword(e.target.value)}
+              autoComplete="new-password" style={{ minWidth: 180 }} />
+            <button className="btn tiny" disabled={busy || !pName.trim()}
+              onClick={createProfile}>
+              {busy ? 'Creating…' : 'Create'}
+            </button>
+            <button className="btn ghost tiny" disabled={busy} onClick={() => setCreateOpen(false)}>
+              Cancel
+            </button>
+          </div>
+          <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>
+            A unique access key is generated with the profile and shown once — share it
+            instead of the password, or use both. Grants start from the preset and can be
+            fine-tuned in the matrix below.
+          </div>
+        </div>
+      )}
+
+      {/* Ключ ОДИН РАЗ: поки модалку не закрито — скопіювати й передати людині */}
+      {issuedKey && (
+        <div className="card" style={{ margin: '10px 0', padding: 12, borderColor: 'var(--ok, var(--txt))' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Pix name="user" state="on" size={16} />
+            <b>KEY ISSUED — {englishText(issuedKey.name)}</b>
+          </div>
+          <div className="dim" style={{ fontSize: 12, margin: '6px 0' }}>
+            This key is shown only once. Copy it now and share it with this person —
+            they paste it on the login page to enter their own profile directly.
+          </div>
+          <code className="tag origin" style={{ fontSize: 14, wordBreak: 'break-all' }}>
+            {issuedKey.key}
+          </code>
+          <div className="row" style={{ gap: 8, marginTop: 8 }}>
+            <button className="btn tiny" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(issuedKey.key)
+                setCopied(true)
+              } catch { setCopied(false) }
+            }}>
+              {copied ? '✓ Copied' : 'Copy key'}
+            </button>
+            <button className="btn ghost tiny" onClick={() => setIssuedKey(null)}>
+              I saved it — close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Список ключів доступу: ревокація одним кліком */}
+      <div className="sec-title" style={{ marginTop: 6 }}>══════ <b>ACCESS KEYS</b> ══════</div>
+      <div className="tbl"><table className="mx-table">
+        <thead>
+          <tr><th>Profile</th><th>Role</th><th>Key</th><th>Created</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+          {(keyList?.keys ?? []).map((k: KeyRow) => (
+            <tr key={k.id}>
+              <td>{englishText(k.user)}</td>
+              <td><span className="tag">{englishRole(k.role)}</span></td>
+              <td><code>…{k.key_hint}</code></td>
+              <td className="dim">{(k.created_at ?? '').slice(0, 16).replace('T', ' ')}</td>
+              <td>
+                {k.revoked_at
+                  ? <span className="tag" style={{ color: 'var(--dim)' }}>REVOKED</span>
+                  : <span className="tag mandatory">ACTIVE{k.active_sessions > 0 ? ` · ${k.active_sessions} live` : ''}</span>}
+              </td>
+              <td>
+                {!k.revoked_at && (
+                  <button className="btn ghost tiny" disabled={busy} onClick={() => revokeKey(k)}>
+                    Revoke
+                  </button>)}
+              </td>
+            </tr>
+          ))}
+          {(keyList?.keys ?? []).length === 0 && (
+            <tr><td colSpan={6} className="dim">No access keys yet — create a profile above.</td></tr>)}
+        </tbody>
+      </table></div>
+
+      <div className="sec-title" style={{ marginTop: 14 }}>══════ <b>PERMISSIONS MATRIX</b> ══════
         <span style={{ float: 'right' }}>default deny · three checks (API/validator/chat)</span>
       </div>
 
@@ -96,6 +256,12 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
             <span className={`tag ${u.role === 'owner' ? 'mandatory' : u.role === 'member' ? 'origin' : ''}`}>
               {englishRole(u.role)}
             </span>
+            {u.role !== 'owner' && (
+              <button className="btn ghost tiny" disabled={busy}
+                title="Delete this profile (sessions and keys die with it)"
+                onClick={() => deleteProfile(u)}>
+                ✕ delete
+              </button>)}
             <span className="spacer" />
             <span className="dim" style={{ fontSize: 12 }}>Presets:</span>
             {(mx?.presets ?? []).filter((p: string) => p !== u.role).map((p: string) => (
@@ -143,13 +309,13 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
       ))}
 
       <div className="rp-block" style={{ marginTop: 14 }}>
-        <h3>RBAC DEMO SCENARIO</h3>
+        <h3>R12 DEMO SCENARIO</h3>
         <div className="dim" style={{ fontSize: 13, lineHeight: 1.7 }}>
-          1) Remove “control” from Alice’s Hallway access → door and meter controls
-          disappear on the Devices page and Chat correctly denies access.<br />
-          2) Grant Alice “read” on module:finance → the Reports page becomes available.<br />
-          3) Restore the Member preset → revert all grants with one click.<br />
-          4) Mark (Guest) tries “unlock the door” in Chat → the backend rejects the request.
+          1) Create a Guest profile (e.g. “Flower waterer”) → copy the access key from the one-time card.<br />
+          2) Sign out → login page → “Access key” → paste the key → you are in that profile directly,
+          the account selector is hidden and /auth/attach returns 403.<br />
+          3) In this profile: /savings → 403, other people&apos;s devices → 403 (parity with Mark).<br />
+          4) Back as Owner → ACCESS KEYS → “Revoke” → that session dies on the spot; the key can no longer log in.
         </div>
       </div>
     </div>

@@ -24,6 +24,9 @@
   /* pixel-terminal typography */
   --font-terminal: "VT323", ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
   --font-pixel: "Press Start 2P", "Courier New", monospace;
+
+  /* issue #49: масштаб дрібного тексту «hot water ready-by» (модалка пропозиції + heat-hint редактора правил) */
+  --hw-scale: 1.5;
 }
 
 * { box-sizing: border-box; }
@@ -60,6 +63,11 @@
 [data-theme="light"] .plan-room:hover rect.room-body { fill: #dcd6bd; }
 [data-theme="light"] .pg-error { background: #f5e0e0; border-color: #d8a3a3; }
 [data-theme="light"] .devcard-err { color: var(--red); }
+
+/* A4/#48: color-scheme керує нативними контролами (іконки календаря/годинника
+   в date/time-інпутах, скролбари, select) — інакше вони чорні на темній темі. */
+html, html[data-theme="dark"] { color-scheme: dark; }
+html[data-theme="light"] { color-scheme: light; }
 
 html { background: var(--bg); }
 body {
@@ -108,7 +116,8 @@ a:hover { color: var(--green); }
 /* ── картки/кнопки/поля (спільна база) ───────────────────────── */
 .card { background: var(--card); border: 2px solid var(--line); padding: 12px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-select, input[type="text"], input[type="number"], input[type="password"], input[type="time"] {
+select, input[type="text"], input:not([type]), input[type="number"],
+input[type="password"], input[type="time"] {
   background: var(--bg-2); color: var(--text); border: 2px solid var(--line);
   padding: 5px 8px; font-family: inherit; font-size: 13px; border-radius: 0; }
 select:focus, input:focus { outline: none; border-color: var(--blue); }
@@ -124,6 +133,8 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .btn.ghost { background: var(--bg-2); color: var(--text); border-color: var(--line); }
 /* активний перемикач (READY-BY): синя заливка */
 .btn.is-active { background: var(--blue); color: #fff; border-color: var(--blue); }
+/* issue #49: кнопка READY-BY — дрібний текст блоку у 1.5× */
+.btn.readyby { font-size: calc(12.5px * var(--hw-scale)); padding: 5px 12px; }
 .btn:disabled, button:disabled { opacity: 0.45; cursor: default; }
 .logout { background: none; color: var(--dim); border: 2px solid var(--line);
   padding: 4px 10px; cursor: pointer; font-size: 13px; font-family: inherit; border-radius: 0; }
@@ -173,7 +184,9 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .act-btn.sensitive { border-color: var(--amber); color: var(--amber); }
 .act-btn.no-perm { opacity: 0.4; }
 .target-in { width: 58px; }
-.heat-hint { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.heat-hint { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px;
+  font-size: calc(12.5px * var(--hw-scale)); }
+.heat-hint .dim { font-size: inherit; }
 
 /* ── Home-хаб ────────────────────────────────────────────────── */
 .home-hero { margin: 26px 0 18px; }
@@ -465,3 +478,34 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .badge.okb { background: #10331f; color: var(--green); }
 .badge.warnb { background: #2b230f; color: var(--amber); }
 .badge.badb { background: #2b1114; color: var(--red); }
+
+/* ════════════════════════════════════════════════════════════════
+   E2 ProposalModal (Chat): стилі модалки пропозиції.
+   Відновлено після pixel-terminal rewrite (блок загубився на main —
+   Chat.tsx досі посилається на ці класи) + issue #49: дрібний
+   monospace-текст блоку «hot water ready-by» у 1.5× (--hw-scale).
+   ════════════════════════════════════════════════════════════════ */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+  display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal { background: var(--bg-2); border: 2px solid var(--line);
+  padding: 18px 20px; width: min(560px, 92vw);
+  max-height: 86vh; overflow-y: auto; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5); }
+.modal-head b { font-size: 16px; }
+.modal-head .dim { margin-top: 4px; font-size: 13.5px; }
+.ops { margin: 14px 0; display: flex; flex-direction: column; gap: 8px; }
+.op { border: 1px solid var(--line); padding: 8px 10px; font-size: 13.5px; }
+.op-title { font-size: 14px; }
+.op-note { margin-top: 4px; font-size: calc(12.5px * var(--hw-scale)); }
+.op-edit { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.op-edit label { color: var(--text); font-size: 13px; display: flex; gap: 8px;
+  align-items: center; }
+.op-warn { color: var(--amber); font-size: 12.5px; }
+.days { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip.on { border-color: var(--blue); color: var(--text); background: #1c2b47; }
+.modal-actions { display: flex; gap: 8px; margin-top: 6px; }
+.op-outcome { font-size: calc(15px * var(--hw-scale)); }
+.op-outcome b { color: var(--green); }
+/* issue #49: чіп «🔥 Heat to …°C» — у 1.5× */
+.op .chip.on { font-size: calc(12.5px * var(--hw-scale)); }
+.btn.tiny { padding: 3px 10px; font-size: 12.5px; }
+.op-details { margin-top: 8px; }
