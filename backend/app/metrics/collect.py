@@ -53,15 +53,31 @@ def weekly_report(db: Session, now: datetime) -> dict:
         c, p = cur_dev.get(dev, 0.0), prev_dev.get(dev, 0.0)
         if c + p == 0:
             continue
-        delta = round(((c - p) / p) * 100, 1) if p > 0 else (100.0 if c > 0 else 0.0)
+        if p > 0:
+            delta: float | None = round(((c - p) / p) * 100, 1)
+        elif c > 0:
+            delta = None  # минулого тижня даних немає — дельта не має сенсу
+        else:
+            delta = 0.0
         behavior.append({"device": dev, "this_week_kwh": round(c, 2),
                          "prev_week_kwh": round(p, 2), "delta_pct": delta})
-    behavior.sort(key=lambda x: abs(x["delta_pct"]), reverse=True)
+    behavior.sort(key=lambda x: abs(x["delta_pct"] or 0), reverse=True)
 
     forgotten = []
     for d in db.query(DailySummary).filter(DailySummary.date >= start.date().isoformat()).all():
         for f in (d.digest or {}).get("forgotten_devices", []):
             forgotten.append({"date": d.date, **f})
+
+    # по-денний розріз для бар-графіків у Reports: kWh/вартість факту
+    # + те, що оптимізатор заощадив саме цього дня (baseline дня = факт + saved)
+    days = []
+    for i in range(7):
+        d0 = start + timedelta(days=i)
+        d1 = d0 + timedelta(days=1)
+        tot = daily_totals(db, d0, d1)
+        saved_day = round(sum(s.saved_pln for s in savings if d0 <= s.ts < d1), 2)
+        days.append({"date": d0.date().isoformat(), "kwh": tot["kwh"],
+                     "cost_pln": tot["cost_pln"], "saved_pln": saved_day})
 
     return {
         "period": {"from": start.date().isoformat(), "to": end.date().isoformat()},
@@ -71,4 +87,5 @@ def weekly_report(db: Session, now: datetime) -> dict:
                             "why": s.explanation} for s in savings],
         "behavior": behavior[:8], "forgotten_devices": forgotten,
         "week_over_week": {"kwh_prev": prev_week["kwh"], "kwh_now": actual["kwh"]},
+        "days": days,
     }

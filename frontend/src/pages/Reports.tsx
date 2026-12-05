@@ -83,8 +83,12 @@ export default function Reports() {
             {w?.week_over_week?.kwh_prev ?? 0} → {w?.week_over_week?.kwh_now ?? 0} kWh
           </span>
         </div>
+        {(w?.days ?? []).length > 0 && (
+          <DayBars days={w.days} />
+        )}
         {(w?.behavior ?? []).length > 0 && (<>
           <div className="sub-h" style={{ margin: '12px 0 4px' }}>DEVICE USAGE</div>
+          <DevBars rows={w.behavior} />
           <table className="rp-table">
             <thead><tr><th>Device</th><th>This week</th><th>Last week</th><th>Δ</th></tr></thead>
             <tbody>
@@ -93,8 +97,10 @@ export default function Reports() {
                   <td>{englishText(r.device)}</td>
                   <td>{r.this_week_kwh} kWh</td>
                   <td>{r.prev_week_kwh || '—'}</td>
-                  <td style={{ color: r.delta_pct > 0 ? 'var(--red)' : 'var(--green)' }}>
-                    {r.delta_pct > 0 ? '▲' : '▼'} {Math.abs(r.delta_pct)}%
+                  <td style={r.delta_pct == null ? undefined : {
+                    color: r.delta_pct > 0 ? 'var(--red)' : 'var(--green)' }}>
+                    {r.delta_pct == null ? '—'
+                      : `${r.delta_pct > 0 ? '▲' : '▼'} ${Math.abs(r.delta_pct)}%`}
                   </td>
                 </tr>))}
             </tbody>
@@ -120,6 +126,7 @@ export default function Reports() {
             {b.sanity.current_plan_energy_cost_pln} PLN (Δ {b.sanity.diff_pln})
           </div>
         )}
+        {(b?.ranking ?? []).length > 0 && <BenchBars rows={b.ranking} />}
         <table className="rp-table">
           <thead><tr>
             <th>Plan</th><th>Provider</th><th>Energy</th><th>Monthly fee</th>
@@ -176,5 +183,126 @@ function PxBar({ v, v2 }: { v?: number; v2?: number }) {
       {Array.from({ length: cells(v2) }, (_, i) =>
         <i key={'b' + i} className={((v2 ?? 0) <= (v ?? 0)) ? 'f' : 'f neg'} />)}
     </span>
+  )
+}
+
+// ── SVG-графіки (стиль playground: pg-curve, CSS-змінні, viewBox) ─────
+
+type DayDto = { date: string; kwh: number; cost_pln: number; saved_pln: number }
+
+/** 7 денних барів: сірий верх = baseline «без системи» (факт + заощадження
+ * оптимізатора), акцентний низ = факт. Довжина бари — вартість, PLN. */
+function DayBars({ days }: { days: DayDto[] }) {
+  const W = 960, H = 130, AXIS = 96
+  const max = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
+  const bw = 64, gap = (W - days.length * bw) / (days.length + 1)
+  const x = (i: number) => gap + i * (bw + gap)
+  const h = (v: number) => (v / max) * 72
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div className="rp-row dim" style={{ fontSize: 11 }}>
+        <span><span style={{ color: 'var(--accent)' }}>■</span> actual cost</span>
+        <span><span style={{ color: 'var(--green)' }}>■</span> saved by optimizer
+          (bar = baseline without the system)</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
+        {days.map((d, i) => {
+          const hAct = h(d.cost_pln), hSav = h(d.saved_pln)
+          const noData = d.kwh === 0 && d.cost_pln === 0 && d.saved_pln === 0
+          return (
+            <g key={d.date}>
+              <rect x={x(i)} y={AXIS - hAct - hSav} width={bw} height={hSav}
+                    fill="var(--green)" opacity={0.85} />
+              <rect x={x(i)} y={AXIS - hAct} width={bw} height={hAct}
+                    fill="var(--accent)" opacity={0.8} />
+              <line x1={x(i)} x2={x(i) + bw} y1={AXIS} y2={AXIS}
+                    stroke="var(--line)" strokeWidth={1} />
+              {noData
+                ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={10} textAnchor="middle"
+                        fill="var(--dim)">—</text>
+                : <text x={x(i) + bw / 2} y={AXIS - hAct - hSav - 4} fontSize={10}
+                        textAnchor="middle" fill="var(--text)">{d.cost_pln.toFixed(0)} PLN</text>}
+              <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={10} textAnchor="middle"
+                    fill="var(--dim)">{d.date.slice(5)} · {d.kwh.toFixed(1)} kWh</text>
+            </g>
+          )
+        })}
+      </svg>
+    </div>
+  )
+}
+
+type BehDto = { device: string; this_week_kwh: number; prev_week_kwh: number; delta_pct: number | null }
+
+/** Горизонтальні бари «цього тижня vs минулого» по девайсах.
+ * Немає даних минулого тижня → без дельти (bar нейтральний). */
+function DevBars({ rows }: { rows: BehDto[] }) {
+  const W = 960, ROW = 34, LABEL = 190, PAD = 8
+  const H = rows.length * ROW + PAD
+  const max = Math.max(...rows.map((r) => Math.max(r.this_week_kwh, r.prev_week_kwh)), 0.01)
+  const w = (v: number) => (v / max) * (W - LABEL - 110)
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 4 }}>
+      {rows.map((r, i) => {
+        const y = i * ROW + 4
+        const hasPrev = r.prev_week_kwh > 0
+        const grows = r.this_week_kwh <= r.prev_week_kwh
+        const barColor = hasPrev ? (grows ? 'var(--green)' : 'var(--red)') : 'var(--accent)'
+        return (
+          <g key={r.device}>
+            <text x={0} y={y + 9} fontSize={11} fill="var(--text)">{englishText(r.device)}</text>
+            {hasPrev && (
+              <g>
+                <rect x={LABEL} y={y} width={Math.max(w(r.prev_week_kwh), 1)} height={7}
+                      fill="var(--bg-2)" stroke="var(--line)" strokeWidth={1} />
+                <text x={LABEL + w(r.prev_week_kwh) + 6} y={y + 7} fontSize={9}
+                      fill="var(--dim)">{r.prev_week_kwh.toFixed(1)}</text>
+              </g>
+            )}
+            <rect x={LABEL} y={y + 10} width={Math.max(w(r.this_week_kwh), 1)} height={7}
+                  fill={barColor} opacity={0.9} />
+            <text x={LABEL + w(r.this_week_kwh) + 6} y={y + 17} fontSize={9} fill="var(--dim)">
+              {r.this_week_kwh.toFixed(1)} kWh
+            </text>
+            {r.delta_pct != null && (
+              <text x={W - 40} y={y + 14} fontSize={11} textAnchor="end"
+                    fill={grows ? 'var(--green)' : 'var(--red)'}>
+                {grows ? '▼' : '▲'} {Math.abs(r.delta_pct)}%
+              </text>
+            )}
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+type RankDto = { plan_id: number; name: string; cost_pln: number; is_current: boolean }
+
+/** Бенчмарк планів: горизонтальні бари загальної вартості, поточний план зелений. */
+function BenchBars({ rows }: { rows: RankDto[] }) {
+  const W = 960, ROW = 26, LABEL = 170
+  const H = rows.length * ROW + 6
+  const max = Math.max(...rows.map((r) => r.cost_pln), 0.01)
+  const w = (v: number) => Math.max((v / max) * (W - LABEL - 90), 1)
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
+      {rows.map((r, i) => {
+        const y = i * ROW + 4
+        return (
+          <g key={r.plan_id}>
+            <text x={0} y={y + 8} fontSize={11} fill={r.is_current ? 'var(--green)' : 'var(--text)'}>
+              {englishText(r.name)}{r.is_current ? ' ●' : ''}
+            </text>
+            <rect x={LABEL} y={y} width={w(r.cost_pln)} height={12}
+                  fill={r.is_current ? 'var(--green)' : 'var(--bg-2)'}
+                  opacity={r.is_current ? 0.85 : 1}
+                  stroke="var(--line)" strokeWidth={1} />
+            <text x={LABEL + w(r.cost_pln) + 6} y={y + 10} fontSize={10}
+                  fill={r.is_current ? 'var(--green)' : 'var(--dim)'}>{r.cost_pln} PLN</text>
+          </g>
+        )
+      })}
+    </svg>
   )
 }
