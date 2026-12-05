@@ -37,8 +37,10 @@ def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> Cal
                    "You may be away this evening. Turn off non-essential devices and "
                    "shift boiler heating to the off-peak period at 23:00?")
     draft["actions"] = fill_action_defaults(db, draft.get("actions", []))
+    tokens = 0
     if llm and llm.available:
         try:
+            before = llm.tokens_est
             out: CalendarProposalOut = llm.generate_json(
                 f"Calendar event: “{event.title}” at {event.starts_at}. The residents "
                 "will be away this evening. Write a brief (1–2 sentence) proposal to "
@@ -48,9 +50,11 @@ def build_proposal(db: Session, llm, now: datetime, event: CalendarEvent) -> Cal
                 + str({k: draft[k] for k in ("name", "type", "trigger", "actions")})
                 + "\nReturn JSON only.", CalendarProposalOut)
             explanation = out.explanation
+            tokens = llm.tokens_est - before   # R15: ціна пояснення
         except Exception:
             pass
-    p = CalendarProposal(event_id=event.id, explanation=explanation, proposed_rule=draft)
+    p = CalendarProposal(event_id=event.id, explanation=explanation,
+                         proposed_rule=draft, created=now, tokens=tokens)
     db.add(p)
     db.commit()
     return p

@@ -5,8 +5,8 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Mood, Permission,
-                     ProviderPlan, Room, Rule, Tariff, User)
+from .models import (Base, CalendarEvent, Device, FridgeInventory, FoodItem, Home,
+                     Mood, Permission, ProviderPlan, Room, Rule, Tariff, User)
 
 
 # ---------- Економіка (E1): демо-плани постачання ----------
@@ -62,6 +62,13 @@ def seed_economy(db) -> None:
                             slots=p["slots"],
                             is_current=p.get("is_current", False)))
     db.commit()
+
+
+def seed_food(db) -> None:
+    """Ідемпотентно: каталог продуктів для QR-сканера холодильника.
+    Викликається з lifespan навіть на існуючій БД (сирець — app/fridge.py)."""
+    from .fridge import seed_food as _seed_food
+    _seed_food(db)
 
 
 def seed_moods(db) -> None:
@@ -158,7 +165,7 @@ def seed_all(db) -> None:
         db.flush()
         # набори прав — спільні з API пресетами (E3): одне джерело правди.
         # Права настроїв для Аліси (tv/speaker/module:moods) — усередині
-        # пресета "member" (див. security/presets.py).
+        # пресета "member" (див. security/presets.py), як і холодильник (A6).
         from .security.presets import apply_preset
         apply_preset(db, oleg, "owner")
         apply_preset(db, alisa, "member")
@@ -194,20 +201,27 @@ def seed_all(db) -> None:
         "water_meter_main": {"x": 9, "y": 1}, "battery_home": {"x": 11, "y": 1},
         # кухня
         "light_kitchen": {"x": 1, "y": 1}, "coffee_kitchen": {"x": 2, "y": 1},
-        "plug_kettle": {"x": 2, "y": 2},
+        "plug_kettle": {"x": 2, "y": 2}, "fridge_kitchen": {"x": 1, "y": 3},
         # ванна
         "boiler_bath": {"x": 1, "y": 1}, "washer_bath": {"x": 2, "y": 1},
         "light_bathroom": {"x": 1, "y": 2}, "temp_bath": {"x": 2, "y": 2},
-        "window_bath": {"x": 3, "y": 2},
+        "window_bath": {"x": 3, "y": 2}, "floor_bath": {"x": 4, "y": 2},
         # вітальня
         "light_living": {"x": 2, "y": 2}, "garland_living": {"x": 3, "y": 1},
         "speaker_living": {"x": 5, "y": 1}, "tv_living": {"x": 5, "y": 3},
         "plug_tv": {"x": 6, "y": 3}, "heater_living": {"x": 1, "y": 4},
         "motion_living": {"x": 4, "y": 4}, "temp_living": {"x": 2, "y": 5},
         "window_living": {"x": 6, "y": 5},
+        "ac_living": {"x": 1, "y": 1}, "curtain_living": {"x": 3, "y": 3},
+        "vacuum_living": {"x": 4, "y": 2},
         # спальня
         "light_bedroom": {"x": 2, "y": 2}, "temp_bedroom": {"x": 3, "y": 2},
-        "window_bedroom": {"x": 5, "y": 2},
+        "window_bedroom": {"x": 5, "y": 2}, "thermostat_bed": {"x": 4, "y": 2},
+        "humidifier_bed": {"x": 1, "y": 3}, "humidity_bed": {"x": 6, "y": 2},
+        "co2_bed": {"x": 6, "y": 3},
+        # A3-типи: кухня і хол (розширюваність плагін-архітектури)
+        "kettle_kitchen": {"x": 3, "y": 1}, "dishwasher_kitchen": {"x": 3, "y": 2},
+        "garage_hall": {"x": 13, "y": 1},
     }
 
     def add_device(dev_id: str, room_key: str, dtype: str, name: str,
@@ -251,6 +265,43 @@ def seed_all(db) -> None:
     add_device("light_bedroom", "bed", "light", "Bedroom Light")
     add_device("temp_bedroom", "bed", "temp_sensor", "Bedroom Temperature")
     add_device("window_bedroom", "bed", "window_sensor", "Bedroom Window")
+
+    # ---------- A3: нові типи (демо розширюваності плагін-архітектури) ----------
+    add_device("thermostat_bed", "bed", "thermostat", "Термостат (спальня)")
+    add_device("ac_living", "living", "ac", "Кондиціонер (вітальня)")
+    add_device("floor_bath", "bath", "floor_heating", "Тепла підлога (ванна)")
+    add_device("kettle_kitchen", "kitchen", "kettle", "Чайник")
+    add_device("vacuum_living", "living", "robot_vacuum", "Робот-пилосос")
+    add_device("humidifier_bed", "bed", "humidifier", "Зволожувач (спальня)")
+    add_device("dishwasher_kitchen", "kitchen", "dishwasher", "Посудомийка")
+    add_device("curtain_living", "living", "curtain", "Штори (вітальня)")
+    add_device("garage_hall", "hall", "garage_door", "Гаражні двері")
+    add_device("humidity_bed", "bed", "humidity_sensor", "Вологість (спальня)")
+    add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (спальня)")
+
+    # ---------- A6: розумний холодильник ----------
+    add_device("fridge_kitchen", "kitchen", "smart_fridge", "Розумний холодильник")
+
+    # стартовий інвентар: частина вже «полежала» — для демо термінів/AI-кухаря
+    if db.query(FridgeInventory).count() == 0:
+        seed_food(db)   # каталог потрібен одразу (терміни рахуються від сіду)
+        now = datetime.now()
+        # (код, днів тому поклали, qty)
+        for code, age_days, qty in [
+            ("smarthome:food:eggs", 1, 6), ("smarthome:food:milk", 1, 2),
+            ("smarthome:food:cheese", 3, 1), ("smarthome:food:yogurt", 2, 3),
+            ("smarthome:food:berries", 2, 1),          # термін мине за ~1 день!
+            ("smarthome:food:chicken", 0, 2),          # м'ясо: 3 доби
+            ("smarthome:food:tomato", 1, 4), ("smarthome:food:bread", 1, 1),
+            ("smarthome:food:pasta", 1, 1), ("smarthome:food:oatmeal", 10, 1),
+        ]:
+            food = db.query(FoodItem).get(code)
+            if not food:
+                continue
+            added = now - timedelta(days=age_days)
+            db.add(FridgeInventory(device_id="fridge_kitchen", food_code=code,
+                                   qty=qty, added_at=added, status="active",
+                                   expires_at=added + timedelta(days=food.shelf_life_days)))
 
     # ---------- тарифи ----------
     if not db.query(Tariff).first():
