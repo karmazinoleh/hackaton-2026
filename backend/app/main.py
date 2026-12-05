@@ -17,9 +17,23 @@ from .runtime import Runtime
 logging.basicConfig(level=logging.INFO)
 
 
+def _ensure_mood_columns() -> None:
+    """Мʼяка міграція R11: на існуючій БД (без reset) додаємо нові колонки
+    moods.actions / moods.schedule, яких нема у старій схемі."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    cols = {c["name"] for c in insp.get_columns("moods")}
+    with engine.begin() as conn:
+        if "actions" not in cols:
+            conn.execute(text("ALTER TABLE moods ADD COLUMN actions JSON DEFAULT '[]'"))
+        if "schedule" not in cols:
+            conn.execute(text("ALTER TABLE moods ADD COLUMN schedule JSON"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
+    _ensure_mood_columns()   # R11: колонки moods.actions/schedule на старих БД
     db = SessionLocal()
     try:
         from .models import User

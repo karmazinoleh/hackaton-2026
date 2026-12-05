@@ -53,12 +53,32 @@
 ```json
 [
   {"slot": "lights", "room_hint": "Living Room",
-   "params": {"color": "warm_gold", "brightness": 60}},
-  {"slot": "music", "params": {"track": "Різдвяні колядки", "volume": 40}},
-  {"slot": "drink", "params": {"drink": "cacao", "minutes": 8}},
-  {"slot": "movie", "params": {"title": "Один вдома"}}
+   "params": {"color": "warm_gold", "brightness": 60},
+   "devices": ["light_living", "garland_living"]},
+  {"slot": "music", "params": {"track": "Різдвяні колядки", "volume": 40},
+   "devices": ["speaker_living"]},
+  {"slot": "drink", "params": {"drink": "cacao", "minutes": 8}, "devices": []},
+  {"slot": "movie", "params": {"title": "Один вдома"}, "devices": []}
 ]
 ```
+
+R11: `devices` — явний вибір девайсів слота (порожньо = авто-резолвер);
+резолвер не підмінює вибір (fallback до першого доступного лише якщо вибране
+недоступне — з чесною нотаткою).
+
+### Правила в настрої і розклад (R11)
+
+Окремі JSON-поля рядка `moods`:
+
+```json
+"actions": [{"device": "boiler_bath", "action": "set_mode", "params": {"mode": "eco"}}],
+"schedule": {"date": "2026-12-25", "time": "19:00", "last_fired": null}
+```
+
+`actions` — дії-наслідки (формат правил), валідуються спільним ядром
+`validator.validate_actions` і виконуються рушієм при активації.
+`schedule` — план активації: тик щохвилини (`moods/scheduler.py`), від імені
+автора (дефолтні — Owner), одне спрацювання на дату (last_fired).
 
 Кольори: `warm_gold, candle, white, red, green, blue, purple, pink, orange, teal`.
 Напої: `espresso, cappuccino, latte, cacao, tea`.
@@ -70,11 +90,15 @@ GET    /api/moods                          — список (усім мешка
 GET    /api/moods/active                   — активний або null
 GET    /api/moods/{id}, /{id}/executions   — деталей + журнал
 POST   /api/moods                          — створити (module:moods control)
+                                             items[].devices + actions + schedule
 PUT    /api/moods/{id}                     — автор або owner; дефолтні — 403
 DELETE /api/moods/{id}                     — не дефолтні; автор або owner
 POST   /api/moods/{id}/activate            — снапшот+застосувати (заміняє активний)
 POST   /api/moods/deactivate               — відкат по снапшоту
-POST   /api/moods/generate {prompt}        — AI-чернетка (source: ai|fallback)
+POST   /api/moods/{id}/schedule            — запланувати {date, time} (R11)
+DELETE /api/moods/{id}/schedule            — зняти з розкладу (R11)
+POST   /api/moods/generate {prompt}        — AI-чернетка (source: ai|fallback;
+                                             чернетка може нести schedule на свято)
 ```
 
 ### Потік активації (усі кроки без LLM)
@@ -99,9 +123,27 @@ mood усе одно частково виконується) → mood_execution
 
 - Галерея карток (icon+градієнт, active-бейдж, кнопка «Увімкнути»),
   WS-оновлення `mood_changed`.
-- Форма створення/редагування з дропдаунами по слотах (палітра кольорів,
-  напої — з маніфестів), «Створити з ШІ» (generate → чернетка → підтвердження).
+- ~~Форма створення/редагування з дропдаунами по слотах~~ → зроблено в R11
+  (чекліст девайсів по кімнатах, живе превʼю, редактор дій-наслідків,
+  планування дата/час, іконки з фіксованого набору). Редагування існуючого
+  настрою через PUT у формі — досі опційно.
 - Дефолтні — без кнопок редагування/видалення; дублікат через форму.
+
+## 5a. R11 (issue #26) — зроблено
+
+| Компонент | Де |
+|---|---|
+| Явний вибір девайсів слотів (fallback з чесною нотаткою) | `app/moods/service.py::resolve`, `validate_items` |
+| Дії-наслідки настрою (формат правил, спільне ядро валідації) | `moods.actions` + `service.activate` |
+| Відкат з маніфестів (бойлер/обігрівач/розетки, не лише світло/медіа) | `service._undo_chain` / `_snapshot_actions` |
+| Планувальник (дата/час, від імені автора, ідемпотентно) | `app/moods/scheduler.py`, `Runtime._on_minute` |
+| API: `POST/DELETE /api/moods/{id}/schedule`, actions+schedule у CRUD | `app/api/moods.py` |
+| ШІ: schedule у MoodDraft (свято → розклад), чат-тул `schedule_mood` | `app/ai/schemas.py`, `app/moods/ai.py`, `app/ai/tools.py` |
+| UI: чекліст девайсів, превʼю, редактор наслідків, розклад | `frontend/src/pages/Moods.tsx` |
+| Тести (10) | `backend/tests/test_moods_r11.py` |
+
+Мʼяка міграція старих БД (без reset): `main.py::_ensure_mood_columns`
+додає колонки `moods.actions` / `moods.schedule` при старті.
 
 ## 6. Відкриті питання (поза скоупом бекенду)
 

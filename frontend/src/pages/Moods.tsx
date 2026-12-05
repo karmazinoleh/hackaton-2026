@@ -4,18 +4,28 @@ import { api } from '../api/client'
 import { useHomeWs } from '../api/ws'
 
 /* =====================================================================
-   Тестова сторінка настроїв дому (A6, docs/MOODS_PLAN.md).
+   Настрої дому (A6 + R11, docs/MOODS_PLAN.md).
 
    Галерея настроїв → активація одним кліком → видно усе, що зробив рушій:
    applied/skipped (з RBAC-поясненнями) → живі стани девайсів по WS →
-   подієвий лог. Плюс: створення руками і «опиши настрій — ШІ зберіть».
-   Палітри кольорів/напоїв тягнуться з МАНІФЕСТІВ девайсів (/devices/manifests).
+   подієвий лог.
+
+   R11:
+   - явний вибір девайсів у слотах (чекліст по кімнатах; резолвер не
+     підмінює вибір — лише падає до першого доступного, якщо вибраний
+     недоступний, з чесною нотаткою в applied/skipped);
+   - планування настрою на дату/час (schedule → активується сам, 0 LLM);
+   - дії-наслідки (формат правил) — валідуються спільним ядром валідатора;
+   - слот-редактор з живим превʼю (кольори/напої з МАНІФЕСТІВ), без
+     вільного емодзі-поля (іконка — з фіксованого набору).
    ===================================================================== */
 
-type MoodItem = { slot: string; room_hint?: string; params: Record<string, unknown> }
+type MoodItem = { slot: string; room_hint?: string; params: Record<string, unknown>; devices?: string[] }
 type Mood = {
   id: number; name: string; icon: string; description: string
-  items: MoodItem[]; origin: string; created_by: number | null; is_active: boolean
+  items: MoodItem[]; actions?: { device: string; action: string; params: Record<string, unknown> }[]
+  schedule?: { date: string; time: string; last_fired?: string } | null
+  origin: string; created_by: number | null; is_active: boolean
 }
 
 const errText = (e: any): string => {
@@ -26,6 +36,15 @@ const errText = (e: any): string => {
 }
 
 const SLOT_ICON: Record<string, string> = { lights: '💡', music: '🎵', drink: '☕', movie: '📺' }
+
+/* hex-мапа палітри світла (маніфест light.state.color.values) для превʼю */
+const COLOR_HEX: Record<string, string> = {
+  warm_gold: '#e6b34d', candle: '#ffd9a0', white: '#f5f5f5', red: '#e53935',
+  green: '#2e9e4f', blue: '#3d6deb', purple: '#8e44ad', pink: '#f06292',
+  orange: '#f57c00', teal: '#26a69a',
+}
+
+const ICONS = ['✨', '🎄', '❤️', '🎬', '🎉', '🛋️', '🌙', '🎃', '☕', '🌟']
 
 function itemText(it: MoodItem): string {
   const p = it.params
@@ -59,20 +78,43 @@ function devSummary(type: string, st: any): string {
   }
 }
 
+type ExtraAction = { device: string; action: string; params: Record<string, any> }
+
 type FormState = {
   name: string; icon: string; description: string
-  lights: { on: boolean; room: string; color: string; brightness: number }
-  music: { on: boolean; track: string; volume: number }
-  drink: { on: boolean; drink: string; minutes: number }
-  movie: { on: boolean; title: string }
+  lights: { on: boolean; room: string; color: string; brightness: number; devices: string[] }
+  music: { on: boolean; track: string; volume: number; device: string }
+  drink: { on: boolean; drink: string; minutes: number; device: string }
+  movie: { on: boolean; title: string; device: string }
+  schedule: { on: boolean; date: string; time: string }
+  extra: ExtraAction[]
 }
 
 const emptyForm: FormState = {
   name: '', icon: '✨', description: '',
-  lights: { on: true, room: 'Living Room', color: 'warm_gold', brightness: 60 },
-  music: { on: true, track: '', volume: 35 },
-  drink: { on: true, drink: 'cacao', minutes: 8 },
-  movie: { on: false, title: '' },
+  lights: { on: true, room: 'Living Room', color: 'warm_gold', brightness: 60, devices: [] },
+  music: { on: true, track: '', volume: 35, device: '' },
+  drink: { on: true, drink: 'cacao', minutes: 8, device: '' },
+  movie: { on: false, title: '', device: '' },
+  schedule: { on: false, date: '', time: '20:00' },
+  extra: [],
+}
+
+/* інпут одного параметра дії з маніфесту (enum → select, number, bool, string) */
+function ParamInput({ spec, value, onChange }: { spec: any; value: any; onChange: (v: any) => void }) {
+  if (spec?.type === 'enum')
+    return (
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
+        {spec.values.map((v: any) => <option key={String(v)} value={v}>{String(v)}</option>)}
+      </select>
+    )
+  if (spec?.type === 'number')
+    return <input type="number" min={spec.min} max={spec.max} style={{ width: 70 }}
+                  value={value ?? ''} onChange={(e) => onChange(Number(e.target.value))} />
+  if (spec?.type === 'bool')
+    return <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+  return <input type="text" style={{ width: 90 }} value={value ?? ''}
+                onChange={(e) => onChange(e.target.value)} />
 }
 
 export default function Moods() {
@@ -101,6 +143,13 @@ export default function Moods() {
   const drinks: string[] =
     manifests?.coffee?.actions?.brew?.params?.drink?.values ?? ['espresso']
 
+  /* R11: списки девайсів слотів — з живого снапшоту кімнат */
+  const allDevices: any[] = (rooms as any)?.rooms?.flatMap((r: any) =>
+    (r.devices ?? []).map((d: any) => ({ ...d, room: r.name }))) ?? []
+  const devicesOfType = (t: string) => allDevices.filter((d) => d.type === t)
+  const devName = (id: string) => allDevices.find((d) => d.id === id)?.name ?? id
+  const devType = (id: string) => allDevices.find((d) => d.id === id)?.type
+
   const refreshDevs = (snap: any) => {
     const out: Record<string, { name: string; type: string; st: any }> = {}
     for (const r of snap?.rooms ?? []) {
@@ -120,11 +169,19 @@ export default function Moods() {
   useHomeWs((m) => {
     if (m.type === 'mood_changed') {
       logFeed(`${m.data.is_active ? '🟢' : '⚪'} ${m.data.icon} «${m.data.name}» ` +
-              `${m.data.is_active ? `увімкнено (${m.data.status ?? 'ok'})` : 'вимкнено'} — ${m.data.by}`)
+              `${m.data.is_active ? `увімкнено (${m.data.status ?? 'ok'})` : 'вимкнено'} — ${m.data.by || 'розклад'}`)
       qc.invalidateQueries({ queryKey: ['moods'] })
     }
     if (m.type === 'mood_created') {
       logFeed(`➕ створено «${m.data.name}» — ${m.data.by}`)
+      qc.invalidateQueries({ queryKey: ['moods'] })
+    }
+    if (m.type === 'mood_scheduled') {
+      logFeed(m.data.status === 'cancelled'
+        ? `🕒✕ розклад знято: «${m.data.name}»`
+        : m.data.status === 'fired'
+          ? `⏰ за розкладом увімкнено «${m.data.name}» (${m.data.at})`
+          : `🕒 заплановано «${m.data.name}» на ${m.data.at}`)
       qc.invalidateQueries({ queryKey: ['moods'] })
     }
     if (m.type === 'device_state' && devs[m.data.id as string]) {
@@ -173,28 +230,68 @@ export default function Moods() {
     setBusy(false)
   }
 
-  const createFromForm = async () => {
-    setBusy(true); setError(''); setResult(null)
+  const unschedule = async (m: Mood) => {
+    setBusy(true); setError('')
+    try {
+      await api.del(`/moods/${m.id}/schedule`)
+      logFeed(`🕒✕ розклад знято: «${m.name}»`)
+      qc.invalidateQueries({ queryKey: ['moods'] })
+    } catch (e: any) { setError(errText(e)) }
+    setBusy(false)
+  }
+
+  /* R11: тіло POST /moods з форми (слоти з явним вибором + наслідки + розклад) */
+  const buildPayload = () => {
     const items: MoodItem[] = []
     if (form.lights.on)
       items.push({ slot: 'lights', room_hint: form.lights.room,
-                   params: { color: form.lights.color, brightness: form.lights.brightness } })
+                   params: { color: form.lights.color, brightness: form.lights.brightness },
+                   devices: form.lights.devices })
     if (form.music.on && form.music.track.trim())
-      items.push({ slot: 'music', params: { track: form.music.track, volume: form.music.volume } })
+      items.push({ slot: 'music', params: { track: form.music.track, volume: form.music.volume },
+                   devices: form.music.device ? [form.music.device] : [] })
     if (form.drink.on)
-      items.push({ slot: 'drink', params: { drink: form.drink.drink, minutes: form.drink.minutes } })
+      items.push({ slot: 'drink', params: { drink: form.drink.drink, minutes: form.drink.minutes },
+                   devices: form.drink.device ? [form.drink.device] : [] })
     if (form.movie.on && form.movie.title.trim())
-      items.push({ slot: 'movie', params: { title: form.movie.title } })
+      items.push({ slot: 'movie', params: { title: form.movie.title },
+                   devices: form.movie.device ? [form.movie.device] : [] })
+    return {
+      name: form.name.trim() || 'Мій настрій', icon: form.icon || '✨',
+      description: form.description, origin: 'user', items,
+      actions: form.extra.filter((a) => a.device && a.action),
+      schedule: form.schedule.on && form.schedule.date && form.schedule.time
+        ? { date: form.schedule.date, time: form.schedule.time } : null,
+    }
+  }
+
+  const createFromForm = async () => {
+    setBusy(true); setError(''); setResult(null)
     try {
-      await api.post('/moods', {
-        name: form.name.trim() || 'Мій настрій', icon: form.icon || '✨',
-        description: form.description, origin: 'user', items,
-      })
-      logFeed(`➕ створено «${form.name.trim() || 'Мій настрій'}» (руками)`)
+      const payload = buildPayload()
+      const res: any = await api.post('/moods', payload)
+      logFeed(`➕ створено «${payload.name}» (руками)` +
+              (payload.schedule ? ` — заплановано на ${payload.schedule.date} ${payload.schedule.time}` : ''))
       setForm(emptyForm)
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
     setBusy(false)
+  }
+
+  /* дії-наслідки: зміна девайса/дії підставляє дефолти параметрів з маніфесту */
+  const setExtra = (i: number, patch: Partial<ExtraAction>) => {
+    setForm((f) => {
+      const extra = f.extra.map((a, j) => j === i ? { ...a, ...patch } : a)
+      if (patch.device !== undefined || patch.action !== undefined) {
+        const t = devType(extra[i].device)
+        const spec = (manifests as any)?.[t]?.actions?.[extra[i].action]
+        const params: Record<string, any> = {}
+        for (const [k, p] of Object.entries(spec?.params ?? {}))
+          if ((p as any)?.default !== undefined) params[k] = (p as any).default
+        extra[i] = { ...extra[i], params }
+      }
+      return { ...f, extra }
+    })
   }
 
   const generate = async () => {
@@ -202,7 +299,8 @@ export default function Moods() {
     try {
       const res: any = await api.post('/moods/generate', { prompt })
       setGen(res)
-      logFeed(`🤖 чернетка «${res.draft?.name}» (джерело: ${res.source})`)
+      logFeed(`🤖 чернетка «${res.draft?.name}» (джерело: ${res.source})` +
+              (res.draft?.schedule ? ` — на ${res.draft.schedule.date} ${res.draft.schedule.time}` : ''))
     } catch (e: any) { setError(errText(e)) }
     setGenBusy(false)
   }
@@ -212,7 +310,8 @@ export default function Moods() {
     setBusy(true); setError('')
     try {
       await api.post('/moods', { ...gen.draft, origin: 'ai' })
-      logFeed(`➕ збережено ШІ-настрій «${gen.draft.name}»`)
+      logFeed(`➕ збережено ШІ-настрій «${gen.draft.name}»` +
+              (gen.draft.schedule ? ` — на ${gen.draft.schedule.date} ${gen.draft.schedule.time}` : ''))
       setGen(null); setPrompt('')
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
@@ -226,13 +325,13 @@ export default function Moods() {
   return (
     <div>
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>🧪 Настрої дому (A6)</b>
+        <b>🧪 Настрої дому (A6 + R11)</b>
         <div className="dim" style={{ marginTop: 4 }}>
-          Один клік = узгоджений стан дому: світло + музика + напій + фільм.
-          Слот lights задає світло ВСЬОГО дому: кімнати з room_hint отримують
-          запитаний вигляд, а увімкнене світло поза ними гаситься. Уважно
-          дивіться applied/skipped — це прозорий доказ, що недозволені слоти
-          чесно пропускаються (RBAC), а не тихо ігноруються.
+          Один клік = узгоджений стан дому: світло + музика + напій + фільм +
+          дії-наслідки. Слот lights задає світло ВСЬОГО дому: кімнати, охоплені
+          слотами, отримують запитаний вигляд, а увімкнене світло поза ними
+          гаситься. Обраний девайс слота використовується саме той, який ви
+          вибрали (якщо він недоступний — чесна нотатка і перший доступний).
         </div>
         <div className="row" style={{ marginTop: 8 }}>
           <span className="dim">Активний:</span>
@@ -255,12 +354,20 @@ export default function Moods() {
               <b>{m.name}</b>
               <span className="badge">{m.origin}</span>
               {m.is_active && <span className="badge on">активний</span>}
+              {m.schedule?.date && !m.is_active &&
+                <span className="chip">🕒 {m.schedule.date} {m.schedule.time}</span>}
             </div>
             <div className="dim" style={{ margin: '4px 0 6px' }}>{m.description}</div>
             <div className="row chips">
               {m.items.map((it, i) => (
                 <span className="chip" key={i}>
                   {SLOT_ICON[it.slot] ?? '•'} {itemText(it)}
+                  {it.devices?.length ? ` [${it.devices.map(devName).join(', ')}]` : ''}
+                </span>
+              ))}
+              {(m.actions ?? []).map((a, i) => (
+                <span className="chip" key={`a${i}`}>
+                  ⚙ {a.device}.{a.action}
                 </span>
               ))}
             </div>
@@ -268,6 +375,12 @@ export default function Moods() {
               {!m.is_active && (
                 <button className="btn" disabled={busy} onClick={() => activate(m)}>
                   ▶ Увімкнути
+                </button>
+              )}
+              {m.schedule?.date && !m.is_active && (
+                <button className="btn ghost" disabled={busy} onClick={() => unschedule(m)}
+                        title="зняти з розкладу">
+                  🕒✕
                 </button>
               )}
               {m.origin !== 'default' && (
@@ -318,16 +431,25 @@ export default function Moods() {
       <div className="grid2">
         {/* ---------- створення руками ---------- */}
         <div className="card">
-          <b>Створити настрій руками</b>
+          <b>Створити настрій</b>
           <div className="row" style={{ marginTop: 8 }}>
             <input placeholder="назва" value={form.name}
                    onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <input placeholder="✨" style={{ width: 40 }} value={form.icon}
-                   onChange={(e) => setForm({ ...form, icon: e.target.value })} />
             <input placeholder="короткий опис" style={{ flex: 1 }} value={form.description}
                    onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </div>
+          {/* іконка — з фіксованого набору (без вільного емодзі-поля) */}
+          <div className="row" style={{ marginTop: 6, gap: 4 }}>
+            {ICONS.map((ic) => (
+              <button key={ic} className={`btn ghost${form.icon === ic ? ' on' : ''}`}
+                      style={{ padding: '2px 8px', opacity: form.icon === ic ? 1 : 0.55 }}
+                      onClick={() => setForm({ ...form, icon: ic })}>
+                {ic}
+              </button>
+            ))}
+          </div>
 
+          {/* ---------- слот lights: чекліст девайсів по кімнатах ---------- */}
           <div className="slot-form">
             <label>
               <input type="checkbox" checked={form.lights.on}
@@ -342,6 +464,9 @@ export default function Moods() {
                   <option key={r.id} value={r.name}>{r.name}</option>
                 ))}
               </select>
+              <span style={{
+                display: 'inline-block', width: 16, height: 16, borderRadius: 4,
+                background: COLOR_HEX[form.lights.color] ?? '#999', border: '1px solid #666' }} />
               <select value={form.lights.color}
                       onChange={(e) => setForm({ ...form, lights: { ...form.lights, color: e.target.value } })}>
                 {colors.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -349,8 +474,28 @@ export default function Moods() {
               <input type="number" min={1} max={100} style={{ width: 60 }} value={form.lights.brightness}
                      onChange={(e) => setForm({ ...form, lights: { ...form.lights, brightness: Number(e.target.value) } })} />%
             </div>
+            {/* чекліст світла по кімнатах: порожньо = авто (усі в межах кімнати) */}
+            <div className="dim" style={{ marginTop: 4 }}>
+              девайси (порожньо = авто):
+              <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 2 }}>
+                {devicesOfType('light').map((d) => (
+                  <label key={d.id} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                    <input type="checkbox"
+                           checked={form.lights.devices.includes(d.id)}
+                           onChange={(e) => setForm({ ...form, lights: {
+                             ...form.lights,
+                             devices: e.target.checked
+                               ? [...form.lights.devices, d.id]
+                               : form.lights.devices.filter((x) => x !== d.id) } })} />
+                    {d.name} <span className="dim" style={{ fontSize: 11 }}>({d.room})</span>
+                  </label>
+                ))}
+                {devicesOfType('light').length === 0 && <span className="dim">— немає світла в домі</span>}
+              </div>
+            </div>
           </div>
 
+          {/* ---------- music / drink / movie: вибір конкретного девайса ---------- */}
           <div className="slot-form">
             <label>
               <input type="checkbox" checked={form.music.on}
@@ -362,6 +507,13 @@ export default function Moods() {
                      onChange={(e) => setForm({ ...form, music: { ...form.music, track: e.target.value } })} />
               <input type="number" min={0} max={100} style={{ width: 60 }} value={form.music.volume}
                      onChange={(e) => setForm({ ...form, music: { ...form.music, volume: Number(e.target.value) } })} />%
+              <select value={form.music.device}
+                      onChange={(e) => setForm({ ...form, music: { ...form.music, device: e.target.value } })}>
+                <option value="">колонка: авто</option>
+                {devicesOfType('speaker').map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.room})</option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -378,6 +530,13 @@ export default function Moods() {
               </select>
               <input type="number" min={1} max={30} style={{ width: 60 }} value={form.drink.minutes}
                      onChange={(e) => setForm({ ...form, drink: { ...form.drink, minutes: Number(e.target.value) } })} />хв
+              <select value={form.drink.device}
+                      onChange={(e) => setForm({ ...form, drink: { ...form.drink, device: e.target.value } })}>
+                <option value="">кавоварка: авто</option>
+                {devicesOfType('coffee').map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.room})</option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -390,6 +549,118 @@ export default function Moods() {
             <div className="row">
               <input placeholder="назва" style={{ flex: 1 }} value={form.movie.title}
                      onChange={(e) => setForm({ ...form, movie: { ...form.movie, title: e.target.value } })} />
+              <select value={form.movie.device}
+                      onChange={(e) => setForm({ ...form, movie: { ...form.movie, device: e.target.value } })}>
+                <option value="">ТВ: авто</option>
+                {devicesOfType('tv').map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.room})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* ---------- дії-наслідки (формат правил, спільний валідатор) ---------- */}
+          <div className="slot-form">
+            <div className="row">
+              <span>⚙ додаткові дії (наслідки)</span>
+              <button className="btn ghost" style={{ padding: '2px 8px' }}
+                      onClick={() => setForm({ ...form, extra: [
+                        ...form.extra, { device: '', action: '', params: {} } ]})}>
+                + додати
+              </button>
+            </div>
+            {form.extra.map((a, i) => {
+              const t = devType(a.device)
+              const actions = Object.keys((manifests as any)?.[t]?.actions ?? {})
+              const pspec = (manifests as any)?.[t]?.actions?.[a.action]?.params ?? {}
+              return (
+                <div className="row" key={i} style={{ marginTop: 4 }}>
+                  <select value={a.device}
+                          onChange={(e) => setExtra(i, { device: e.target.value, action: '' })}>
+                    <option value="">— девайс —</option>
+                    {allDevices.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name} ({d.room})</option>
+                    ))}
+                  </select>
+                  <select value={a.action}
+                          onChange={(e) => setExtra(i, { action: e.target.value })}>
+                    <option value="">— дія —</option>
+                    {actions.map((x) => <option key={x} value={x}>{x}</option>)}
+                  </select>
+                  {Object.entries(pspec).map(([k, p]) => (
+                    <span key={k} className="row" style={{ gap: 2 }}>
+                      <span className="dim" style={{ fontSize: 11 }}>{k}</span>
+                      <ParamInput spec={p} value={a.params[k]}
+                                  onChange={(v) => setForm((f) => ({
+                                    ...f, extra: f.extra.map((x, j) => j === i
+                                      ? { ...x, params: { ...x.params, [k]: v } } : x) }))} />
+                    </span>
+                  ))}
+                  <button className="btn ghost" style={{ padding: '2px 6px' }}
+                          onClick={() => setForm({ ...form, extra: form.extra.filter((_, j) => j !== i) })}>
+                    ✕
+                  </button>
+                </div>
+              )
+            })}
+            {form.extra.length > 0 && (
+              <div className="dim" style={{ marginTop: 4 }}>
+                виконуються рушієм при активації; валідація — спільне ядро
+                валідатора (маніфести + RBAC)
+              </div>
+            )}
+          </div>
+
+          {/* ---------- планування на дату/час ---------- */}
+          <div className="slot-form">
+            <label>
+              <input type="checkbox" checked={form.schedule.on}
+                     onChange={(e) => setForm({ ...form, schedule: { ...form.schedule, on: e.target.checked } })} />
+              🕒 запланувати на дату/час
+            </label>
+            {form.schedule.on && (
+              <div className="row">
+                <input type="date" value={form.schedule.date}
+                       onChange={(e) => setForm({ ...form, schedule: { ...form.schedule, date: e.target.value } })} />
+                <input type="time" value={form.schedule.time}
+                       onChange={(e) => setForm({ ...form, schedule: { ...form.schedule, time: e.target.value } })} />
+              </div>
+            )}
+          </div>
+
+          {/* ---------- живе превʼю ---------- */}
+          <div className="prompt" style={{ marginTop: 10 }}>
+            <b>Превʼю</b>
+            <div className="row chips" style={{ marginTop: 6 }}>
+              {form.lights.on && (
+                <span className="chip">
+                  <span style={{
+                    display: 'inline-block', width: 12, height: 12, borderRadius: 3,
+                    background: COLOR_HEX[form.lights.color] ?? '#999', marginRight: 4 }} />
+                  {form.lights.color}·{form.lights.brightness}%
+                  {form.lights.devices.length
+                    ? ` → ${form.lights.devices.map(devName).join(', ')}`
+                    : ` → ${form.lights.room || 'весь дім'}`}
+                </span>
+              )}
+              {form.music.on && form.music.track.trim() && (
+                <span className="chip">🎵 {form.music.track}·vol {form.music.volume}
+                  {form.music.device ? ` → ${devName(form.music.device)}` : ''}</span>
+              )}
+              {form.drink.on && (
+                <span className="chip">☕ {form.drink.drink}·{form.drink.minutes}хв
+                  {form.drink.device ? ` → ${devName(form.drink.device)}` : ''}</span>
+              )}
+              {form.movie.on && form.movie.title.trim() && (
+                <span className="chip">📺 {form.movie.title}
+                  {form.movie.device ? ` → ${devName(form.movie.device)}` : ''}</span>
+              )}
+              {form.extra.map((a, i) => a.device && a.action && (
+                <span className="chip" key={`x${i}`}>⚙ {a.device}.{a.action}</span>
+              ))}
+              {form.schedule.on && form.schedule.date && (
+                <span className="chip">🕒 {form.schedule.date} {form.schedule.time}</span>
+              )}
             </div>
           </div>
 
@@ -403,8 +674,10 @@ export default function Moods() {
           <b>🤖 Створити з ШІ</b>
           <div className="dim" style={{ marginTop: 4 }}>
             Опиши настрій словами — модель зберіть чернетку (LLM офлайн →
-            детермінований fallback за ключовими словами). Чернетку видно нижче,
-            у БД нічого не пишеться, поки не натиснеш «Зберегти».
+            детермінований fallback за ключовими словами). Можна назвати свято
+            або дату («різдвяний вечір 25 грудня») — чернетка одразу містить
+            розклад, і настрій увімкнеться сам. Чернетку видно нижче, у БД
+            нічого не пишеться, поки не натиснеш «Зберегти».
           </div>
           <div className="row" style={{ marginTop: 8 }}>
             <input placeholder="напр.: тихий вечір для двох з фільмом" style={{ flex: 1 }}
@@ -420,6 +693,8 @@ export default function Moods() {
                 <span className="mood-icon">{gen.draft.icon}</span>
                 <b>{gen.draft.name}</b>
                 <span className="badge">{gen.source}</span>
+                {gen.draft.schedule &&
+                  <span className="chip">🕒 {gen.draft.schedule.date} {gen.draft.schedule.time}</span>}
               </div>
               <div className="dim">{gen.draft.description}</div>
               <div className="row chips" style={{ marginTop: 6 }}>

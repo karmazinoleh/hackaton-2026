@@ -55,17 +55,27 @@ class CalendarProposalOut(BaseModel):
 
 
 class MoodItem(BaseModel):
-    """Слот настрою: кімната — людська назва або порожній рядок (весь дім)."""
+    """Слот настрою: кімната — людська назва або порожній рядок (весь дім).
+    devices (R11) — явний вибір девайсів слота за id; порожньо = авто-резолвер."""
     slot: str                                        # lights | music | drink | movie
     room: str = ""
     params: dict[str, Any] = Field(default_factory=dict)
+    devices: list[str] = Field(default_factory=list)
+
+
+class MoodSchedule(BaseModel):
+    """План активації настрою (R11): «увімкни це на Різдво/день народження»."""
+    date: str                                        # YYYY-MM-DD
+    time: str = "20:00"                              # HH:MM
 
 
 class MoodDraft(BaseModel):
     """Чернетка настрою від LLM — проходить moods.service.validate_items
-    (а при активації — rules/validator.validate_actions) перед записом у БД."""
+    (а при активації — rules/validator.validate_actions) перед записом у БД.
+    schedule: якщо користувач назвав свято/дату, коли настрій треба увімкнути."""
     name: str
     icon: str = "✨"
     description: str = ""
     items: list[MoodItem]
     explanation: str = ""
+    schedule: MoodSchedule | None = None

@@ -54,6 +54,11 @@ class Runtime:
     async def _on_minute(self, now: datetime, fast: bool) -> None:
         self.engine.tick(now)                    # фізика + персист + WS
         await self.rules.on_minute(now, fast)    # детерміністичні правила
+        try:
+            from .moods import scheduler as moods_scheduler
+            moods_scheduler.tick(self, now)      # R11: планові активації (0 LLM)
+        except Exception:
+            log.exception("moods scheduler tick failed")
         if self.jobs:
             await self.jobs.on_minute(now, fast)  # AI/optimizer/calendar фонові задачі
         if now.minute % 10 == 0:                 # дешевий чекпоінт часу

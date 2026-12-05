@@ -303,6 +303,12 @@ class Mood(Base):
     created: Mapped[datetime] = mapped_column(DateTime)
     # снапшот станів ДО активації як список «відкатних» дій — для deactivate
     snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # R11: дії-наслідки (формат правил, {"device","action","params"}), виконуються
+    # рушієм при активації — валідація через спільне ядро validator.validate_actions
+    actions: Mapped[list] = mapped_column(JSON, default=list)
+    # R11: план активації {"date":"YYYY-MM-DD","time":"HH:MM","last_fired":...}
+    # (last_fired керує ідемпотентністю — scheduled-тик не спрацьовує двічі)
+    schedule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class MoodExecution(Base):

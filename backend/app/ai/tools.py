@@ -237,7 +237,8 @@ def t_mood_off(db: Session, user: User, rt, args: dict) -> dict:
       "Слоти: lights {color: warm_gold|candle|white|red|green|blue|purple|pink|"
       "orange|teal, brightness 1-100, room}, music {track, volume 0-100}, "
       "drink {drink: espresso|cappuccino|latte|cacao|tea, minutes 1-30}, "
-      "movie {title}. Формат: "
+      "movie {title}. Опційно schedule {date:'YYYY-MM-DD', time:'HH:MM'} — "
+      "настрій увімкнеться САМ у цей момент (свято/конкретна дата). Формат: "
       '{"mood":{"name":"...","icon":"emoji","description":"...",'
       '"items":[{"slot":"lights","room_hint":"Living Room","params":{...}}]}}',
       '{"mood":{...}}')
@@ -248,22 +249,80 @@ def t_create_mood(db: Session, user: User, rt, args: dict) -> dict:
         return {"error": err}
     m = args.get("mood") or {}
     items = [{"slot": it.get("slot"), "room_hint": it.get("room_hint", ""),
-              "params": it.get("params") or {}} for it in m.get("items", [])]
+              "params": it.get("params") or {},
+              "devices": it.get("devices") or []} for it in m.get("items", [])]
     ok, errors = moods_service.validate_items(db, items)
-    if not ok:
+    actions = [{"device": a.get("device"), "action": a.get("action"),
+                "params": a.get("params") or {}} for a in (m.get("actions") or [])]
+    if actions:
+        from ..rules.validator import validate_actions
+        for i, errs in enumerate(validate_actions(db, actions, user)):
+            if errs:
+                errors = errors + [f"actions[{i}]: {e}" for e in errs]
+    schedule, sc_errors = _parse_mood_schedule(m.get("schedule"), rt)
+    errors = errors + sc_errors
+    if not ok or errors:
         return {"error": "VALIDATION_FAILED", "errors": errors}
     row = Mood(name=str(m.get("name", "Настрій"))[:64],
                icon=str(m.get("icon", "✨"))[:16],
                description=str(m.get("description", ""))[:256],
-               items=items, origin="ai", created_by=user.id, is_active=False,
+               items=items, actions=actions, schedule=schedule,
+               origin="ai", created_by=user.id, is_active=False,
                created=rt.clock.now())
     db.add(row)
     db.commit()
     rt.hub.broadcast_sync("mood_created", {"id": row.id, "name": row.name,
                                             "by": user.display_name})
+    if schedule:
+        rt.hub.broadcast_sync("mood_scheduled", {
+            "id": row.id, "name": row.name, "icon": row.icon,
+            "status": "scheduled", "by": user.display_name,
+            "at": f"{schedule['date']} {schedule['time']}"})
     return {"ok": True, "mood_id": row.id,
             "note": "Настрій збережено. Вмикається mood_on (або через API), "
-                    "виконання — детермінистичне, 0 токенів."}
+                    "виконання — детерміністичне, 0 токенів." + (
+                f" Заплановано на {schedule['date']} {schedule['time']}."
+                if schedule else "")}
+
+
+@tool("schedule_mood",
+      "Запланувати ІСНУЮЧИЙ настрій на конкретні дату/час — напр. свято "
+      "(«увімкни Різдво на 25 грудня»). У цей момент настрій увімкнеться "
+      "детерміністично, без ШІ. Формат: "
+      '{"mood":"Різдво","date":"YYYY-MM-DD","time":"HH:MM"}',
+      '{"mood":"Різдво","date":"2026-12-25","time":"19:00"}')
+def t_schedule_mood(db: Session, user: User, rt, args: dict) -> dict:
+    err = _require_moods(db, user)
+    if err:
+        return {"error": err}
+    row = _find_mood(db, args.get("mood") or args.get("name") or args.get("id"))
+    if not row:
+        names = [m.name for m in db.query(Mood).all()]
+        return {"error": f"настрій '{args.get('mood')}' не знайдено",
+                "available": names}
+    schedule, errors = _parse_mood_schedule(
+        {"date": args.get("date"), "time": args.get("time") or "20:00"}, rt)
+    if errors:
+        return {"error": "VALIDATION_FAILED", "errors": errors}
+    if row.is_active:
+        return {"error": "настрій уже активний — спершу вимкніть його (mood_off)"}
+    row.schedule = schedule
+    db.commit()
+    rt.hub.broadcast_sync("mood_scheduled", {
+        "id": row.id, "name": row.name, "icon": row.icon,
+        "status": "scheduled", "by": user.display_name,
+        "at": f"{schedule['date']} {schedule['time']}"})
+    return {"ok": True, "mood_id": row.id, "schedule": schedule,
+            "note": f"«{row.name}» увімкнеться сам {schedule['date']} о "
+                    f"{schedule['time']} (детерміністично, 0 токенів)."}
+
+
+def _parse_mood_schedule(value, rt) -> tuple[dict | None, list[str]]:
+    """schedule з tool-аргументів -> нормалізований dict або помилки."""
+    from ..moods.scheduler import parse_schedule
+    if not isinstance(value, dict) or not (value.get("date") or value.get("time")):
+        return None, []
+    return parse_schedule(value, rt.clock.now())
 
 
 def _slug(name: str) -> str:
