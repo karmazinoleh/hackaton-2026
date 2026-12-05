@@ -228,9 +228,13 @@ class RulesEngine:
                               saved_pln=plan.expected_saving_pln,
                               explanation=plan.explanation))
             db.commit()
+            # R1: у подію вшито свіжий кумулятивний агрегат — фронт оновлює
+            # картку «Saved this week» миттєво, без refetch.
+            from ..metrics.collect import week_savings
             self.hub.broadcast_sync("savings", {
                 "device_id": plan.device_id, "saved_pln": plan.expected_saving_pln,
-                "explanation": plan.explanation, "at": str(now)})
+                "explanation": plan.explanation, "at": str(now),
+                **week_savings(db, now)})
 
     # ---------- арбітр ----------
     async def _arbitrate(self, db: Session, rule: Rule, guard: dict, observed: dict,
