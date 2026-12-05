@@ -563,6 +563,50 @@ by AI, for X estimated tokens. Every decision is in this journal.»
 ### C2. Фінальний прогін (P0)
 Чиста БД (`rm backend/smarthome.db`) → повний сценарій без падінь; записати резерв: якщо OpenCode-сервіс недоступний — все, окрім чату, працює (продемонструвати відмовостійкість як фічу).
 
+### N2. Decision Trace Inspector — «Чому AI так вирішив?» (P1; розвиток R15, issue #31)
+Клік по **arbitrator-рядку** журналу R15 (**Reports → AI DECISIONS**) відкриває
+модалку-картку: **вхідні сигнали → міркування AI → дія → ціна рішення**
+(рядки proposal/generation лишаються інлайн-JSON журналу R15).
+
+**Зроблено:**
+- `arbitration_requests` розширено: `reasoning` (structured output арбітра — поле
+  `reasoning` у `ArbitrationDecision`; пишеться і на fallback — детермінований
+  текст із тими самими сигналами), `inputs` (снапшот: час, правило, expected/
+  observed, свіжість кожного сигналу з EventLog — «ACTIVE 2 хв тому», події
+  календаря доби), `cost_usd` (константа `TOKENS_COST_USD_PER_1K` у llm.py —
+  142 токени ≈ $0.0002); токени — колонка `tokens` R15 (дельта лічильника
+  `llm.tokens_est` навколо виклику арбітра, 0 на fallback). Пре-чек T−5 теж
+  лишає слід (reasoning детермінований, 0 токенів).
+- API: `GET /api/arbitrations/{id}` — повний трейс, RBAC `module:ai` — паритет
+  із журналом R15 (прозорість ШІ відкрита мешканцю, гість — 403).
+- Фронт: у блоці **AI DECISIONS** R15 клік по arbitrator-рядку → модалка-інспектор
+  з 4 блоками; human-лейбли з labels.ts; fallback-рядки мають бейдж
+  «DETERMINISTIC FALLBACK»; WS `arbitration` оновлює журнал миттєво.
+- Тести: `tests/test_decision_trace.py` (10) — reasoning при fallback, дельта
+  токенів, снапшот, пре-чек-слід, cost_of(142)≈$0.0002.
+- Фікси живого прогону: retry-path `generate_json` падав на `dict[:400]` →
+  `str()`; `ArbiterOption.value` Literal → str + фільтр невідомих options у
+  рушії (модель іноді пропонує `ask_user` як option).
+- Демо: сценарії на /sim самодостатні (сам обирають будній ранок, промотують,
+  ×300) + **`POST /sim/scenario/arbiter_demo`** в один клік — пре-чек о 09:55
+  бачить звичайний контекст, о 09:57 мешканець несподівано повертається
+  (`come_home` в Occupants) → о 10:00 правило йде прямо до LLM-арбітра.
+
+**Демо-сценарій** (у DEMO_SCRIPT.md після C1; зараз — тут):
+1. Чиста БД → /sim → кнопка **«Why did the AI decide that?» — full LLM demo**.
+2. За ~40 с: банер «в один клік» (рішення LLM о 10:00 віртуального буднього).
+3. **Reports → AI DECISIONS** → arbitrator-рядок → клік.
+4. Картка: сигнали (Presence Sensor = Home, expected Away, «3 min ago») →
+   міркування AI → дія (Asked the owner) → ціна (~360 tok ≈ $0.0005 vs 0 tok
+   для звичайних правил). «Дім пояснює своє рішення».
+
+**AC (перевірено):**
+- [x] картка відкривається по кліку з журналу; блоки сигнали → міркування → дія → ціна
+- [x] reasoning пишеться навіть при fallback (детермінований текст, LLM офлайн)
+- [x] tokens у картці сходяться з ai.tokens_est дельтою виклику (тест)
+- [x] працює для історичних рішень після reset БД — сід-сценарій stay_home
+      лишає повний слід (снапшот пишеться рушієм автоматично)
+
 ### R13. Генерація історії: миттєвий офлайн-прогін 3/7/30 діб + сценарний календар (P1, issue #28)
 
 **Миттєвий перехід** — `POST /api/sim/generate_history {days: 3|7|30}` (фонова задача,
@@ -736,7 +780,6 @@ Turn off, Kitchen Light → Turn off, Living Room Light → Turn off, TV Outlet 
 Turn off at 23:00 every day, for 3 consecutive days.»; підсумки: «Devices left
 on: Living Room Light, TV Outlet»; accept → правило origin=habit з людськими
 name/explanation.
-
 
 ---
 

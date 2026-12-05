@@ -5,8 +5,9 @@ from datetime import timedelta
 
 from ..db import get_db
 from ..metrics.habits import habits_analytics
-from ..models import (CalendarEvent, CalendarProposal, DailySummary, HabitProposal,
-                       Rule, SavingsLog, User)
+from ..models import (ArbitrationRequest, CalendarEvent, CalendarProposal,
+                      DailySummary, HabitProposal, QuickPrompt, Rule,
+                      SavingsLog, User)
 from ..metrics.collect import week_savings
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
@@ -195,6 +196,48 @@ def ai_decisions(request: Request, days: int = 7, type: str | None = None,
                                              "system"]})
     from ..ai.decisions import collect
     return collect(db, request.app.state.rt.clock.now(), days=days, kind=type)
+
+
+# ---------- Decision Trace Inspector (N2) ----------
+
+def _prompt_answer(db, arbitration_id: int) -> str | None:
+    q = (db.query(QuickPrompt)
+         .filter(QuickPrompt.arbitration_id == arbitration_id,
+                 QuickPrompt.status.in_(("answered", "consumed")))
+         .order_by(QuickPrompt.id.desc()).first())
+    return q.answer if q else None
+
+
+@router.get("/arbitrations/{aid}")
+def arbitration_detail(aid: int, request: Request,
+                       user: User = Depends(require_perm("module:ai", "read")),
+                       db=Depends(get_db)):
+    """Повний слід рішення для картки «Чому AI так вирішив?»:
+    сигнали → міркування → дія → ціна.
+
+    Відкривається кліком по arbitrator-рядку журналу R15
+    (/reports/ai-decisions → ref_id). RBAC module:ai — як у самого журналу
+    R15: прозорість ШІ відкрита мешканцю, гість — 403."""
+    x = db.get(ArbitrationRequest, aid)
+    if not x:
+        raise HTTPException(404, {"error": "NOT_FOUND",
+                                  "errors": ["Arbitration record not found."]})
+    rule = db.query(Rule).get(x.rule_id)
+    q = (db.query(QuickPrompt)
+         .filter(QuickPrompt.arbitration_id == x.id)
+         .order_by(QuickPrompt.id.desc()).first())
+    return {
+        "id": x.id, "ts": x.ts,
+        "rule": ({"id": rule.id, "name": rule.name, "type": rule.type,
+                  "origin": rule.origin, "actions": rule.actions} if rule else None),
+        "expected": x.expected, "observed": x.observed,
+        "inputs": x.inputs, "decision": x.decision,
+        "decided_by": x.decided_by, "status": x.status,
+        "reason": x.reason, "reasoning": x.reasoning,
+        "tokens": x.tokens, "cost_usd": x.cost_usd,
+        "quick_prompt": ({"id": q.id, "question": q.question, "options": q.options,
+                          "answer": q.answer, "fire_at": q.fire_at} if q else None),
+    }
 
 
 # ---------- календар ----------

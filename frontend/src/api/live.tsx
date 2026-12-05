@@ -110,6 +110,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         }
         break
       }
+      case 'arbitration':
+        // нове рішення арбітра (N2) → рядок з'являється в журналі Reports миттєво
+        qc.invalidateQueries({ queryKey: ['arbitrations'] })
+        break
     }
   }, [qc])
 
