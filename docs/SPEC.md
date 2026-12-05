@@ -149,6 +149,15 @@ POST /api/experimental/generate/text
   логіном) · `key` (вхід за ключем доступу, **прив'язана** до профілю: attach
   → 403, селектор у UI приховано). TTL 12 год реального часу + revocation
   list. Нові профілі — owner-only через Access (CRUD + ключі, див. FEATURES R12).
+- **N3 (#32), вікно дії ключа**: ключ може мати `valid_from/valid_until`
+  у **віртуальному** часі (демо живе у віртуальному годиннику — вікно теж
+  віртуальне). Вхід поза вікном → 401: до початку «not active yet», після —
+  «ключ прострочений» (expired). Хвилинний sweep у `jobs.py` (працює і в
+  fast-forward) самознищує ключ (`expired_at`), всі його живі key-сесії
+  вмирають на наступному запиті, WS `key_expired` оновлює Access і повертає
+  гостя на логін, подія пишеться в журнал рішень R15 (тип `system`,
+  decided_by=`system`, tokens=0). Ручне відкликання (`keys/revoke`) — окремий
+  статус `revoked`. Ключ без вікна = постійний (R12-поведінка).
 
 ## 9. Оптимізатор (`app/optimizer/`)
 
@@ -183,7 +192,7 @@ erDiagram
 | Таблиця | Ключові поля | Призначення |
 |---|---|---|
 | `users` | name, display_name, role(owner/member/guest), login?, password_hash? (R12: профілі з входом паролем) | мешканці |
-| `access_keys` (R12) | user_id, key_hash, key_hint, revoked_at | ключі доступу: показ один раз, у БД лише хеш; ревокація з Access |
+| `access_keys` (R12+N3) | user_id, key_hash, key_hint, revoked_at; valid_from?, valid_until?, expired_at? (N3: вікно дії у віртуальному часі + момент самознищення) | ключі доступу: показ один раз, у БД лише хеш; ревокація з Access; ключ із вікном самознищується хвилинним sweep-ом |
 | `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
 | `homes`, `rooms` | name | один дім, 5 кімнат |
 | `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
@@ -211,9 +220,9 @@ erDiagram
 | Метод, шлях | Право | Призначення |
 |---|---|---|
 | GET /auth/users, /auth/me | — | список користувачів, свої права (+ session_kind) |
-| POST /auth/login | — | вхід: admin / логін+пароль профілю / ключ доступу (R12) |
-| POST /auth/users, DELETE /auth/users/{id} | owner | створення/видалення профілів (R12; ключ — в одній відповіді) |
-| GET /auth/keys, POST /auth/keys/revoke | owner | список ключів і ревокація одним кліком (R12) |
+| POST /auth/login | — | вхід: admin / логін+пароль профілю / ключ доступу (R12; N3: ключ поза вікном → 401 expired / not active yet) |
+| POST /auth/users, DELETE /auth/users/{id} | owner | створення/видалення профілів (R12; ключ — в одній відповіді; N3: опційне вікно дії ключа valid_from/valid_until) |
+| GET /auth/keys, POST /auth/keys/revoke | owner | список ключів і ревокація одним кліком (R12; N3: статуси scheduled/active/expired/revoked + seconds_left) |
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан (+config+settings) |

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHomeWs, WsMessage } from './ws'
-import { api, RoomsSnap } from './client'
+import { api, clearToken, MeDto, RoomsSnap } from './client'
 
 // Живий канал дому — ОДИН WS на все приложение (A5: точкові оновлення
 // замість refetch снапшота на кожен тік):
@@ -96,6 +96,20 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         qc.invalidateQueries({ queryKey: ['savings-summary'] })
         setWeekSavings(null) // після перемикання плану суму рахує свіжий refetch
         break
+      // N3 (#32): ключ самознищився — оновити список в Access; якщо це МОЯ
+      // key-сесія, наступний запит і так дасть 401 (auto-logout у client.ts),
+      // але проактивно повертаємо на логін одразу.
+      case 'key_expired': {
+        qc.invalidateQueries({ queryKey: ['keys'] })
+        const me = qc.getQueryData<MeDto & { session_kind?: string }>(['me'])
+        const expired = (m.data as { keys?: { user_id?: number }[] }).keys ?? []
+        if (me && me.session_kind === 'key' &&
+            expired.some((k) => k.user_id === me.id)) {
+          clearToken()
+          window.location.reload()
+        }
+        break
+      }
     }
   }, [qc])
 

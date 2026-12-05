@@ -508,15 +508,17 @@ function BenchBars({ rows }: { rows: RankDto[] }) {
 // ── R15: AI DECISIONS — лічильник + журнал рішень ШІ ────────────────
 
 type AiDecisionDto = {
-  ts: string; type: 'arbitrator' | 'proposal' | 'generation'; subtype: string
+  ts: string; type: 'arbitrator' | 'proposal' | 'generation' | 'system'; subtype: string
   title: string; input: any; outcome: string; tokens: number
   decided_by: string; ref_id: number
 }
 
 const TYPE_LABEL: Record<string, string> = {
-  arbitrator: 'ARBITRATOR', proposal: 'PROPOSAL', generation: 'GENERATION' }
+  arbitrator: 'ARBITRATOR', proposal: 'PROPOSAL', generation: 'GENERATION',
+  system: 'SYSTEM' }
 const TYPE_COLOR: Record<string, string> = {
-  arbitrator: 'var(--accent)', proposal: 'var(--green)', generation: 'var(--dim)' }
+  arbitrator: 'var(--accent)', proposal: 'var(--green)', generation: 'var(--dim)',
+  system: 'var(--warn, var(--accent))' }
 
 function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
   const [filter, setFilter] = useState<string>('all')
@@ -541,6 +543,7 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
     { key: 'arbitrator', label: `ARBITRATOR ${c.by_type.arbitrator}` },
     { key: 'proposal', label: `PROPOSALS ${c.by_type.proposal}` },
     { key: 'generation', label: `GENERATIONS ${c.by_type.generation}` },
+    { key: 'system', label: `SYSTEM ${c.by_type.system ?? 0}` },
   ]
 
   return (

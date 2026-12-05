@@ -438,6 +438,21 @@ def ensure_r12_columns(engine) -> None:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
 
 
+def ensure_n3_columns(engine) -> None:
+    """N3 (#32): вікно дії та самознищення ключів у СТАРИХ демо-БД.
+    Ідемпотентно — той самий патерн PRAGMA + ALTER, що й ensure_r12_columns."""
+    from sqlalchemy import text
+    from .models import AccessKey
+    wanted = {"valid_from": "DATETIME", "valid_until": "DATETIME",
+              "expired_at": "DATETIME"}
+    with engine.begin() as conn:
+        existing = [row[1] for row in
+                    conn.execute(text("PRAGMA table_info(access_keys)"))]
+        for col, ddl in wanted.items():
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE access_keys ADD COLUMN {col} {ddl}"))
+
+
 def localize_legacy_demo_data(db) -> None:
     """Translate built-in demo records in databases created by older versions.
 

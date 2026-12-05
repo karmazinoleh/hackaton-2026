@@ -1,16 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { QRCodeSVG } from 'qrcode.react'
 import { api, MeDto, roomEn } from '../api/client'
+import { useSim } from '../api/live'
 import { Pix } from '../pix'
 import { englishError, englishRole, englishText } from '../i18n'
 
-// ── ДОСТУП (E3 + R12) ─────────────────────────────────────────────
+// ── ДОСТУП (E3 + R12 + N3) ────────────────────────────────────────
 // Матриця прав для Owner: чекбокси grantів (PATCH /auth/permissions)
 // і пресети ролей (POST /auth/preset) — дія без рестарту, перевіряється
 // одразу в API і чаті. Default deny; '*'-рядок Owner — недоторканний.
 // R12: створення ПРОФІЛІВ (імʼя + пресет, опційний пароль) — разом із
 // профілем генерується унікальний КЛЮЧ доступу, який показується ОДИН
 // РАЗ (потім у БД лише хеш) + список ключів із ревокацією одним кліком.
+// N3 (#32): ключ може мати ВІКНО ДІЇ у віртуальному часі («дійсний лише
+// сьогодні з 14:00 до 17:00») — QR + одноразова картка, після вікна ключ
+// самознищується (сесія вмирає), власник бачить каундаун і може відкликати.
 
 type MatrixUser = {
   id: number; display_name: string; role: string
@@ -21,12 +26,34 @@ type KeyRow = {
   id: number; user_id: number; user: string; role: string
   key_hint: string; created_at: string | null; revoked_at: string | null
   active_sessions: number
+  // N3: вікно дії (віртуальний час) + статус для UI
+  valid_from: string | null; valid_until: string | null
+  expired_at: string | null; status?: string; seconds_left?: number | null
+}
+
+// Каундаун до самознищення/старту вікна: база — віртуальний час дому
+// (sim.now, WS tick щохвилини), між тіками інтерполяція реальними секундами.
+function CountLeft({ until, simNowMs, prefix }: { until: string; simNowMs: number; prefix: string }) {
+  const [, force] = useState(0)
+  const anchorRef = useRef<{ ms: number; at: number }>({ ms: simNowMs, at: Date.now() })
+  if (anchorRef.current.ms !== simNowMs) anchorRef.current = { ms: simNowMs, at: Date.now() }
+  useEffect(() => {
+    const t = setInterval(() => force((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const left = Date.parse(until) - (anchorRef.current.ms + (Date.now() - anchorRef.current.at))
+  if (left <= 0) return <span className="dim">—</span>
+  const h = Math.floor(left / 3600000)
+  const m = Math.floor((left % 3600000) / 60000)
+  const s = Math.floor((left % 60000) / 1000)
+  return <span>{prefix} {h}:{String(m).padStart(2, '0')}:{String(s).padStart(2, '0')}</span>
 }
 
 export default function Access() {
   const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const { data: mx, refetch } = useQuery<any>({ queryKey: ['matrix'], queryFn: () => api.get('/auth/matrix') })
   const { data: keyList, refetch: refetchKeys } = useQuery<any>({ queryKey: ['keys'], queryFn: () => api.get('/auth/keys') })
+  const { data: sim } = useSim()   // віртуальний час для каундаунів (WS tick)
   const [note, setNote] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -36,8 +63,15 @@ export default function Access() {
   const [pName, setPName] = useState('')
   const [pRole, setPRole] = useState('guest')
   const [pPassword, setPPassword] = useState('')
-  const [issuedKey, setIssuedKey] = useState<{ name: string; key: string } | null>(null)
+  // N3: вікно дії ключа (віртуальний час)
+  const [pWindow, setPWindow] = useState(false)
+  const [pDate, setPDate] = useState('')
+  const [pFrom, setPFrom] = useState('')
+  const [pUntil, setPUntil] = useState('')
+  const [issuedKey, setIssuedKey] = useState<{ name: string; key: string; window?: string } | null>(null)
   const [copied, setCopied] = useState(false)
+
+  const simNowMs = sim?.now ? Date.parse(sim.now) : null
 
   if (me && me.role !== 'owner') return (
     <div>
@@ -103,14 +137,22 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
   const createProfile = async () => {
     setBusy(true); setNote(null); setErr(null); setCopied(false)
     try {
-      const d: any = await api.post('/auth/users', {
+      const body: Record<string, unknown> = {
         display_name: pName.trim(),
         role: pRole,
         ...(pPassword ? { password: pPassword } : {}),
-      })
+      }
+      if (pWindow && pDate && pFrom && pUntil) {
+        body.valid_from = `${pDate}T${pFrom}`
+        body.valid_until = `${pDate}T${pUntil}`
+      }
+      const d: any = await api.post('/auth/users', body)
       // Ключ видно ОДИН РАЗ — далі в БД лише хеш (ревокація з Access).
-      setIssuedKey({ name: d.user.display_name, key: d.access_key })
+      const windowTxt = pWindow && pDate && pFrom && pUntil
+        ? `${pDate} ${pFrom} → ${pUntil} (home time)` : undefined
+      setIssuedKey({ name: d.user.display_name, key: d.access_key, window: windowTxt })
       setPName(''); setPRole('guest'); setPPassword(''); setCreateOpen(false)
+      setPWindow(false); setPDate(''); setPFrom(''); setPUntil('')
       refetch(); refetchKeys()
     } catch (e: any) {
       setErr('✗ ' + englishError(e?.data?.errors?.join('; ')
@@ -167,10 +209,34 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
               Cancel
             </button>
           </div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input type="checkbox" checked={pWindow}
+                onChange={(e) => {
+                  setPWindow(e.target.checked)
+                  if (e.target.checked && !pDate && sim?.now) setPDate(String(sim.now).slice(0, 10))
+                }} />
+              <span className="dim">Time-limited key (self-destructs)</span>
+            </label>
+            {pWindow && (
+              <>
+                <input type="date" value={pDate}
+                  onChange={(e) => setPDate(e.target.value)} />
+                <input type="time" value={pFrom}
+                  onChange={(e) => setPFrom(e.target.value)} />
+                <span className="dim">→</span>
+                <input type="time" value={pUntil}
+                  onChange={(e) => setPUntil(e.target.value)} />
+              </>
+            )}
+          </div>
           <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>
-            A unique access key is generated with the profile and shown once — share it
+            A unique access key is generated with the profile and shown once (QR + text) — share it
             instead of the password, or use both. Grants start from the preset and can be
             fine-tuned in the matrix below.
+            {pWindow && <> A <b>time-limited</b> key works only inside its window in home
+            (virtual) time — e.g. “cleaning Tuesday 14:00–17:00”: before it is “not active yet”,
+            after it self-destructs and its session dies.</>}
           </div>
         </div>
       )}
@@ -182,34 +248,46 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
             <Pix name="user" state="on" size={16} />
             <b>KEY ISSUED — {englishText(issuedKey.name)}</b>
           </div>
-          <div className="dim" style={{ fontSize: 12, margin: '6px 0' }}>
-            This key is shown only once. Copy it now and share it with this person —
-            they paste it on the login page to enter their own profile directly.
-          </div>
-          <code className="tag origin" style={{ fontSize: 14, wordBreak: 'break-all' }}>
-            {issuedKey.key}
-          </code>
-          <div className="row" style={{ gap: 8, marginTop: 8 }}>
-            <button className="btn tiny" onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(issuedKey.key)
-                setCopied(true)
-              } catch { setCopied(false) }
-            }}>
-              {copied ? '✓ Copied' : 'Copy key'}
-            </button>
-            <button className="btn ghost tiny" onClick={() => setIssuedKey(null)}>
-              I saved it — close
-            </button>
+          {issuedKey.window && (
+            <div className="tag mandatory" style={{ display: 'inline-block', margin: '8px 0 0' }}>
+              ⏳ Valid only: {issuedKey.window} — then it self-destructs
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+            <div style={{ background: '#fff', padding: 6, borderRadius: 4, flexShrink: 0 }}>
+              <QRCodeSVG value={issuedKey.key} size={96} marginSize={0} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="dim" style={{ fontSize: 12, margin: '6px 0' }}>
+                This key is shown only once. Scan the QR (or copy) and share it with this person —
+                they paste it on the login page to enter their own profile directly.
+              </div>
+              <code className="tag origin" style={{ fontSize: 14, wordBreak: 'break-all' }}>
+                {issuedKey.key}
+              </code>
+              <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                <button className="btn tiny" onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(issuedKey.key)
+                    setCopied(true)
+                  } catch { setCopied(false) }
+                }}>
+                  {copied ? '✓ Copied' : 'Copy key'}
+                </button>
+                <button className="btn ghost tiny" onClick={() => setIssuedKey(null)}>
+                  I saved it — close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Список ключів доступу: ревокація одним кліком */}
+      {/* Список ключів доступу: вікно дії/самознищення (N3) + ревокація одним кліком */}
       <div className="sec-title" style={{ marginTop: 6 }}>══════ <b>ACCESS KEYS</b> ══════</div>
       <div className="tbl"><table className="mx-table">
         <thead>
-          <tr><th>Profile</th><th>Role</th><th>Key</th><th>Created</th><th>Status</th><th></th></tr>
+          <tr><th>Profile</th><th>Role</th><th>Key</th><th>Created</th><th>Validity</th><th>Status</th><th></th></tr>
         </thead>
         <tbody>
           {(keyList?.keys ?? []).map((k: KeyRow) => (
@@ -218,13 +296,30 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
               <td><span className="tag">{englishRole(k.role)}</span></td>
               <td><code>…{k.key_hint}</code></td>
               <td className="dim">{(k.created_at ?? '').slice(0, 16).replace('T', ' ')}</td>
-              <td>
-                {k.revoked_at
-                  ? <span className="tag" style={{ color: 'var(--dim)' }}>REVOKED</span>
-                  : <span className="tag mandatory">ACTIVE{k.active_sessions > 0 ? ` · ${k.active_sessions} live` : ''}</span>}
+              <td className="dim">
+                {k.valid_from && k.valid_until
+                  ? <span style={{ whiteSpace: 'nowrap' }}>
+                      {k.valid_from.slice(0, 16).replace('T', ' ')} → {k.valid_until.slice(11, 16)}
+                      {k.status === 'active' && k.valid_until && simNowMs != null && (
+                        <CountLeft until={k.valid_until} simNowMs={simNowMs} prefix="· ⏳" />
+                      )}
+                      {k.status === 'scheduled' && k.valid_from && simNowMs != null && (
+                        <CountLeft until={k.valid_from} simNowMs={simNowMs} prefix="· starts in" />
+                      )}
+                    </span>
+                  : <span>—</span>}
               </td>
               <td>
-                {!k.revoked_at && (
+                {k.status === 'revoked' || (!k.status && k.revoked_at)
+                  ? <span className="tag" style={{ color: 'var(--dim)' }}>REVOKED</span>
+                  : k.status === 'expired'
+                    ? <span className="tag" style={{ color: 'var(--dim)' }}>EXPIRED · self-destructed</span>
+                    : k.status === 'scheduled'
+                      ? <span className="tag">SCHEDULED</span>
+                      : <span className="tag mandatory">ACTIVE{k.active_sessions > 0 ? ` · ${k.active_sessions} live` : ''}</span>}
+              </td>
+              <td>
+                {(k.status ? k.status !== 'revoked' && k.status !== 'expired' : !k.revoked_at) && (
                   <button className="btn ghost tiny" disabled={busy} onClick={() => revokeKey(k)}>
                     Revoke
                   </button>)}
@@ -232,7 +327,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
             </tr>
           ))}
           {(keyList?.keys ?? []).length === 0 && (
-            <tr><td colSpan={6} className="dim">No access keys yet — create a profile above.</td></tr>)}
+            <tr><td colSpan={7} className="dim">No access keys yet — create a profile above.</td></tr>)}
         </tbody>
       </table></div>
 
@@ -309,13 +404,19 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
       ))}
 
       <div className="rp-block" style={{ marginTop: 14 }}>
-        <h3>R12 DEMO SCENARIO</h3>
+        <h3>R12 + N3 DEMO SCENARIO</h3>
         <div className="dim" style={{ fontSize: 13, lineHeight: 1.7 }}>
           1) Create a Guest profile (e.g. “Flower waterer”) → copy the access key from the one-time card.<br />
           2) Sign out → login page → “Access key” → paste the key → you are in that profile directly,
           the account selector is hidden and /auth/attach returns 403.<br />
           3) In this profile: /savings → 403, other people&apos;s devices → 403 (parity with Mark).<br />
-          4) Back as Owner → ACCESS KEYS → “Revoke” → that session dies on the spot; the key can no longer log in.
+          4) Back as Owner → ACCESS KEYS → “Revoke” → that session dies on the spot; the key can no longer log in.<br />
+          <b>N3 — self-destructing guest key:</b> create a profile with the “Time-limited key”
+          window set to today <i>now+30 min → now+90 min</i> (home time) → scan/copy the QR key →
+          sign in with it → back as Owner: the ACCESS KEYS row shows a live countdown →
+          on the /sim page skip 2 h of home time → the key self-destructs: the guest session
+          dies on its next request (back at login), the row shows “EXPIRED · self-destructed”,
+          and the event appears in /reports → AI decisions → SYSTEM.
         </div>
       </div>
     </div>

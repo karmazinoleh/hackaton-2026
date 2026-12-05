@@ -187,10 +187,12 @@ def ai_decisions(request: Request, days: int = 7, type: str | None = None,
     if days < 1 or days > 30:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
                                   "errors": ["days must be between 1 and 30"]})
-    if type is not None and type not in ("arbitrator", "proposal", "generation"):
+    if type is not None and type not in ("arbitrator", "proposal", "generation",
+                                         "system"):
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
                                   "errors": ["type must be one of: "
-                                             "arbitrator, proposal, generation"]})
+                                             "arbitrator, proposal, generation, "
+                                             "system"]})
     from ..ai.decisions import collect
     return collect(db, request.app.state.rt.clock.now(), days=days, kind=type)
 

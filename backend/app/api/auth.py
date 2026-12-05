@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -53,13 +53,31 @@ class LoginBody(BaseModel):
     key: str | None = None   # R12: вхід за унікальним ключем доступу
 
 
+def _virtual_now(request: Request | None) -> datetime | None:
+    """Віртуальний час дому для перевірки вікна ключа (N3).
+
+    request None -> прямий виклик у тестах без рантайму: перевірку вікна
+    пропускаємо (юніт-тести викликають window_error/expire_due_keys явно).
+    """
+    if request is None:
+        return None
+    rt = getattr(getattr(request, "app", None), "state", None)
+    rt = getattr(rt, "rt", None)
+    clock = getattr(rt, "clock", None)
+    return clock.now() if clock is not None else None
+
+
 @router.post("/login")
-def login(body: LoginBody, db: Session = Depends(get_db)):
+def login(body: LoginBody, request: Request = None,
+          db: Session = Depends(get_db)):
     """Вхід у систему одним із трьох способів (R12):
 
     1. унікальний ключ доступу  -> key-сесія, ПРИВ'ЯЗАНА до свого профілю;
     2. логін + пароль профілю   -> password-сесія (профілі, створені в Access);
     3. демо-оператор admin      -> admin-сесія до Owner (attach для RBAC-демо).
+
+    N3: ключ із вікном дії працює лише у своєму вікні ВІРТУАЛЬНОГО часу:
+    до початку — «not active yet», після закінчення — «ключ прострочений».
     """
     # 1) Ключ доступу: знайти НЕВІДКЛИКАНИЙ запис за хешем
     if body.key:
@@ -71,6 +89,15 @@ def login(body: LoginBody, db: Session = Depends(get_db)):
                .filter(AccessKey.key_hash == keys_sec.hash_access_key(plain))
                .first())
         if rec is None or rec.revoked_at is not None:
+            raise HTTPException(401, "ACCESS_DENIED: Invalid or revoked access key.")
+        # N3: вікно дії — за ВІРТУАЛЬНИМ годинником дому (rt.clock.now()).
+        # request відсутній лише при прямому виклику в юніт-тестах (без рантайму).
+        now = _virtual_now(request)
+        if now is not None:
+            err = keys_sec.window_error(rec.valid_from, rec.valid_until, now)
+            if err:
+                raise HTTPException(401, err)
+        if rec.expired_at is not None:
             raise HTTPException(401, "ACCESS_DENIED: Invalid or revoked access key.")
         user = db.get(User, rec.user_id)
         if user is None:
@@ -149,6 +176,42 @@ class UserCreate(BaseModel):
     grants: list[GrantItem] | None = None   # матриця прав (замінює пресет)
     password: str | None = Field(default=None, min_length=4, max_length=128)
     with_key: bool = True          # згенерувати унікальний ключ доступу
+    # N3: вікно дії ключа (ВІРТУАЛЬНИЙ час) — обидва поля одразу або жодне.
+    # Формат "YYYY-MM-DDTHH:MM" (фронт збирає з date- та time-інпутів).
+    valid_from: str | None = None
+    valid_until: str | None = None
+
+
+def parse_valid_window(valid_from: str | None,
+                       valid_until: str | None) -> tuple[datetime, datetime] | None:
+    """Розібрати вікно дії ключа; (from, until) або None (вікна нема).
+
+    Помилки — людською мовою (422 VALIDATION_FAILED + errors[] за конвенцією).
+    """
+    if not valid_from and not valid_until:
+        return None
+    errors: list[str] = []
+
+    def _parse(v: str | None, label: str) -> datetime | None:
+        if not v:
+            errors.append(f"Validity window: '{label}' is required "
+                          f"when the other bound is set.")
+            return None
+        try:
+            dt = datetime.fromisoformat(v.strip())
+        except ValueError:
+            errors.append(f"Validity window: '{label}' must look like "
+                          f"YYYY-MM-DDTHH:MM (home/virtual time), got “{v}”.")
+            return None
+        return dt
+
+    f = _parse(valid_from, "valid_from")
+    u = _parse(valid_until, "valid_until")
+    if f is not None and u is not None and f >= u:
+        errors.append("Validity window: 'valid_from' must be before 'valid_until'.")
+    if errors:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": errors})
+    return (f, u)  # type: ignore[return-value]
 
 
 def _slugify_login(db: Session, display_name: str, explicit: str | None) -> str:
@@ -176,7 +239,11 @@ def create_user(body: UserCreate,
                 owner: User = Depends(require_owner), db=Depends(get_db)):
     """Створити профіль (owner-only): імʼя, пресет/матриця прав, опційний
     пароль; разом із профілем — унікальний ключ доступу, який показується
-    ОДИН РАЗ у цій відповіді (у БД лишається лише хеш)."""
+    ОДИН РАЗ у цій відповіді (у БД лишається лише хеш).
+
+    N3: опційне ВІКНО ДІЇ ключа (valid_from/valid_until у віртуальному часі) —
+    «дійсний лише сьогодні з 14:00 до 17:00». Після вікна ключ анулюється
+    сам (хвилинний sweep), живі key-сесії вмирають."""
     if body.role not in ROLE_PRESETS:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
                                    "errors": [f"Unknown role “{body.role}”; "
@@ -185,6 +252,7 @@ def create_user(body: UserCreate,
     if not display:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
                                    "errors": ["Profile name cannot be empty."]})
+    window = parse_valid_window(body.valid_from, body.valid_until)
 
     user = User(name=body.name or display, display_name=display, role=body.role)
     if body.password:
@@ -202,7 +270,9 @@ def create_user(body: UserCreate,
     plain = None
     if body.with_key:
         plain, key_hash, hint = keys_sec.new_access_key()
-        db.add(AccessKey(user_id=user.id, key_hash=key_hash, key_hint=hint))
+        db.add(AccessKey(user_id=user.id, key_hash=key_hash, key_hint=hint,
+                         valid_from=window[0] if window else None,
+                         valid_until=window[1] if window else None))
     db.commit()
 
     resp = {"user": me_payload(db, user), "permissions": perm_summary(db, user.id)}
@@ -238,22 +308,52 @@ def delete_user(user_id: int, owner: User = Depends(require_owner),
 
 # ---------- R12: ключі доступу (список + ревокація одним кліком) ----------
 
-def keys_payload(db: Session) -> list[dict]:
+def keys_payload(db: Session, now: datetime | None = None) -> list[dict]:
+    """Список ключів для Access (owner). now — віртуальний час дому: з ним
+    рахується чесний статус вікна (N3) і секунди до самознищення."""
     rows = (db.query(AccessKey).order_by(AccessKey.id.desc()).all())
     users = {u.id: u for u in db.query(User).all()}
-    return [{"id": k.id, "user_id": k.user_id,
-             "user": users[k.user_id].display_name if k.user_id in users else "?",
-             "role": users[k.user_id].role if k.user_id in users else "?",
-             "key_hint": k.key_hint,
-             "created_at": k.created_at.isoformat() if k.created_at else None,
-             "revoked_at": k.revoked_at.isoformat() if k.revoked_at else None,
-             "active_sessions": tokens.count_by_key_id(k.id)}
-            for k in rows]
+    out = []
+    for k in rows:
+        status, seconds_left = "active", None
+        if now is not None:
+            if k.revoked_at is not None:
+                status = "revoked"
+            elif k.expired_at is not None:
+                status = "expired"
+            elif k.valid_until is not None and now >= k.valid_until:
+                status = "expired"          # sweep ще не дійшов — показуємо чесно
+            elif k.valid_from is not None and now < k.valid_from:
+                status = "scheduled"
+            if status == "active" and k.valid_until is not None:
+                seconds_left = max(0, int((k.valid_until - now).total_seconds()))
+        elif k.revoked_at is not None:
+            status = "revoked"
+        elif k.expired_at is not None:
+            status = "expired"
+        out.append({
+            "id": k.id, "user_id": k.user_id,
+            "user": users[k.user_id].display_name if k.user_id in users else "?",
+            "role": users[k.user_id].role if k.user_id in users else "?",
+            "key_hint": k.key_hint,
+            "created_at": k.created_at.isoformat() if k.created_at else None,
+            "revoked_at": k.revoked_at.isoformat() if k.revoked_at else None,
+            # N3: вікно дії (віртуальний час) + статус для UI
+            "valid_from": k.valid_from.isoformat() if k.valid_from else None,
+            "valid_until": k.valid_until.isoformat() if k.valid_until else None,
+            "expired_at": k.expired_at.isoformat() if k.expired_at else None,
+            "status": status,
+            "seconds_left": seconds_left,
+            "active_sessions": tokens.count_by_key_id(k.id),
+        })
+    return out
 
 
 @router.get("/keys")
-def list_keys(owner: User = Depends(require_owner), db=Depends(get_db)):
-    return {"keys": keys_payload(db)}
+def list_keys(request: Request = None,
+              owner: User = Depends(require_owner), db=Depends(get_db)):
+    now = _virtual_now(request)
+    return {"keys": keys_payload(db, now=now), "now": now.isoformat() if now else None}
 
 
 class KeyRevoke(BaseModel):
@@ -261,14 +361,15 @@ class KeyRevoke(BaseModel):
 
 
 @router.post("/keys/revoke")
-def revoke_key(body: KeyRevoke, owner: User = Depends(require_owner),
-               db=Depends(get_db)):
+def revoke_key(body: KeyRevoke, request: Request = None,
+               owner: User = Depends(require_owner), db=Depends(get_db)):
     """Відкликати ключ: ключ анульовано + усі його живі сесії вмирають."""
     rec = db.get(AccessKey, body.key_id)
     if not rec:
         raise HTTPException(404, f"KEY_NOT_FOUND: Access key with id={body.key_id} was not found.")
     if rec.revoked_at is None:
-        rec.revoked_at = datetime.utcnow()
+        now = _virtual_now(request) or datetime.utcnow()
+        rec.revoked_at = now
         db.commit()
     killed = tokens.revoke_by_key_id(rec.id)
     return {"ok": True, "key_id": rec.id, "sessions_closed": killed}
