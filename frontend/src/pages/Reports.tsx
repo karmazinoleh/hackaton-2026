@@ -558,36 +558,69 @@ type HourDto = { hour: number; kwh: number; cost_pln: number }
 
 /** Профіль доби (E4): бар = kWh години. Години найдешевшої смуги тарифу —
  * зелені (туди оптимізатор і зсунув навантаження), пікова година —
- * червона обводка. Власний SVG у стилі pg-curve, без залежностей. */
+ * червона обводка. Y-вісь з kWh + сітка + підпис «як читати» — щоб було
+ * зрозуміло, що означає висота стовпчиків. Власний SVG у стилі pg-curve,
+ * без залежностей. */
 function ProfileBars({ hours, bands, peakHour }:
                      { hours: HourDto[]; bands: BandDto[]; peakHour: number | null }) {
-  const W = 960, H = 150, AXIS = 116, BW = 30
-  const gap = (W - hours.length * BW) / (hours.length + 1)
+  const W = 960, H = 170, PB = 30, PT = 14, LABEL = 44
+  const AXIS = H - PB
+  const plotH = AXIS - PT
+  const BW = 26
+  const gap = (W - LABEL - hours.length * BW) / (hours.length + 1)
   const max = Math.max(...hours.map((h) => h.kwh), 0.01)
+  // рівна шкала kWh: крок із набору «гарних» чисел, 4–5 поділок
+  const nice = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20]
+  const step = nice.find((s) => s >= max / 4) ?? Math.ceil(max / 4 / 10) * 10
+  const top = step * Math.ceil(max / step)
+  const y = (v: number) => AXIS - (v / top) * plotH
   const cheapest = bands.length ? Math.min(...bands.map((b) => b.price)) : null
   const inCheapest = (hour: number) => cheapest != null && bands.some(
     (b) => b.price === cheapest && b.starts_min <= hour * 60 && hour * 60 < b.ends_min)
+  const ticks: number[] = []
+  for (let v = 0; v <= top + 0.001; v += step) ticks.push(Math.round(v * 10) / 10)
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
-      {hours.map((h) => {
-        const x = gap + h.hour * (BW + gap)
-        const bh = Math.max((h.kwh / max) * (AXIS - 20), 0)
-        const cheap = inCheapest(h.hour)
-        return (
-          <g key={h.hour}>
-            <rect x={x} y={AXIS - bh} width={BW} height={Math.max(bh, 0.5)}
-                  fill={cheap ? 'var(--green)' : 'var(--accent)'}
-                  opacity={h.kwh > 0 ? 0.85 : 0.3}
-                  stroke={h.hour === peakHour ? 'var(--red)' : 'none'} strokeWidth={1.5} />
-            {h.hour % 3 === 0 && (
-              <text x={x + BW / 2} y={AXIS + 14} fontSize={9} textAnchor="middle"
-                    fill="var(--dim)">{String(h.hour).padStart(2, '0')}</text>
-            )}
+    <div style={{ marginTop: 10 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
+        {/* Y-вісь (kWh) + сітка */}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={LABEL} x2={W - 4} y1={y(t)} y2={y(t)} stroke="var(--line)"
+                  strokeDasharray={t === 0 ? undefined : '3 4'} strokeWidth={1} />
+            <text x={LABEL - 6} y={y(t) + 3.5} fontSize={9.5} textAnchor="end"
+                  fill="var(--dim)">{t}</text>
           </g>
-        )
-      })}
-      <line x1={0} x2={W} y1={AXIS} y2={AXIS} stroke="var(--line)" strokeWidth={1} />
-    </svg>
+        ))}
+        <text x={LABEL - 6} y={PT - 4} fontSize={9.5} textAnchor="end"
+              fill="var(--dim)">kWh</text>
+        {hours.map((h) => {
+          const x = LABEL + gap + h.hour * (BW + gap)
+          const bh = Math.max((h.kwh / top) * plotH, 0)
+          const cheap = inCheapest(h.hour)
+          return (
+            <g key={h.hour}>
+              <title>{`${String(h.hour).padStart(2, '0')}:00 — ${h.kwh.toFixed(2)} kWh · ${h.cost_pln.toFixed(2)} PLN${cheap ? ' · cheapest band' : ''}${h.hour === peakHour ? ' · peak hour' : ''}`}</title>
+              <rect x={x} y={AXIS - bh} width={BW} height={Math.max(bh, 0.5)}
+                    fill={cheap ? 'var(--green)' : 'var(--accent)'}
+                    opacity={h.kwh > 0 ? 0.85 : 0.3}
+                    stroke={h.hour === peakHour ? 'var(--red)' : 'none'} strokeWidth={1.5} />
+              {h.hour % 3 === 0 && (
+                <text x={x + BW / 2} y={AXIS + 14} fontSize={9} textAnchor="middle"
+                      fill="var(--dim)">{String(h.hour).padStart(2, '0')}</text>
+              )}
+            </g>
+          )
+        })}
+        <line x1={LABEL} x2={W} y1={AXIS} y2={AXIS} stroke="var(--line)" strokeWidth={1} />
+      </svg>
+      <div className="rp-row dim" style={{ fontSize: 11.5, marginTop: 2 }}>
+        Column height — electricity used in that hour (kWh, left axis).
+        <span style={{ color: 'var(--green)' }}>Green</span> — hour falls in the
+        cheapest price band: the optimizer shifts flexible loads (boiler,
+        battery, washer) there. <span style={{ color: 'var(--red)' }}>Red
+        outline</span> — peak hour of the day.
+      </div>
+    </div>
   )
 }
 
@@ -609,61 +642,103 @@ function PxBar({ v, v2 }: { v?: number; v2?: number }) {
 
 type DayDto = { date: string; kwh: number; cost_pln: number; saved_pln: number }
 
-/** Денні бари: сірий верх = baseline «без системи» (факт + заощадження
- * оптимізатора), акцентний низ = факт. Довжина бари — вартість, PLN.
+/** Денні бари: акцентний низ = факт, зелений верх = заощадження оптимізатора
+ * (повна бара = baseline «без системи»). Y-вісь з цінами (PLN) + сітка —
+ * щоб висота бар читалась; лейбл над барою дворядковий (ціна /
+ * заощадження), кожен рядок короткий і не залазить на сусідні стовпчики.
  * Ширина бари адаптивна: на 30 днів (MONTH) фіксовані 64px не влазять
  * у viewBox 960 — щільний режим (вузькі бари, лейбли коротші). */
 function DayBars({ days }: { days: DayDto[] }) {
-  const W = 960, H = 130, AXIS = 96
+  const W = 960, H = 160, PB = 30, PT = 38, LABEL = 48
+  const AXIS = H - PB
+  const plotH = AXIS - PT
+  const maxVal = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
+  // гарна рівна шкала: крок кратний 5, зверху рівна сітка
+  const step = Math.max(5, Math.ceil(maxVal / 4 / 5) * 5)
+  const top = step * Math.ceil(maxVal / step)
+  const y = (v: number) => AXIS - (v / top) * plotH
   const gap = 8
-  const bw = Math.min(64, (W - gap * (days.length + 1)) / Math.max(days.length, 1))
+  const bw = Math.min(64, (W - LABEL - gap * (days.length + 1)) / Math.max(days.length, 1))
   const narrow = bw < 48          // 30 днів: лейбли без деталей, шрифт менший
   const total = days.length * bw + (days.length + 1) * gap
-  const x0 = (W - total) / 2 + gap
+  const x0 = LABEL + (W - LABEL - total) / 2 + gap
   const x = (i: number) => x0 + i * (bw + gap)
-  const max = Math.max(...days.map((d) => d.cost_pln + d.saved_pln), 0.01)
-  const h = (v: number) => (v / max) * 72
   const fs = narrow ? 8.5 : 10
+  const ticks: number[] = []
+  for (let v = 0; v <= top + 0.01; v += step) ticks.push(v)
   return (
     <div style={{ marginTop: 10 }}>
       <div className="rp-row dim" style={{ fontSize: 11 }}>
         <span><span style={{ color: 'var(--accent)' }}>■</span> actual cost</span>
         <span><span style={{ color: 'var(--green)' }}>■</span> saved by optimizer
-          (bar = baseline without the system)</span>
+          (full bar = baseline without the system)</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
+        {/* Y-вісь (PLN) + сітка */}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={LABEL} x2={W - 4} y1={y(t)} y2={y(t)} stroke="var(--line)"
+                  strokeDasharray={t === 0 ? undefined : '3 4'} strokeWidth={1} />
+            <text x={LABEL - 6} y={y(t) + 3.5} fontSize={9.5} textAnchor="end"
+                  fill="var(--dim)">{t}</text>
+          </g>
+        ))}
+        <text x={LABEL - 6} y={PT - 10} fontSize={9.5} textAnchor="end"
+              fill="var(--dim)">PLN</text>
         {days.map((d, i) => {
           // заощадження оптимізатора — переносення навантаження на дешеві
           // години (0.2–0.5 PLN/день проти витрат 36–115 PLN): у масштабі
           // графіка це частка пікселя, тож непорожньому saved — мін. 3px
-          const hAct = h(d.cost_pln)
-          const hSav = d.saved_pln > 0 ? Math.max(h(d.saved_pln), 3) : 0
+          const hAct = y(0) - y(d.cost_pln)
+          const hSav = d.saved_pln > 0 ? Math.max(y(0) - y(d.cost_pln + d.saved_pln), 3) : 0
+          const barTop = AXIS - hAct - hSav
           const noData = d.kwh === 0 && d.cost_pln === 0 && d.saved_pln === 0
           return (
             <g key={d.date}>
-              <rect x={x(i)} y={AXIS - hAct - hSav} width={bw} height={hSav}
+              <title>{`${d.date}: ${d.cost_pln.toFixed(2)} PLN, saved ${d.saved_pln.toFixed(2)} PLN, ${d.kwh.toFixed(1)} kWh`}</title>
+              <rect x={x(i)} y={barTop} width={bw} height={hSav}
                     fill="var(--green)" opacity={0.85} />
               <rect x={x(i)} y={AXIS - hAct} width={bw} height={hAct}
                     fill="var(--accent)" opacity={0.8} />
               <line x1={x(i)} x2={x(i) + bw} y1={AXIS} y2={AXIS}
                     stroke="var(--line)" strokeWidth={1} />
+              {/* дворядковий лейбл над своєю барою: кожен рядок ≤ 11
+                  символів — не залазить на сусідні стовпчики */}
               {noData
                 ? <text x={x(i) + bw / 2} y={AXIS - 4} fontSize={fs} textAnchor="middle"
                         fill="var(--dim)">—</text>
-                : <text x={x(i) + bw / 2} y={AXIS - hAct - hSav - 4} fontSize={fs}
-                        textAnchor="middle" fill="var(--text)">
-                    {d.cost_pln.toFixed(0)} PLN{!narrow && d.saved_pln > 0
-                      ? <tspan fill="var(--green)"> · +{d.saved_pln.toFixed(2)} saved</tspan>
-                      : null}
-                  </text>}
+                : narrow
+                  ? <text x={x(i) + bw / 2} y={barTop - 5} fontSize={fs}
+                          textAnchor="middle" fill="var(--text)">
+                      {d.cost_pln.toFixed(0)}
+                    </text>
+                  : <>
+                      <text x={x(i) + bw / 2} y={barTop - 15} fontSize={fs}
+                            textAnchor="middle" fill="var(--text)">
+                        {d.cost_pln.toFixed(0)} PLN
+                      </text>
+                      {d.saved_pln > 0 && (
+                        <text x={x(i) + bw / 2} y={barTop - 4} fontSize={fs}
+                              textAnchor="middle" fill="var(--green)">
+                          +{d.saved_pln.toFixed(2)} saved
+                        </text>
+                      )}
+                    </>}
               <text x={x(i) + bw / 2} y={AXIS + 14} fontSize={fs} textAnchor="middle"
-                    fill="var(--dim)">
-                {narrow ? d.date.slice(5) : `${d.date.slice(5)} · ${d.kwh.toFixed(1)} kWh`}
-              </text>
+                    fill="var(--dim)">{d.date.slice(5)}</text>
+              {!narrow && (
+                <text x={x(i) + bw / 2} y={AXIS + 25} fontSize={fs} textAnchor="middle"
+                      fill="var(--dim)">{d.kwh.toFixed(1)} kWh</text>
+              )}
             </g>
           )
         })}
       </svg>
+      <div className="rp-row dim" style={{ fontSize: 11.5, marginTop: 2 }}>
+        Column height — cost of the day (PLN, left axis). The green cap is what
+        the optimizer saved by shifting loads to cheaper hours; the full bar is
+        what the day would have cost without the system.
+      </div>
     </div>
   )
 }
