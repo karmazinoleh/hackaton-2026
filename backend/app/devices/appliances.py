@@ -22,6 +22,8 @@ class Light(BaseDevice):
             "set_brightness": {"params": {"brightness": {"type": "number", "min": 1, "max": 100}}},
         },
         "telemetry": ["power", "brightness", "power_w"],
+        "settings": {"watts": {"type": "number", "min": 1, "max": 100,
+                                "label": "Потужність лампи, Вт"}},
         "defaults": {"config": {"watts": 12}},
     }
 
@@ -60,6 +62,8 @@ class SmartPlug(BaseDevice):
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["power", "power_w"],
+        "settings": {"load_w": {"type": "number", "min": 1, "max": 3000,
+                                 "label": "Навантаження розетки, Вт"}},
         "defaults": {"config": {"load_w": 40}},
     }
 
@@ -93,6 +97,12 @@ class CoffeeMachine(BaseDevice):
                                                     "default": 8}}},
                     "turn_off": {"params": {}}},
         "telemetry": ["brewing", "power_w"],
+        "settings": {
+            "watts": {"type": "number", "min": 300, "max": 2000,
+                      "label": "Потужність, Вт"},
+            "default_minutes": {"type": "number", "min": 1, "max": 30,
+                                "label": "Стандартне заварювання, хв"},
+        },
         "defaults": {"config": {"watts": 900, "default_minutes": 8}},
     }
 
@@ -133,6 +143,8 @@ class WashingMachine(BaseDevice):
                                                                   "default": 90}}},
                     "turn_off": {"params": {}}},
         "telemetry": ["running", "power_w"],
+        "settings": {"watts": {"type": "number", "min": 100, "max": 2000,
+                                "label": "Потужність прання, Вт"}},
         "defaults": {"config": {"watts": 500}},
     }
 
@@ -175,6 +187,10 @@ class Kettle(BaseDevice):
         },
         "actions": {"turn_on": {"params": {}}, "turn_off": {"params": {}}},
         "telemetry": ["temp_c", "power_w"],
+        "settings": {
+            "volume_l": {"type": "number", "min": 0.2, "max": 2.0, "label": "Об'єм, л"},
+            "watts": {"type": "number", "min": 500, "max": 3000, "label": "Потужність, Вт"},
+        },
         "defaults": {"config": {"volume_l": 1.7, "watts": 2000}},
     }
 
@@ -225,6 +241,12 @@ class TV(BaseDevice):
             "set_volume": {"params": {"volume": {"type": "number", "min": 0, "max": 100}}},
         },
         "telemetry": ["power", "power_w"],
+        "settings": {
+            "watts_on": {"type": "number", "min": 20, "max": 500,
+                         "label": "Споживання у роботі, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 20,
+                          "label": "Standby («вампір»), Вт"},
+        },
         "defaults": {"config": {"watts_on": 110, "standby_w": 5}},
     }
 
@@ -272,6 +294,14 @@ class RobotVacuum(BaseDevice):
             "dock": {"params": {}},
         },
         "telemetry": ["state", "battery_pct", "power_w"],
+        "settings": {
+            "watts_clean": {"type": "number", "min": 20, "max": 200,
+                            "label": "Потужність прибирання, Вт"},
+            "drain_pct_per_min": {"type": "number", "min": 0.2, "max": 5,
+                                  "label": "Розряд батареї, %/хв"},
+            "charge_pct_per_min": {"type": "number", "min": 0.5, "max": 10,
+                                   "label": "Заряд на базі, %/хв"},
+        },
         "defaults": {"config": {"watts_clean": 55, "drain_pct_per_min": 1.0,
                                   "charge_pct_per_min": 2.0}},
     }
@@ -335,6 +365,11 @@ class Humidifier(BaseDevice):
             "refill": {"params": {}},
         },
         "telemetry": ["water_pct", "power_w"],
+        "settings": {
+            "watts": {"type": "number", "min": 10, "max": 200, "label": "Потужність, Вт"},
+            "drain_pct_per_h": {"type": "number", "min": 1, "max": 30,
+                                "label": "Витрата води, %/год"},
+        },
         "defaults": {"config": {"watts": 30, "drain_pct_per_h": 6.0}},
     }
 
@@ -384,6 +419,8 @@ class Dishwasher(BaseDevice):
                                                                   "default": 90}}},
                     "turn_off": {"params": {}}},
         "telemetry": ["running", "power_w"],
+        "settings": {"watts": {"type": "number", "min": 100, "max": 2000,
+                                "label": "Потужність миття, Вт"}},
         "defaults": {"config": {"watts": 800}},
     }
 

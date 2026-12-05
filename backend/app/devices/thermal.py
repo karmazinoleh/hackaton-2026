@@ -56,6 +56,15 @@ class Boiler(ThermalDevice):
             "turn_off": {"params": {}},
         },
         "telemetry": ["temp_c", "power_w"],
+        "settings": {
+            "volume_l": {"type": "number", "min": 30, "max": 300, "label": "Об'єм, л"},
+            "watts_eco": {"type": "number", "min": 300, "max": 3000,
+                          "label": "Потужність eco, Вт"},
+            "watts_boost": {"type": "number", "min": 300, "max": 3000,
+                            "label": "Потужність boost, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 50,
+                          "label": "Чергове споживання, Вт"},
+        },
         "defaults": {"config": {"volume_l": 80, "watts_eco": 800, "watts_boost": 2000,
                                  "standby_w": 15}},
     }
@@ -102,6 +111,15 @@ class ClimateHeater(ThermalDevice):
             "turn_on": {"params": {}}, "turn_off": {"params": {}},
         },
         "telemetry": ["temp_c", "power_w"],
+        "settings": {
+            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Об'єм, л"},
+            "watts_eco": {"type": "number", "min": 100, "max": 2000,
+                          "label": "Потужність eco, Вт"},
+            "watts_boost": {"type": "number", "min": 100, "max": 2000,
+                            "label": "Потужність boost, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 50,
+                          "label": "Чергове споживання, Вт"},
+        },
         "defaults": {"config": {"volume_l": 120, "watts_eco": 750, "watts_boost": 1500,
                                  "standby_w": 5}},
     }
@@ -140,6 +158,15 @@ class Thermostat(ThermalDevice):
             "turn_on": {"params": {}}, "turn_off": {"params": {}},
         },
         "telemetry": ["temp_c", "heating", "power_w"],
+        "settings": {
+            "volume_l": {"type": "number", "min": 10, "max": 300, "label": "Об'єм, л"},
+            "watts_eco": {"type": "number", "min": 100, "max": 2000,
+                          "label": "Потужність eco, Вт"},
+            "watts_boost": {"type": "number", "min": 100, "max": 2000,
+                            "label": "Потужність boost, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 50,
+                          "label": "Чергове споживання, Вт"},
+        },
         "defaults": {"config": {"volume_l": 90, "watts_eco": 600, "watts_boost": 1200,
                                   "standby_w": 2}},
     }
@@ -199,6 +226,14 @@ class AirConditioner(BaseDevice):
             "turn_on": {"params": {}}, "turn_off": {"params": {}},
         },
         "telemetry": ["temp_c", "power_w"],
+        "settings": {
+            "watts_cool": {"type": "number", "min": 100, "max": 3000,
+                           "label": "Потужність охолодження, Вт"},
+            "watts_fan": {"type": "number", "min": 10, "max": 300,
+                          "label": "Потужність вентиляції, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 50,
+                          "label": "Чергове споживання, Вт"},
+        },
         "defaults": {"config": {"watts_cool": 900, "watts_fan": 60, "standby_w": 3}},
     }
 
@@ -268,6 +303,16 @@ class FloorHeating(ThermalDevice):
             "turn_on": {"params": {}}, "turn_off": {"params": {}},
         },
         "telemetry": ["temp_c", "power_w"],
+        "settings": {
+            "volume_l": {"type": "number", "min": 100, "max": 2000,
+                         "label": "Теплова інерція (екв. об'єм), л"},
+            "watts_eco": {"type": "number", "min": 100, "max": 1500,
+                          "label": "Потужність eco, Вт"},
+            "watts_boost": {"type": "number", "min": 100, "max": 1500,
+                            "label": "Потужність boost, Вт"},
+            "standby_w": {"type": "number", "min": 0, "max": 50,
+                          "label": "Чергове споживання, Вт"},
+        },
         "defaults": {"config": {"volume_l": 800, "watts_eco": 400, "watts_boost": 700,
                                   "standby_w": 2}},
     }

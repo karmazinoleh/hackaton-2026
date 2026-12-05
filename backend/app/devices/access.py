@@ -7,6 +7,9 @@ from .registry import register
 
 @register
 class SmartLock(BaseDevice):
+    """Вхідні двері. sensitive=True -> unlock потребує окремого permission.
+    auto_relock_min > 0: через N хвилин після unlock двері самі замикаються
+    (безпека; фізика тиха — EventLog лише для дискретних дій)."""
     type = "smart_lock"
     display = "Вхідні двері"
     sensitive = True
@@ -21,6 +24,9 @@ class SmartLock(BaseDevice):
             "unlock": {"params": {}, "requires": "unlock"},  # гранулярний дозвіл!
         },
         "telemetry": ["lock", "door"],
+        "settings": {"auto_relock_min": {"type": "number", "min": 0, "max": 60,
+                                         "label": "Авто-замикання через, хв (0=вимк)"}},
+        "defaults": {"config": {"auto_relock_min": 0}},
     }
 
     def initial_state(self) -> dict:
@@ -33,6 +39,18 @@ class SmartLock(BaseDevice):
             self._set(lock="unlocked", last_unlock=str(now))
         else:
             super().apply_action(action, params, now)
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        st = self.state
+        n = self.config.get("auto_relock_min", 0)
+        if not n or st["lock"] != "unlocked" or not st.get("last_unlock"):
+            return
+        try:
+            last = datetime.fromisoformat(st["last_unlock"])
+        except ValueError:
+            return
+        if (now - last).total_seconds() / 60.0 >= n:
+            self._set(lock="locked")   # двері самі зачинились
 
 
 @register
@@ -55,6 +73,12 @@ class Curtain(BaseDevice):
             "set_position": {"params": {"position": {"type": "number", "min": 0, "max": 100}}},
         },
         "telemetry": ["position"],
+        "settings": {
+            "speed_pct_per_min": {"type": "number", "min": 1, "max": 60,
+                                  "label": "Швидкість руху, %/хв"},
+            "motor_w": {"type": "number", "min": 1, "max": 100,
+                        "label": "Потужність мотора, Вт"},
+        },
         "defaults": {"config": {"speed_pct_per_min": 12, "motor_w": 15}},
     }
 
@@ -86,27 +110,44 @@ class Curtain(BaseDevice):
 @register
 class GarageDoor(BaseDevice):
     """Гаражні двері: sensitive=True, обидві дії вимагають гранулярне право
-    'unlock' — гість/учасник без права отримає 403 і в API, і в чаті."""
+    'unlock' — гість/учасник без права отримає 403 і в API, і в чаті.
+    auto_close_min > 0: через N хвилин відчинені двері самі закриваються."""
     type = "garage_door"
     display = "Гаражні двері"
     sensitive = True
 
     manifest = {
-        "state": {"door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"}},
+        "state": {"door": {"type": "enum", "values": ["closed", "open"], "label": "Двері"},
+                  "last_change": {"type": "string", "readonly": True}},
         "actions": {
             "open_door": {"params": {}, "requires": "unlock"},
             "close_door": {"params": {}, "requires": "unlock"},
         },
         "telemetry": ["door"],
+        "settings": {"auto_close_min": {"type": "number", "min": 0, "max": 240,
+                                        "label": "Авто-закриття через, хв (0=вимк)"}},
+        "defaults": {"config": {"auto_close_min": 0}},
     }
 
     def initial_state(self) -> dict:
-        return {"door": "closed"}
+        return {"door": "closed", "last_change": ""}
 
     def apply_action(self, action: str, params: dict, now: datetime) -> None:
         if action == "open_door":
-            self._set(door="open")
+            self._set(door="open", last_change=str(now))
         elif action == "close_door":
-            self._set(door="closed")
+            self._set(door="closed", last_change=str(now))
         else:
             super().apply_action(action, params, now)
+
+    def tick(self, now: datetime, minutes: int, ambient_c: float) -> None:
+        st = self.state
+        n = self.config.get("auto_close_min", 0)
+        if not n or st["door"] != "open" or not st.get("last_change"):
+            return
+        try:
+            last = datetime.fromisoformat(st["last_change"])
+        except ValueError:
+            return
+        if (now - last).total_seconds() / 60.0 >= n:
+            self._set(door="closed", last_change=str(now))
