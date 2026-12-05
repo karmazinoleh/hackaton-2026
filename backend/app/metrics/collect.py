@@ -53,10 +53,15 @@ def weekly_report(db: Session, now: datetime) -> dict:
         c, p = cur_dev.get(dev, 0.0), prev_dev.get(dev, 0.0)
         if c + p == 0:
             continue
-        delta = round(((c - p) / p) * 100, 1) if p > 0 else (100.0 if c > 0 else 0.0)
+        if p > 0:
+            delta: float | None = round(((c - p) / p) * 100, 1)
+        elif c > 0:
+            delta = None  # минулого тижня даних немає — дельта не має сенсу
+        else:
+            delta = 0.0
         behavior.append({"device": dev, "this_week_kwh": round(c, 2),
                          "prev_week_kwh": round(p, 2), "delta_pct": delta})
-    behavior.sort(key=lambda x: abs(x["delta_pct"]), reverse=True)
+    behavior.sort(key=lambda x: abs(x["delta_pct"] or 0), reverse=True)
 
     forgotten = []
     for d in db.query(DailySummary).filter(DailySummary.date >= start.date().isoformat()).all():

@@ -97,8 +97,10 @@ export default function Reports() {
                   <td>{englishText(r.device)}</td>
                   <td>{r.this_week_kwh} kWh</td>
                   <td>{r.prev_week_kwh || '—'}</td>
-                  <td style={{ color: r.delta_pct > 0 ? 'var(--red)' : 'var(--green)' }}>
-                    {r.delta_pct > 0 ? '▲' : '▼'} {Math.abs(r.delta_pct)}%
+                  <td style={r.delta_pct == null ? undefined : {
+                    color: r.delta_pct > 0 ? 'var(--red)' : 'var(--green)' }}>
+                    {r.delta_pct == null ? '—'
+                      : `${r.delta_pct > 0 ? '▲' : '▼'} ${Math.abs(r.delta_pct)}%`}
                   </td>
                 </tr>))}
             </tbody>
@@ -230,9 +232,10 @@ function DayBars({ days }: { days: DayDto[] }) {
   )
 }
 
-type BehDto = { device: string; this_week_kwh: number; prev_week_kwh: number; delta_pct: number }
+type BehDto = { device: string; this_week_kwh: number; prev_week_kwh: number; delta_pct: number | null }
 
-/** Горизонтальні бари «цього тижня vs минулого» по девайсах. */
+/** Горизонтальні бари «цього тижня vs минулого» по девайсах.
+ * Немає даних минулого тижня → без дельти (bar нейтральний). */
 function DevBars({ rows }: { rows: BehDto[] }) {
   const W = 960, ROW = 34, LABEL = 190, PAD = 8
   const H = rows.length * ROW + PAD
@@ -242,11 +245,13 @@ function DevBars({ rows }: { rows: BehDto[] }) {
     <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve" style={{ marginTop: 4 }}>
       {rows.map((r, i) => {
         const y = i * ROW + 4
+        const hasPrev = r.prev_week_kwh > 0
         const grows = r.this_week_kwh <= r.prev_week_kwh
+        const barColor = hasPrev ? (grows ? 'var(--green)' : 'var(--red)') : 'var(--accent)'
         return (
           <g key={r.device}>
             <text x={0} y={y + 9} fontSize={11} fill="var(--text)">{englishText(r.device)}</text>
-            {r.prev_week_kwh > 0 && (
+            {hasPrev && (
               <g>
                 <rect x={LABEL} y={y} width={Math.max(w(r.prev_week_kwh), 1)} height={7}
                       fill="var(--bg-2)" stroke="var(--line)" strokeWidth={1} />
@@ -255,14 +260,16 @@ function DevBars({ rows }: { rows: BehDto[] }) {
               </g>
             )}
             <rect x={LABEL} y={y + 10} width={Math.max(w(r.this_week_kwh), 1)} height={7}
-                  fill={grows ? 'var(--green)' : 'var(--red)'} opacity={0.9} />
+                  fill={barColor} opacity={0.9} />
             <text x={LABEL + w(r.this_week_kwh) + 6} y={y + 17} fontSize={9} fill="var(--dim)">
               {r.this_week_kwh.toFixed(1)} kWh
             </text>
-            <text x={W - 40} y={y + 14} fontSize={11} textAnchor="end"
-                  fill={grows ? 'var(--green)' : 'var(--red)'}>
-              {grows ? '▼' : '▲'} {Math.abs(r.delta_pct)}%
-            </text>
+            {r.delta_pct != null && (
+              <text x={W - 40} y={y + 14} fontSize={11} textAnchor="end"
+                    fill={grows ? 'var(--green)' : 'var(--red)'}>
+                {grows ? '▼' : '▲'} {Math.abs(r.delta_pct)}%
+              </text>
+            )}
           </g>
         )
       })}
