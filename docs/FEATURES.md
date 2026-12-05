@@ -141,6 +141,33 @@
 
 **Камені:** кілька ітерацій tool-calls = кілька LLM-викликів — тримати ≤3; accept має бути транзакційним (валідувати ВСІ ops до запису); день тижня в croniter уже працює, не винаходити свій RRULE; `mode_id` — конвенція рядка у `Rule.mode` (без окремої таблиці режимів; пакет створений через accept = режим); не плутати `Rule.mode` з `boiler.set_mode` (це дія девайса); `rule_proposals` — окрема таблиця (quick_prompts не тягнуть редагований пакет).
 
+**R8 · Людський словник бойлера (зафіксовано, #24):** internal-поля
+`target_c` / `standby_target_c` / `usage_target_c` і дії `set_target` /
+`set_standby_target` / `set_usage_target` лишаються в API/валідаторі/маніфесті
+без змін (контракти недоторкані), але в UI їх не видно. Єдине джерело лейблів —
+`frontend/src/api/labels.ts`:
+
+| Internal | Людське (UI англійською) | Що це для користувача |
+|---|---|---|
+| `standby_target_c` | **Keep warm** | температура між використаннями; зміна НЕ гріє бойлер |
+| `usage_target_c` | **Ready to use** | температура на момент душу/посуду; правила гріють ДО неї |
+| правило з `set_target` | **Hot water ready by H:MM** | гріє раніше з компенсацією остигання (READY-BY у Rules-редакторі, `outcome.ready_at` у чаті) |
+
+Правила застосування:
+- **Флоу створення (Rules-редактор, чат/Mode Builder, календар):** у дропдауні
+  дій `ui_readonly`-дії (`set_standby_target`/`set_usage_target`) сховані —
+  користувач бачить один вибір «Heat water to °C» + кнопку «HOT WATER READY BY»;
+  температура — з підказкою «Usual hot-water temperature: 65°C (ready to use)»
+  з живого дефолту девайса. Internal-імена не показуються.
+- **Чат:** system prompt зобовʼязує ШІ у текстах для користувача казати
+  «hot water ready by H:MM» / «keep warm» / «ready to use»; слова
+  target/standby/usage — тільки в tool-calls.
+- **Чипи (DeviceCard, модалка пропозиції):** дефолти бойлера читаються як
+  «Keep warm: 55°C» / «Ready to use: 65°C»; стан картки — «32°C → heating to
+  65°C» / «65°C · hot water at 65°C».
+- Лейбл `set_target` типозалежний: бойлер — «Heat water to», обігрівач —
+  «Target °C» (решта девайсів — спільний словник).
+
 ---
 
 ### E3. Авторизація: доробка (P1)

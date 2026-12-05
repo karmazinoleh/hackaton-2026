@@ -10,11 +10,13 @@ export type DeviceEntry = { dev: DeviceDto; room: RoomDto }
 
 // ── словники ──────────────────────────────────────────────────────
 
-// дії (спільні для всіх типів девайсів)
+// дії (спільні для всіх типів девайсів). R8 словник бойлера: без термінів
+// target/standby/usage — «Keep warm» (між використаннями) / «Ready to use»
+// (на момент душу/посуду); внутрішні імена лишаються тільки в API/валідаторі
 export const ACTION_LABELS: Record<string, string> = {
   turn_on: 'Turn on', turn_off: 'Turn off',
   set_mode: 'Mode', set_target: 'Target °C',
-  set_standby_target: 'Standby °C', set_usage_target: 'Usage °C',
+  set_standby_target: 'Keep warm °C', set_usage_target: 'Ready to use °C',
   set_color: 'Color', set_brightness: 'Brightness',
   brew: 'Brew', start_wash: 'Start wash',
   lock: 'Lock', unlock: 'Unlock',
@@ -22,6 +24,12 @@ export const ACTION_LABELS: Record<string, string> = {
   play: 'Play', stop: 'Stop', pause: 'Pause', set_volume: 'Volume',
   charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
   reset: 'Reset',
+}
+
+// термо-виняток за типом девайса: у бойлера set_target — це «нагріти зараз»,
+// а не абстрактна «цільова температура» (в обігрівача — звичайний Target °C)
+const TYPE_ACTION_LABELS: Record<string, Record<string, string>> = {
+  boiler: { set_target: 'Heat water to °C' },
 }
 
 // значення enum-полів стану і параметрів дій
@@ -44,13 +52,13 @@ export const PARAM_LABELS: Record<string, string> = {
   volume: 'Volume', track: 'Track', title: 'Title',
 }
 
-// підказки «що робить дія» — термо-дефолти E2 плутають користувачів
+// підказки «що робить дія» — людським словником R8, без internal-термінів
 export const ACTION_HINTS: Record<string, string> = {
-  set_target: 'Working target — the device heats toward this temperature right now',
+  set_target: 'Starts heating right now toward this temperature; the water needs time to warm up',
   set_standby_target:
-    'Standby target — resting temperature kept between uses (overnight eco). Changing it does NOT start heating; rules return here after use',
+    'Keep warm — the resting temperature held between uses. Changing it does NOT start heating; rules return here after use',
   set_usage_target:
-    'Usage target — temperature wanted at the demand moment (e.g. a shower). AI rules raise the working target to this before demand, then return to standby',
+    'Ready to use — the temperature wanted at the demand moment (shower, dishes). Heating rules raise the water to this before demand, then return to keep-warm',
   set_mode: 'Operating mode: eco (slow/cheap), boost (fast), off',
   turn_on: 'Power on', turn_off: 'Power off',
   brew: 'Brew a drink', start_wash: 'Start a wash cycle',
@@ -60,8 +68,9 @@ export const ACTION_HINTS: Record<string, string> = {
   idle: 'Do nothing (idle)',
 }
 
-export function actionLabel(name: string): string {
-  return ACTION_LABELS[name] ?? name
+export function actionLabel(name: string, devType?: string): string {
+  const byType = devType ? TYPE_ACTION_LABELS[devType]?.[name] : undefined
+  return byType ?? ACTION_LABELS[name] ?? name
 }
 
 export function valueLabel(v: unknown): string {
@@ -99,13 +108,19 @@ export function fieldLabel(manifest: any, field: string): string {
 
 // ── людські рядки дій ─────────────────────────────────────────────
 
-// одна дія: «Living Room Heater → Mode: Off»
+// одна дія: «Living Room Heater → Mode: Off» (тип девайса впливає на лейбл:
+// у бойлера set_target — «Heat water to 65°C», а не абстрактний «Target °C»)
 export function actionHuman(devices: DeviceEntry[] | undefined,
                             a: { device?: string; action?: string; params?: Record<string, unknown> } | null | undefined): string {
+  const type = deviceType(devices, a?.device ?? '')
+  const isBoilerHeat = type === 'boiler' && a?.action === 'set_target'
   const params = Object.entries(a?.params ?? {})
-    .map(([k, v]) => `${paramLabel(k)}: ${valueLabel(v)}`)
+    .map(([k, v]) => isBoilerHeat
+      ? `${valueLabel(v)}°C`
+      : `${paramLabel(k)}: ${valueLabel(v)}`)
     .join(', ')
-  return `${deviceName(devices, a?.device ?? '')} → ${actionLabel(a?.action ?? '')}` +
+  const label = isBoilerHeat ? 'Heat water to' : actionLabel(a?.action ?? '', type)
+  return `${deviceName(devices, a?.device ?? '')} → ${label}` +
     (params ? `: ${params}` : '')
 }
 

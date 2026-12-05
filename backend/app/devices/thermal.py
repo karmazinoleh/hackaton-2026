@@ -48,11 +48,13 @@ class Boiler(ThermalDevice):
             "target_c": {"type": "number", "min": 30, "max": 85, "label": "Target temperature"},
             "temp_c": {"type": "number", "readonly": True, "label": "Temperature"},
             "power_w": {"type": "number", "readonly": True, "label": "Current power"},
-            # E2: два незалежні дефолти (НЕ гріють бойлер при зміні):
+            # E2: два незалежні дефолти (НЕ гріють бойлер при зміні).
+            # R8: людський словник — «Keep warm» / «Ready to use», а не
+            # standby/usage (internal-поля лишаються в API без змін)
             "standby_target_c": {"type": "number", "min": 30, "max": 85,
-                                  "readonly": True, "label": "Standby target"},
+                                  "readonly": True, "label": "Keep warm"},
             "usage_target_c": {"type": "number", "min": 30, "max": 85,
-                                "readonly": True, "label": "Usage target"},
+                                "readonly": True, "label": "Ready to use"},
         },
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
