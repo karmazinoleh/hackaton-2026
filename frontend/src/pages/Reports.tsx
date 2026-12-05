@@ -668,11 +668,8 @@ function DayBars({ days }: { days: DayDto[] }) {
   for (let v = 0; v <= top + 0.01; v += step) ticks.push(v)
   return (
     <div style={{ marginTop: 10 }}>
-      <div className="rp-row dim" style={{ fontSize: 11 }}>
-        <span><span style={{ color: 'var(--accent)' }}>■</span> actual cost</span>
-        <span><span style={{ color: 'var(--green)' }}>■</span> saved by optimizer
-          (full bar = baseline without the system)</span>
-      </div>
+      {/* легенда живе ПІД графіком (з caption): над стовпчиками — тільки
+          повітря, нічого не «наїжджає» на верхівки */}
       <svg viewBox={`0 0 ${W} ${H}`} className="pg-curve">
         {/* Y-вісь (PLN) + сітка */}
         {ticks.map((t) => (
@@ -726,10 +723,15 @@ function DayBars({ days }: { days: DayDto[] }) {
           )
         })}
       </svg>
+      <div className="rp-row dim" style={{ fontSize: 11 }}>
+        <span><span style={{ color: 'var(--accent)' }}>■</span> actual cost</span>
+        <span><span style={{ color: 'var(--green)' }}>■</span> saved by optimizer
+          (full bar = baseline without the system)</span>
+      </div>
       <div className="rp-row dim" style={{ fontSize: 11.5, marginTop: 2 }}>
-        Column height — cost of the day (PLN, left axis). The green cap is what
-        the optimizer saved by shifting loads to cheaper hours; the full bar is
-        what the day would have cost without the system.
+        Column height — cost of the day (PLN, left axis). The green cap on top
+        is what the optimizer saved by shifting loads to cheaper hours; the
+        full bar is what the day would have cost without the system.
       </div>
     </div>
   )
