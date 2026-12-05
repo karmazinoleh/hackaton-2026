@@ -62,11 +62,17 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         f"DEVICES AVAILABLE TO THIS USER (only these): {dev_desc}\n"
         f"Use only action parameter values from the lists above (for example, mode "
         f"can be eco|boost|off; “comfort” is not a valid value).\n"
-        f"Boiler defaults: standby_target_c is the standby temperature; "
-        f"usage_target_c is the temperature for use. For new heating rules (shower "
-        f"or dishes), use set_target(usage_target_c) unless the user specifies another "
-        f"temperature. Add a separate follow-up rule to return to standby using "
-        f"set_target(standby_target_c) + set_mode(eco).\n"
+        f"Boiler vocabulary for USER-FACING TEXT (explanations, replies, outcome "
+        f"goal): say “hot water ready by H:MM” for heating rules, “keep warm” for "
+        f"the resting temperature between uses, and “ready to use” for the "
+        f"temperature wanted at the demand moment (shower, dishes). NEVER use the "
+        f"internal words target/standby/usage in user-facing text; they are only "
+        f"for tool calls. Internals: standby_target_c is the keep-warm "
+        f"temperature; usage_target_c is the ready-to-use temperature. For new "
+        f"heating rules (shower or dishes), use set_target(usage_target_c) unless "
+        f"the user specifies another temperature. Add a separate follow-up rule "
+        f"to return to keep-warm using set_target(standby_target_c) + "
+        f"set_mode(eco).\n"
         f"HOME MOODS (activate existing moods with mood_on, deactivate with mood_off): "
         f"{mood_desc}\n"
         f"ACTIVE RULES: {rules_desc}\n"
@@ -92,6 +98,10 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         f"validity={{'date':'2026-12-11'}}). Requests for today, tomorrow, or a named "
         f"date are one-time: always set validity to the exact date based on the home's "
         f"current date.\n"
+        f"- Multi-day event (a vacation, a business trip): ONE rule covering the "
+        f"whole range — validity={{'date_from':'YYYY-MM-DD','date_to':'YYYY-MM-DD'}} "
+        f"(the home's schedule for the entire period as a single rule); never split "
+        f"a date range into per-day rules.\n"
         f"- Put all operations into one propose_mode tool call. It does not apply "
         f"changes immediately; the user reviews them in a modal with Accept, Cancel, "
         f"and Edit buttons. The proposal is safe, so do not ask follow-up questions in "
@@ -131,9 +141,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
 
     tool_log: list[dict] = []
     reply = "…"
+    tokens = 0   # R15: сумарна ціна всіх LLM-ходів цієї відповіді
     for step in range(3):
         try:
+            before = rt.llm.tokens_est
             turn: ChatTurn = await asyncio.to_thread(rt.llm.generate_json, prompt, ChatTurn)
+            tokens += rt.llm.tokens_est - before
         except Exception as e:
             import logging
             logging.getLogger("ai.chat").exception("chat LLM call failed")
@@ -166,11 +179,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
             continue
         reply = turn.reply or "Done."
         break
-    _save(db, user, rt, reply, tool_log)
+    _save(db, user, rt, reply, tool_log, tokens)
     return {"reply": reply, "tool_log": tool_log}
 
 
-def _save(db: Session, user: User, rt, reply: str, tool_log: list) -> None:
+def _save(db: Session, user: User, rt, reply: str, tool_log: list,
+          tokens: int = 0) -> None:
     db.add(ChatMessage(user_id=user.id, ts=rt.clock.now(), role="assistant",
-                       content=reply, tool_calls=tool_log))
+                       content=reply, tool_calls=tool_log, tokens=tokens))
     db.commit()

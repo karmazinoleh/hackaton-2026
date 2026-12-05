@@ -52,14 +52,15 @@ class Runtime:
         self.clock.subscribe(self._on_minute)
         self.jobs = None  # призначається main.py (Jobs(self))
         self.loop: asyncio.AbstractEventLoop | None = None  # chat/MCP sim-тули
+        self.history_generating = False  # R13: йде offline-прогін generate_history
 
     async def _on_minute(self, now: datetime, fast: bool) -> None:
         self.engine.tick(now)                    # фізика + персист + WS
         await self.rules.on_minute(now, fast)    # детерміністичні правила
         if self.jobs:
             await self.jobs.on_minute(now, fast)  # AI/optimizer/calendar фонові задачі
-        if now.minute % 10 == 0:                 # дешевий чекпоінт часу
-            self.persist_clock()
+        if now.minute % 10 == 0 and not self.engine.batch_mode:
+            self.persist_clock()                 # дешевий чекпоінт часу (поза batch)
 
     def persist_clock(self) -> None:
         db = SessionLocal()

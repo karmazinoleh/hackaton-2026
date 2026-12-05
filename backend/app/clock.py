@@ -35,11 +35,14 @@ class VirtualClock:
         self._subs.append(cb)
 
     # --- прогін хвилин без очікування ---
-    async def skip_to(self, target: datetime) -> None:
+    async def skip_to(self, target: datetime,
+                      max_ticks: int = 60 * 24 * 8) -> None:
         self.fast = True
         steps = 0
         try:
-            while self._now < target and steps < 60 * 24 * 8:  # максимум 8 діб
+            # ліміт за замовчуванням 8 діб (захист від зіпсованого target);
+            # generate_history (R13) піднімає його до 30+ діб
+            while self._now < target and steps < max_ticks:
                 await self._advance_minute()
                 steps += 1
                 if steps % 25 == 0:

@@ -101,7 +101,8 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
       '[{"op":"create","rule":{"name":"...","type":"mandatory",'
       '"trigger":{"kind":"time","cron":"M H * * DOW"},'
       '"actions":[{"device":"...","action":"...","params":{}}],'
-       '"validity":{"date":"YYYY-MM-DD"} or omitted,'
+       '"validity":{"date":"YYYY-MM-DD"} or {"date_from":"YYYY-MM-DD",'
+       '"date_to":"YYYY-MM-DD"} or omitted,'
       '"explanation":"..."},'
        '"outcome":{"ready_at":"HH:MM","goal":"Hot water ready for the shower"}}, '
       '{"op":"update","rule_id":"...","changes":{"trigger":{...},'
@@ -113,7 +114,9 @@ def t_create_rule(db: Session, user: User, rt, args: dict) -> dict:
        "is REQUIRED. "
        "Cron field 5 is the weekday (1-5 Mon–Fri, 6 Sat, 0/7 Sun, * every day). "
        "Recurring schedules use the weekday in cron and omit validity; a one-time "
-       "date-specific rule uses validity={'date':...}.",
+       "date-specific rule uses validity={'date':...}; a multi-day event such as a "
+       "vacation uses ONE rule with validity={'date_from':...,'date_to':...} — "
+       "never split a date range into per-day rules.",
       '{"name":"...","explanation":"...","operations":[...]}')
 def t_propose_mode(db: Session, user: User, rt, args: dict) -> dict:
     from ..rules.proposals import validate_operations
@@ -185,6 +188,69 @@ def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
     return {"events": [{"title": e.title, "starts_at": str(e.starts_at)} for e in events]}
 
 
+@tool("fridge_inventory",
+      "Що зараз у холодильнику: продукти з кількістю та днями до кінця терміну "
+      "(потребує права read на холодильник)",
+      '{"device_id":"fridge_kitchen"}')
+def t_fridge_inventory(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "read"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
+                          f"до холодильника {row.id}"}
+    from ..fridge import inventory
+    items = inventory(db, row.id, rt.clock.now())
+    return {"items": [{"name": i["name"], "qty": i["qty"],
+                       "days_left": i["days_left"],
+                       "expires_soon": i["expires_soon"],
+                       "status": i["status"]} for i in items],
+            "expiring_soon": [i["name"] for i in items if i["expires_soon"]]}
+
+
+@tool("fridge_scan",
+      "Зафіксувати, що продукт поклали в холодильник (QR-скан фізичного "
+      "сканера; потребує права control)",
+      '{"device_id":"fridge_kitchen","code":"smarthome:food:milk","qty":1}')
+def t_fridge_scan(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "control"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не може "
+                          f"поповнювати {row.id}"}
+    from ..fridge import scan_item
+    try:
+        item = scan_item(db, row.id, args.get("code", ""),
+                         args.get("qty", 1), rt.clock.now())
+    except KeyError:
+        return {"error": f"Невідомий QR-код: '{args.get('code')}'"}
+    return {"ok": True, "item": item}
+
+
+@tool("fridge_meals",
+      "Поточні пропозиції страв від AI-кухаря холодильника на цей час доби "
+      "(без генерування нових; потребує права read)",
+      '{"device_id":"fridge_kitchen"}')
+def t_fridge_meals(db: Session, user: User, rt, args: dict) -> dict:
+    from ..models import Device as Dev
+    row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
+    if not row or row.type != "smart_fridge":
+        return {"error": "smart_fridge не знайдено"}
+    if not has_perm(db, user.id, f"device:{row.id}", "read"):
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
+                          f"до холодильника {row.id}"}
+    from .fridge_chef import SLOT_LABELS, get_meals, slot_for
+    now = rt.clock.now()
+    slot = slot_for(now)
+    meals = get_meals(db, row.id, now, slot)
+    return {"slot": slot, "slot_label": SLOT_LABELS[slot],
+            "meals": [{"title": m["title"], "ingredients": m["ingredients"],
+                       "explanation": m["explanation"],
+                       "uses_expiring_soon": m["uses_expiring_soon"]}
+                      for m in meals]}
 # ---------- Настрої (moods) ----------
 
 def _require_moods(db: Session, user: User) -> str | None:
@@ -463,8 +529,8 @@ def t_switch_plan(db: Session, user: User, rt, args: dict) -> dict:
 # ---------- Пропозиції режимів (E2) ----------
 
 @tool("pending_proposals",
-      "Your pending mode/rule proposals from the chat, awaiting review — decide with "
-      "proposal_decide.", "{}")
+      "Your pending mode/rule/calendar proposals (chat or the home calendar), "
+      "awaiting review — decide with proposal_decide.", "{}")
 def t_pending_proposals(db: Session, user: User, rt, args: dict) -> dict:
     rows = (db.query(RuleProposal)
             .filter(RuleProposal.user_id == user.id, RuleProposal.status == "pending")
@@ -500,16 +566,22 @@ def t_proposal_decide(db: Session, user: User, rt, args: dict) -> dict:
     ok, errors, norm = validate_operations(db, user, p.operations)
     if not ok:
         return {"error": "VALIDATION_FAILED", "errors": errors}
-    res = apply_operations(db, rt, user, p.name, norm)
+    origin = "calendar" if p.kind == "calendar" else "mode"
+    res = apply_operations(db, rt, user, p.name, norm, origin=origin)
     p.status = "accepted"
+    event = None
+    if p.kind == "calendar":
+        from ..calendar.planner import finish_accept
+        event = finish_accept(db, rt, p)
     db.commit()
     rt.hub.broadcast_sync("proposal_accepted",
                           {"id": p.id, "name": p.name, "by": user.display_name,
+                           "kind": p.kind,
                            "created": len(res["created"]),
                            "updated": len(res["updated"]),
                            "mode_id": res["mode_id"]})
     return {"ok": True, "created": res["created"], "updated": res["updated"],
-            "mode_id": res["mode_id"]}
+            "mode_id": res["mode_id"], "event": event}
 
 
 # ---------- Керування правилами ----------
@@ -546,11 +618,12 @@ def t_delete_rule(db: Session, user: User, rt, args: dict) -> dict:
 
 # ---------- Віртуальний час (демо Time Machine) ----------
 
-def _require_owner(user: User) -> str | None:
-    """Мутації демо-годинника — тільки власнику (рухати час усьому дому)."""
-    if user.role != "owner":
-        return (f"ACCESS_DENIED: Time Machine control is owner-only "
-                f"({user.display_name} is {user.role}).")
+def _require_sim(db: Session, user: User) -> str | None:
+    """Мутації демо-годинника — тільки з правом module:sim control
+    (RBAC, як і в REST /api/sim/*): owner через маску, інші — явним грантом."""
+    if not has_perm(db, user.id, "module:sim", "control"):
+        return (f"ACCESS_DENIED: {user.display_name} does not have permission "
+                f"'control' for 'module:sim'.")
     return None
 
 
@@ -567,7 +640,7 @@ def t_sim_status(db: Session, user: User, rt, args: dict) -> dict:
       "AI jobs run for EVERY skipped minute. Owner-only demo tool.",
       '{"minutes":60}')
 def t_sim_skip(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     if getattr(rt, "loop", None) is None:
@@ -584,7 +657,7 @@ def t_sim_skip(db: Session, user: User, rt, args: dict) -> dict:
       "minute per second, 0 = paused). Owner-only demo tool.",
       '{"speed":120}')
 def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     rt.clock.set_speed(float(args.get("speed", 60)))
@@ -593,38 +666,29 @@ def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
 
 
 @tool("sim_generate_history",
-      "Time Machine: fast-forward N days and run all AI jobs for the last day "
-      "(digest, habit mining, optimizer, calendar). Owner-only demo tool.",
-      '{"days":3}')
+      "Time Machine: instantly generate N days of history (3, 7 or 30) by "
+      "running minute ticks offline, then run all AI jobs for the last day "
+      "(digest, habit mining, optimizer). Owner-only demo tool.",
+      '{"days":7}')
 def t_sim_generate_history(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     if getattr(rt, "loop", None) is None:
         return {"error": "The demo clock is not running (start the backend)."}
-    days = max(1, min(int(args.get("days", 3)), 8))
+    from ..sim_history import run_history_generation, validate_days
+    days = int(args.get("days", 3))
+    verr = validate_days(days)
+    if verr:
+        return {"error": f"VALIDATION_FAILED: {verr}"}
+    if rt.history_generating:
+        return {"error": "History generation is already running — wait for history_ready."}
     target = rt.clock.now() + timedelta(days=days)
-
-    async def run():
-        await rt.clock.skip_to(target)
-        from ..db import SessionLocal
-        from ..ai.daily import make_daily_summary
-        from ..ai.miner import run_daily_mining
-        from ..optimizer.planner import run_plan_job
-        sdb = SessionLocal()
-        try:
-            run_plan_job(target)
-            make_daily_summary(sdb, rt.llm, target)
-            run_daily_mining(sdb, rt.llm, target)
-        finally:
-            sdb.close()
-        rt.jobs.run_daily_now(target)
-        rt.hub.broadcast_sync("history_ready", {"until": str(target)})
-
     import asyncio
-    asyncio.run_coroutine_threadsafe(run(), rt.loop)
-    return {"ok": True, "target": str(target),
-            "note": "History generation is running in the background."}
+    asyncio.run_coroutine_threadsafe(run_history_generation(rt, days), rt.loop)
+    return {"ok": True, "target": str(target), "days": days,
+            "note": "History generation is running in the background; "
+                    "progress arrives as WS history_progress."}
 
 
 def _slug(name: str) -> str:
