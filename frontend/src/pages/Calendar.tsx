@@ -265,7 +265,7 @@ export default function Calendar() {
 
       {/* ---------- .ics-оверайди (legacy-пропозиції з job 12:00) ---------- */}
       <div className="sub-h" style={{ marginBottom: 8 }}>
-        .ICS OVERRIDE PROPOSALS ({legacyPending.length})
+        CALENDAR PROPOSALS ({legacyPending.length})
       </div>
       {legacyPending.length === 0 && (
         <div className="card dim" style={{ marginBottom: 14 }}>
