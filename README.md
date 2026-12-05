@@ -87,9 +87,11 @@ cd frontend && npm run dev           # http://localhost:5173 (proxies /api and /
 ```
 
 **First boot automatically seeds a demo home:** 3 users with different access
-rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 22 devices,
-day/night electricity tariffs, 3 rules (boiler safety, window→heater, weekday
-economy), and a mock calendar event.
+rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 26 devices,
+day/night electricity tariffs, 5 rules — each demonstrating one feature (boiler
+safety at 85°C, window→heater off, weekday daytime savings with the AI
+arbiter, evening lights with a pre-check question, and a calendar-override for
+the evening event) — and mock calendar events.
 
 Sanity check:
 
@@ -104,7 +106,7 @@ curl localhost:8000/api/rooms         # rooms with live device states
 | What | How |
 |---|---|
 | OpenAPI docs | http://localhost:8000/docs |
-| Reset demo data | stop backend → `rm backend/smarthome.db` → start again |
+| Reset demo data | `./scripts/demo_reset.sh` — demo in one command (see below); or manually: stop backend → `rm backend/smarthome.db` → start again |
 | Change user (RBAC demo) | header `X-User-Id: 1/2/3`, or the selector in the web UI header |
 | Speed up / rewind virtual time | `POST /api/sim/speed {"speed":300}` · `POST /api/sim/skip {"minutes":360}` |
 | Generate a week of behavioral history | `POST /api/sim/generate_history {"days":7}` (fast-forward + runs the AI jobs of the last day; 7 days guarantee ≥3 weekday mornings for habit mining — 3 days are not enough if you start on a Friday evening) |
@@ -112,6 +114,42 @@ curl localhost:8000/api/rooms         # rooms with live device states
 
 The virtual clock is persisted in `sim_state` and restored on restart, so
 restarting the backend never rewinds simulated time.
+
+### Demo in one command
+
+Run this **before showing the project** (also after any live experiments that
+polluted the database):
+
+```sh
+./scripts/demo_reset.sh
+```
+
+It stops the backend, deletes the demo database, starts a fresh one (seed:
+5 rooms / 26 devices / 5 seed rules), fast-forwards 3 days of history so the
+optimizer plans appear honestly (its own rules + `savings_log` entries), moves
+the virtual clock to a demo-friendly evening time (~17:30, so the 19:00 lights
+rule and its pre-check are easy to show), and runs the runbook smoke checks.
+Takes ≤ 2 minutes; configurable via env (`DEMO_HOUR`, `DEMO_MIN`,
+`HISTORY_DAYS`, `SMARTHOME_PORT`).
+
+**Suggested demo flow** (backend on :8000, frontend on :5173):
+
+1. **Time Machine** — `POST /api/sim/generate_history` is what the script
+   already did; show `/api/sim/time` and the optimizer plans it created
+   (rule `origin=optimizer` + savings banner).
+2. **Rules** — the rules list shows one human-named rule per feature:
+   mandatory safety (boiler 85°C), mandatory energy saving (open window),
+   dynamic with the AI arbiter (weekday 10:00), dynamic with pre-check
+   (19:00 lights), calendar-override (evening out).
+3. **Calendar** — the mock events ("Drinks with friends downtown", "Online
+   work meeting") and the override rule tied to their date.
+4. **Chat** — as Oleg: "Turn on the living room light" → tool call chain
+   visible in `tool_log`.
+5. **RBAC** — switch user to Alisa: finances and the front door are denied
+   (403); Mark sees only the bedroom.
+6. **Arbiter demo** — `POST /api/sim/scenario/stay_home {}`, then let the
+   clock pass 10:00 on a weekday: the dynamic rule hits a context mismatch
+   and the arbiter asks a one-click question in the chat.
 
 ---
 

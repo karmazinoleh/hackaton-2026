@@ -327,6 +327,46 @@ def seed_all(db) -> None:
                              source="mock"))
     db.commit()
 
+    # ---------- calendar-оверайд (демо фічі calendar) ----------
+    # Дзеркало того, що створює accept_calendar при прийнятті пропозиції з
+    # календаря (api/insights.py): dynamic-правило origin=calendar з
+    # validity.date на дату події «Drinks with friends downtown» (о 14:00 —
+    # за 5 год до події, як у детерміністичній чернетці calendar/proposals.py).
+    # (після commit — session має autoflush=False, pending insert не видно)
+    drinks = db.query(CalendarEvent).filter(
+        CalendarEvent.title == "Drinks with friends downtown").first()
+    if drinks:
+        date_str = drinks.starts_at.date().isoformat()
+        rule_name = f"Out for the Evening {date_str} (Drinks with friends downtown)"
+        rule = db.query(Rule).filter(Rule.id == "rule_calendar_evening").first()
+        if not rule:
+            db.add(Rule(
+                id="rule_calendar_evening", name=rule_name,
+                type="dynamic", origin="calendar", created_by=1,
+                trigger={"kind": "time", "cron": "0 14 * * *"},
+                conditions=[],
+                actions=[
+                    {"device": "plug_tv", "action": "turn_off", "params": {}},
+                    {"device": "light_living", "action": "turn_off", "params": {}},
+                    {"device": "heater_living", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                    {"device": "boiler_bath", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                ],
+                context_guard=None, validity={"date": date_str}, priority=20,
+                explanation=("Calendar override: residents are out this evening — "
+                             "turn off non-essential devices.")))
+        else:
+            # Стара БД (переїзд без reset): правило ще не спрацювало, але
+            # вказує на минулу дату події -> оновлюємо validity на актуальну.
+            from .models import RuleExecution
+            fired = db.query(RuleExecution).filter(
+                RuleExecution.rule_id == rule.id).first()
+            if not fired and (rule.validity or {}).get("date") != date_str:
+                rule.validity = {"date": date_str}
+                rule.name = rule_name
+    db.commit()
+
 
 def localize_legacy_demo_data(db) -> None:
     """Translate built-in demo records in databases created by older versions.
