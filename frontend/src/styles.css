@@ -211,6 +211,7 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .plan-room rect.room-body { fill: var(--bg-2); stroke: var(--line); stroke-width: 2;
   cursor: pointer; }
 .plan-room:hover rect.room-body { stroke: var(--green); fill: #141b28; }
+.room-hl { fill: none; stroke: var(--green); stroke-width: 3; pointer-events: none; }
 .plan-room text.room-label { fill: var(--dim); font-size: 12px;
   font-family: inherit; pointer-events: none; }
 .plan-room:hover text.room-label { fill: var(--text); }
@@ -219,13 +220,13 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .plan-dev { cursor: pointer; }
 .plan-dev path { transition: stroke 0.1s; }
 .plan-dev:hover path { stroke: var(--text); stroke-width: 0.5; }
-.plan-tip { position: absolute; z-index: 25; width: 230px; background: var(--card);
-  border: 2px solid var(--line); padding: 8px 10px; pointer-events: none;
+.plan-tip { position: absolute; z-index: 25; width: 345px; background: var(--card);
+  border: 2px solid var(--line); padding: 12px 15px; pointer-events: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
-.plan-tip .tip-head { display: flex; align-items: center; gap: 7px;
-  font-size: 13px; }
-.plan-tip .tip-type { color: var(--dim); font-size: 11px; margin: 2px 0 3px; }
-.plan-tip .tip-state { font-size: 12.5px; white-space: nowrap;
+.plan-tip .tip-head { display: flex; align-items: center; gap: 10px;
+  font-size: 19px; }
+.plan-tip .tip-type { color: var(--dim); font-size: 16px; margin: 4px 0 5px; }
+.plan-tip .tip-state { font-size: 18px; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 .plan-legend { display: flex; gap: 14px; margin-top: 10px; color: var(--dim);
   font-size: 12.5px; flex-wrap: wrap; align-items: center; }

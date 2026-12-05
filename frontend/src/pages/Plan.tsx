@@ -21,7 +21,8 @@ import { englishText } from '../i18n'
 const GW = 16, GH = 12
 const CELL = 48
 const ICON = 28              // піксель-іконка девайса у клітинці
-const TIP_W = 230            // ширина тултіпа (для клампінга)
+const TIP_W = 345            // ширина тултіпа (для клампінга) — ×1.5 за фідбеком
+const TIP_H = 140            // оцінка висоти (для фолбеку «над іконкою»)
 
 type Rect = { x: number; y: number; w: number; h: number }
 
@@ -55,6 +56,7 @@ export default function Plan() {
   const { data: me } = useQuery<any>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const [pop, setPop] = useState<{ devId: string; x: number; y: number } | null>(null)
   const [tip, setTip] = useState<{ devId: string; x: number; y: number } | null>(null)
+  const [hoverRoom, setHoverRoom] = useState<string | number | null>(null)
 
   useEffect(() => {
     if (!pop && !tip) return
@@ -96,7 +98,7 @@ export default function Plan() {
     const wb = wrap.getBoundingClientRect()
     const x = Math.max(4, Math.min(b.left - wb.left, wb.width - TIP_W - 4))
     let y = b.bottom - wb.top + 6
-    if (y + 96 > wb.height - 4) y = b.top - wb.top - 102 // фолбек: над іконкою
+    if (y + TIP_H > wb.height - 4) y = b.top - wb.top - (TIP_H + 8) // фолбек: над іконкою
     setTip({ devId, x, y: Math.max(4, y) })
   }
 
@@ -123,7 +125,9 @@ export default function Plan() {
             const devsWithPos = r.devices.filter((d) => d.plan_pos)
             const noPos = r.devices.filter((d) => !d.plan_pos)
             return (
-              <g key={r.id} className="plan-room" onClick={() => nav(`/rooms/${r.id}`)}>
+              <g key={r.id} className="plan-room" onClick={() => nav(`/rooms/${r.id}`)}
+                onMouseEnter={() => setHoverRoom(r.id)}
+                onMouseLeave={() => setHoverRoom((h) => h === r.id ? null : h)}>
                 <rect className="room-body" x={rx} y={ry} width={rw} height={rh} />
                 <text className="room-label" x={rx + 8} y={ry + 18}>
                   {roomEn(r.name)} · {onCount}/{r.devices.length}
@@ -163,13 +167,24 @@ export default function Plan() {
               </g>
             )
           })}
+          {/* хайлайт кімнати ПОВЕРХ усього: сусідній room-body, намальований
+              пізніше, перекривав праву/нижню границю попередньої кімнати */}
+          {placed.map((r) => {
+            if (hoverRoom !== r.id) return null
+            const rect = r.plan_rect as Rect
+            return (
+              <rect key={'hl-' + r.id} className="room-hl"
+                x={rect.x * CELL} y={rect.y * CELL}
+                width={rect.w * CELL} height={rect.h * CELL} />
+            )
+          })}
         </svg>
 
         {tip && tipDev && !pop && (
           <div className="plan-tip" style={{ left: Math.max(0, tip.x), top: tip.y }}>
             <div className="tip-head">
               <Pix name={pixForType(tipDev.type)}
-                state={deviceIsOn(tipDev) ? 'on' : 'off'} size={14} />
+                state={deviceIsOn(tipDev) ? 'on' : 'off'} size={21} />
               <b>{englishText(tipDev.name)}</b>
             </div>
             <div className="tip-type">{TYPE_LABELS[tipDev.type] ?? tipDev.type}</div>
