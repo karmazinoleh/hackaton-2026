@@ -27,6 +27,9 @@ is the **local OpenCode API**.
 | Node.js 20+ | `node --version` |
 | **OpenCode CLI** installed and signed in (it is the LLM gateway for the app) | `opencode service status` |
 
+> Only have Docker? Jump straight to [§3 Self-host in 5 minutes](#3-self-host-in-5-minutes-docker)
+> — no Python, no Node, no LLM credentials required.
+
 Verify the LLM gateway works end-to-end (the same call the backend makes):
 
 ```sh
@@ -153,7 +156,64 @@ Takes ≤ 2 minutes; configurable via env (`DEMO_HOUR`, `DEMO_MIN`,
 
 ---
 
-## 3. Benchmarks
+## 3. Self-host in 5 minutes (Docker)
+
+The fastest way to see the whole system on a clean machine — **no Python, no
+Node, no LLM credentials needed**: deterministic core, simulator, rules,
+optimizer and the full UI all work out of the box; AI modules honestly degrade
+until you wire an LLM gateway.
+
+```sh
+git clone <repo-url> && cd hackaton-2026
+docker compose up          # builds backend + frontend, seeds the demo home
+```
+
+Wait for the build to finish (first time: a few minutes), then open:
+
+| What | Where |
+|---|---|
+| UI (nginx serves the built frontend, proxies `/api` + `/ws`) | http://localhost:5173 |
+| Backend API | http://localhost:8000/api/health |
+| OpenAPI docs | http://localhost:8000/docs |
+
+Verify the demo home was seeded (also through the UI proxy):
+
+```sh
+curl localhost:8000/api/rooms     # -> 5 rooms with live device states
+curl localhost:5173/api/rooms     # same via the frontend proxy
+```
+
+**LLM gateway (optional).** The stack starts and fully works without any
+`OPENCODE_*` variables — chat replies «AI module is temporarily offline», the
+arbiter falls back to deterministic decisions, digests/habits use template text.
+To enable AI features, point the backend to an OpenCode gateway reachable from
+the container (a root `.env` file next to `docker-compose.yml` is picked up
+automatically):
+
+```ini
+OPENCODE_BASE_URL=http://192.168.x.x:port      # your OpenCode service URL (NOT localhost)
+OPENCODE_API_TOKEN=your-token                  # direct HTTP transport
+OPENCODE_LLM_MODEL_ID=glm-5.3-flash
+OPENCODE_LLM_PROVIDER_ID=opencode-go
+```
+
+> Docker-specific notes: `localhost` inside a container is the container itself —
+> use the host's LAN IP or `host.docker.internal`; the CLI transport (`opencode`
+> binary) is not available in the image, so `OPENCODE_BASE_URL` +
+> `OPENCODE_API_TOKEN` is the way to go.
+
+**Useful commands**
+
+| What | How |
+|---|---|
+| Rebuild after code changes | `docker compose up --build` |
+| Logs | `docker compose logs -f backend` |
+| Fresh demo DB (parity with `rm backend/smarthome.db`) | `docker compose down -v` → `docker compose up` |
+| Stop everything | `docker compose down` |
+
+---
+
+## 4. Benchmarks
 
 A black-box smoke suite that proves the core architecture guarantees in ~1
 minute. Run it against a **fresh database** (the suite advances the clock to
@@ -208,7 +268,7 @@ regression gate after any core change (see `AGENTS.md`).
 
 ---
 
-## 4. Frontend
+## 5. Frontend
 
 The repository ships a working **shell** (`frontend/`, Vite + React 18 +
 TypeScript + TanStack Query) so feature work can start in parallel:
@@ -237,7 +297,7 @@ WebSocket events pushed to the UI: `snapshot`, `tick`, `device_state`,
 
 ---
 
-## 5. Project layout
+## 6. Project layout
 
 ```
 hackaton-2026/
@@ -252,7 +312,7 @@ hackaton-2026/
 │   │   ├── security/           RBAC (3 enforcement layers)
 │   │   ├── api/                routers: auth/devices/rules/chat/insights/sim
 │   │   └── seed.py             demo home seeding
-│   ├── scripts/benchmark.py  smoke benchmark suite (this document, §3)
+│   ├── scripts/benchmark.py  smoke benchmark suite (this document, §4)
 │   └── demo/mock_calendar.ics  calendar mock (.ics — Google/Apple compatible)
 ├── frontend/                 React shell (pages are backlog tasks)
 ├── docs/SPEC.md              architecture, DB schema, JSON contracts
@@ -263,7 +323,7 @@ hackaton-2026/
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|

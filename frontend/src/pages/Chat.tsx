@@ -400,16 +400,16 @@ function ProposalModal({ proposal, devices, onClose, onDone }: {
                     <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
                       {details[i].from_temp != null
                          ? <>Starts at ~{details[i].from_temp}°C (after the
-                            previous mode action); target{' '}</>
-                         : <>With current conditions: now {details[i].current_temp_c}°C; target{' '}</>}
+                            previous mode action); hot water at{' '}</>
+                         : <>With current conditions: now {details[i].current_temp_c}°C; hot water at{' '}</>}
                       <input className="target-in" type="number" min={30} max={85}
                         value={details[i].editTarget}
                         onChange={(e) => changeTarget(i, heatAct, e.target.value)} /> °C
                       {details[i].reaches_target_min
-                        ? `, reaches target in ~${details[i].reaches_target_min} min` : ''}
+                        ? `, ready in ~${details[i].reaches_target_min} min` : ''}
                       {' '}· forecast through {addTime(time, details[i].points?.[details[i].points.length - 1]?.min ?? 180)}
                       {details[i].editTarget !== details[i].target_c &&
-                        ' — target will be added to the rule (set_target)'}
+                        ' — this temperature will be baked into the rule'}
                     </div>
                   </div>
                 )}
