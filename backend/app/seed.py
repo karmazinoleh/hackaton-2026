@@ -382,6 +382,17 @@ def seed_all(db) -> None:
                              starts_at=beer.replace(hour=9, minute=0) + timedelta(days=1),
                              ends_at=beer.replace(hour=10, minute=0) + timedelta(days=1),
                              source="mock"))
+        # R7: подія-ДІАПАЗОН для місяць-гріду (відпустка наступного тижня) +
+        # рекурентна побутова подія (кожна субота) — describe-first демо-сценарій
+        vac = (now + timedelta(days=7)).replace(hour=0, minute=0, second=0,
+                                                microsecond=0)
+        db.add(CalendarEvent(title="Vacation: cabin trip", starts_at=vac,
+                             ends_at=vac + timedelta(days=6), source="mock"))
+        days_to_sat = (5 - now.weekday()) % 7 or 7
+        sat = (now + timedelta(days=days_to_sat)).replace(
+            hour=14, minute=0, second=0, microsecond=0)
+        db.add(CalendarEvent(title="House cleaning", starts_at=sat,
+                             ends_at=sat + timedelta(hours=2), source="mock"))
     db.commit()
 
     # ---------- calendar-оверайд (демо фічі calendar) ----------
