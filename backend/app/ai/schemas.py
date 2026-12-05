@@ -29,8 +29,12 @@ class RuleDraft(BaseModel):
 
 
 class HabitSuggestion(BaseModel):
-    explanation: str
+    explanation: str = ""
     confidence: float = 0.0
+    # Фіксований стиль картки звича (R14 UX): LLM дає лише ЧАСТИНИ,
+    # фінальне речення компонує майнер за одним шаблоном.
+    observation: str = ""   # одне речення «що помітили» (людські назви, час, скільки днів)
+    routine: str = ""       # коротка назва звички: "a regular bedtime routine"
     rule: RuleDraft
 
 

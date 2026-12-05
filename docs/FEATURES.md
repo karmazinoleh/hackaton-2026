@@ -457,3 +457,42 @@ starlette 0.41.3), хоча набір фактично працює. `requireme
 
 **Верифікація**: сьют 37/37 self-hosted (~32 с) і 35/35 через `--base-url`;
 benchmark 10/10 на чистій БД; юніт 10/10 модулів (57 тестів); tsc+vite build зелені.
+
+### R14. Звича: читабельний fallback-текст (P0; issue #29)
+
+Fallback-гілка (LLM офлайн) і всі детерміновані шаблони тексту більше не
+показують сирі `light_bathroom.turn_off` — лише «Bathroom Light → Turn off».
+
+**Backend:**
+- `app/humanize.py` (новий) — єдине джерело людських назв у бекенді:
+  `ACTION_LABELS`/`VALUE_LABELS`/`PARAM_LABELS` (дзеркало фронтового
+  `frontend/src/api/labels.ts`, паритет R8-словника), `device_name()` (display
+  name з БД, зник → сире id), `action_human()`/`actions_human()`. Нюанс:
+  `set_mode` не дублює лейбл («→ Mode: Off», а не «Mode: Mode: Off»).
+- `ai/miner.py`: `_fallback_explanation` і `_deterministic_draft`
+  (name + explanation) через humanize; назва чернетки — «Habit: Bathroom Light
+  → Turn off at 23:00». `pattern_key` лишається сирим (внутрішній ключ
+  анти-дублікатів). LLM-промпт не змінено (сирі id потрібні LLM для
+  constraint'ів чернетки).
+- `ai/daily.py::_fallback_text`: «Devices left on» — людськими назвами.
+  `ai/digest.py` сирі id лишає навмисно — це вхід для стискання до LLM,
+  не user-facing текст.
+- Тексти оптимізаторів (planner/washer/battery/proposals) — аудит: уже
+  людські (часи/гроші), `device.action` не містять.
+
+**Frontend (подвійний запобіжник):**
+- `labels.ts::humanizeDeviceActionText()` — у тексті з бекенду замінює лише
+  пари `id.action`, де id — відомий девайс зі снапшота (дати/дроби не чіпає).
+- `Habits.tsx`: запобіжник на поясненні картки звича і на тексті підсумків дня.
+
+**Тести:** `backend/tests/test_human_fallback.py` — 4 тести (fallback-
+explanation, name+explanation чернетки, підсумок дня, edge-випадки словника)
+на in-memory БД; решта suite (69) зелена.
+
+**Смоук (живий прогін, LLM офлайн):** чиста БД → generate_history 3 →
+run-daily → 0 токенів; картки звича: «You regularly perform: Bathroom Light →
+Turn off, Kitchen Light → Turn off, Living Room Light → Turn off, TV Outlet →
+Turn off at 23:00 every day, for 3 consecutive days.»; підсумки: «Devices left
+on: Living Room Light, TV Outlet»; accept → правило origin=habit з людськими
+name/explanation.
+

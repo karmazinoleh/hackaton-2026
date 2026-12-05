@@ -23,7 +23,9 @@ from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from ..models import EventLog, HabitProposal, Rule
+from ..prefs import use_llm_descriptions
 from ..rules.validator import fill_action_defaults
+from ..humanize import actions_human
 from .schemas import HabitSuggestion
 
 BUCKET_MIN = 15              # гранулярність часу патерну
@@ -217,30 +219,60 @@ def _det_confidence(cand: dict) -> float:
     return round(min(0.95, 0.55 + 0.08 * cand["streak"]), 2)
 
 
-def _fallback_explanation(cand: dict) -> str:
-    dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
+# Фіксований стиль пояснень звича (R14 UX, за вибором власника): усі картки
+# звучать однаково. LLM дає лише observation/routine, кінцеве речення
+# компонує детермінована компоновка нижче — стиль не залежить від моделі.
+STYLE_TAIL = ("This looks like {routine}, so we suggest automating it to save "
+              "you a tap. You can adjust or disable this anytime.")
+
+
+def _det_observation(db: Session, cand: dict) -> str:
+    """«Що помітили» з самих даних — фолбек, коли модель не дала частини."""
+    acts = actions_human(db, cand["sequence"])
     when = {"weekday": "on weekdays", "weekend": "on weekends"}.get(
         cand["day_class"], "every day")
-    return (f"You regularly perform this action: {dev_list} at {cand['approx_time']} "
+    return (f"{acts} has been happening at {cand['approx_time']} {when}, "
+            f"for the past {cand['streak']} days")
+
+
+def _styled_explanation(db: Session, cand: dict,
+                        observation: str = "", routine: str = "") -> str:
+    obs = (observation or "").strip().rstrip(".").strip()
+    r = (routine or "").strip() or "a regular routine"
+    if not obs:
+        obs = _det_observation(db, cand)
+    return f"We noticed that {obs}. " + STYLE_TAIL.format(routine=r)
+
+
+def _fallback_explanation(db: Session, cand: dict) -> str:
+    # R14: людські назви (display name з БД + лейбл дії), не сирі id
+    acts = actions_human(db, cand["sequence"])
+    when = {"weekday": "on weekdays", "weekend": "on weekends"}.get(
+        cand["day_class"], "every day")
+    return (f"You regularly perform: {acts} at {cand['approx_time']} "
             f"{when}, for {cand['streak']} consecutive days.")
 
 
-def _deterministic_draft(cand: dict) -> dict:
+def _deterministic_draft(db: Session, cand: dict) -> dict:
     return {
-        "name": f"Daily habit at {cand['approx_time']}",
+        "name": f"Habit: {actions_human(db, cand['sequence'])} at "
+                f"{cand['approx_time']}",
         "type": "dynamic",
         "trigger": {"kind": "time", "cron": _cron(cand)},
         "conditions": [],
         "actions": [{"device": s["device"], "action": s["action"], "params": {}}
                     for s in cand["sequence"]],
         "context_guard": None,
-        "explanation": _fallback_explanation(cand),
+        "explanation": _fallback_explanation(db, cand),
     }
 
 
-def _compose(llm, cand: dict) -> tuple[str, float, dict]:
-    """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback."""
-    if llm and llm.available:
+def _compose(llm, cand: dict, db: Session) -> tuple[str, float, dict]:
+    """(<=1) LLM-виклик: пояснення + чернетка. Будь-яка помилка -> fallback.
+
+    Гейт налаштувань дому (prefs.use_llm_descriptions): вимкнено -> одразу
+    детермінована гілка, 0 токенів."""
+    if llm and llm.available and use_llm_descriptions(db):
         try:
             dev_list = ", ".join(f"{s['device']}.{s['action']}" for s in cand["sequence"])
             when = {"weekday": "weekdays", "weekend": "weekends"}.get(
@@ -248,11 +280,20 @@ def _compose(llm, cand: dict) -> tuple[str, float, dict]:
             sug: HabitSuggestion = llm.generate_json(
                 f"The smart home detected a recurring resident action: {dev_list} "
                 f"at {cand['approx_time']} ({when}), for {cand['streak']} consecutive days. "
-                "Write a brief, friendly explanation in English and propose an automation rule. "
+                "Fill in the parts of a FIXED-STYLE habit explanation so every card "
+                "sounds the same. "
+                "observation: ONE short sentence about what you noticed, in human "
+                "device names, mentioning when and for how long, NO trailing period "
+                '- e.g. "the bathroom, kitchen, and living room lights, along with '
+                'the TV plug, have been turned off at 23:00 on both weekdays and '
+                'weekends, for the past 3 days". '
+                'routine: a short noun phrase like "a regular bedtime routine". '
+                "Then propose an automation rule. "
                 f"The trigger must be exactly: {{\"kind\": \"time\", "
                 f"\"cron\": \"{_cron(cand)}\"}}. "
                 f"Actions must come only from this list: {cand['sequence']}. "
-                'JSON: {"explanation":"...","confidence":0.8,'
+                'JSON: {"observation":"...","routine":"...","explanation":"...",'
+                '"confidence":0.8,'
                 '"rule":{"name":"...","type":"mandatory|dynamic",'
                 '"trigger":{"kind":"time","cron":"..."},'
                 '"actions":[{"device":"...","action":"...","params":{}}],'
@@ -261,11 +302,14 @@ def _compose(llm, cand: dict) -> tuple[str, float, dict]:
             rule_draft = sug.rule.model_dump()
             # час і день тижня — тільки з даних, LLM їх не зсуває
             rule_draft["trigger"] = {"kind": "time", "cron": _cron(cand)}
-            return sug.explanation, sug.confidence, rule_draft
+            # фіксований стиль: частини моделі -> один шаблон (без частин — з даних)
+            explanation = _styled_explanation(db, cand, sug.observation, sug.routine)
+            rule_draft["explanation"] = explanation
+            return explanation, sug.confidence, rule_draft
         except Exception:
             pass    # LLM офлайн / повернув сміття -> детермінований fallback
-    return (_fallback_explanation(cand), _det_confidence(cand),
-            _deterministic_draft(cand))
+    return (_fallback_explanation(db, cand), _det_confidence(cand),
+            _deterministic_draft(db, cand))
 
 
 def _refresh_pending(p: HabitProposal, cand: dict) -> None:
@@ -296,7 +340,7 @@ def run_daily_mining(db: Session, llm, now: datetime) -> list[int]:
             if existing.status == "rejected" and existing.rejected_at is not None:
                 if now - existing.rejected_at < timedelta(days=REJECT_COOLDOWN_DAYS):
                     continue    # кулдаун: не нагадуємо N діб
-        explanation, confidence, rule_draft = _compose(llm, cand)
+        explanation, confidence, rule_draft = _compose(llm, cand, db)
         if existing and existing.status == "rejected":
             confidence = min(confidence, 0.5)   # повторна спроба після відхилення
         rule_draft["actions"] = fill_action_defaults(db, rule_draft.get("actions", []))
