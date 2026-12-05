@@ -10,7 +10,6 @@ origin='calendar' + CalendarEvent(source='user') · галюцинована д�
 """
 from datetime import datetime
 
-import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -211,9 +210,13 @@ def test_guest_cannot_plan_events():
     assert not ok and any("RBAC" in e for e in errors)
     # і на рівні ендпоінта
     from app.api.calendar import _require_rules_perm
-    with pytest.raises(Exception) as exc:
+    from fastapi import HTTPException
+    raised = None
+    try:
         _require_rules_perm(db, mark)
-    assert getattr(exc.value, "status_code", None) == 403
+    except HTTPException as e:
+        raised = e
+    assert raised is not None and raised.status_code == 403
 
 
 # ---------- місяць-грід ----------
@@ -236,3 +239,16 @@ def test_grid_expands_events_and_overrides():
     beer_days = [d for d, v in days.items()
                  if any("Drinks" in e["title"] for e in v["events"])]
     assert beer_days, "seeded event must appear in the grid"
+
+
+def main() -> None:
+    tests = [(n, f) for n, f in globals().items()
+             if n.startswith("test_") and callable(f)]
+    for name, fn in tests:
+        fn()
+        print(f"  ok  {name}")
+    print(f"PASS: {len(tests)} тестів R7 календаря")
+
+
+if __name__ == "__main__":
+    main()
