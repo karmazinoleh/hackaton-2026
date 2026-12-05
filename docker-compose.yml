@@ -1,0 +1,39 @@
+# Self-host: `docker compose up` -> backend on :8000, UI on :5173.
+# No Python/Node needed on the host. Works without any OPENCODE_* variables:
+# every AI module then takes its deterministic fallback (degradation by design).
+
+services:
+  backend:
+    build: ./backend
+    image: smarthome-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      # SQLite on a volume; `docker compose down -v` = fresh seeded demo home
+      # (parity with `rm backend/smarthome.db`).
+      - smarthome_data:/data
+    environment:
+      SMARTHOME_DB: /data/smarthome.db
+      SIM_DEFAULT_SPEED: ${SIM_DEFAULT_SPEED:-60}
+      # LLM gateway (optional): direct HTTP transport to an OpenCode service.
+      # Leave unset for a fully deterministic run — chat degrades honestly.
+      # Values are read from the host env or a root `.env` file.
+      OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-}
+      OPENCODE_API_TOKEN: ${OPENCODE_API_TOKEN:-}
+      OPENCODE_LLM_MODEL_ID: ${OPENCODE_LLM_MODEL_ID:-glm-5.3-flash}
+      OPENCODE_LLM_PROVIDER_ID: ${OPENCODE_LLM_PROVIDER_ID:-opencode-go}
+
+  frontend:
+    build: ./frontend
+    image: smarthome-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  smarthome_data:
+    name: smarthome_data

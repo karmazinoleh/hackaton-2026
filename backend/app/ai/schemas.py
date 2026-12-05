@@ -5,13 +5,16 @@ from pydantic import BaseModel, Field
 
 
 class ArbiterOption(BaseModel):
-    value: Literal["execute", "skip", "delay"]
+    # str, не Literal: живі моделі іноді пропонують option 'ask_user' або
+    # власні варіанти — рушій відфільтрує невідомі (engine._arbitrate)
+    value: str
     label: str = ""
 
 
 class ArbitrationDecision(BaseModel):
     decision: Literal["execute", "skip", "delay", "ask_user"]
     reason: str = ""
+    reasoning: str = ""    # повне міркування для Decision Trace Inspector (N2)
     options: list[ArbiterOption] = []
 
 
@@ -29,8 +32,12 @@ class RuleDraft(BaseModel):
 
 
 class HabitSuggestion(BaseModel):
-    explanation: str
+    explanation: str = ""
     confidence: float = 0.0
+    # Фіксований стиль картки звича (R14 UX): LLM дає лише ЧАСТИНИ,
+    # фінальне речення компонує майнер за одним шаблоном.
+    observation: str = ""   # одне речення «що помітили» (людські назви, час, скільки днів)
+    routine: str = ""       # коротка назва звички: "a regular bedtime routine"
     rule: RuleDraft
 
 
@@ -52,6 +59,20 @@ class ChatTurn(BaseModel):
 class CalendarProposalOut(BaseModel):
     explanation: str
     rule: RuleDraft
+
+
+class MealProposalOut(BaseModel):
+    """Пропозиція страви від кухаря холодильника (time_of_day ставить
+    детерміновано за слотом доби — не довіряємо це моделі)."""
+    title: str
+    ingredients: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    explanation: str = ""
+    uses_expiring_soon: bool = False
+
+
+class MealsOut(BaseModel):
+    meals: list[MealProposalOut] = Field(default_factory=list)
 
 
 class MoodItem(BaseModel):

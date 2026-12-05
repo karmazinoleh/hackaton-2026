@@ -226,7 +226,11 @@ export default function Rules() {
       if ((t === 'boiler' || t === 'heater') && a.action === 'set_target') {
         const modeAct = draft.actions.find((x) => x.device === a.device && x.action === 'set_mode')
         const mode = String((modeAct?.params as any)?.mode ?? 'boost')
-        return { device: a.device, target: Number(a.params?.target_c ?? 0), mode }
+        // R8: людська підказка температури — дефолт «ready to use» бойлера
+        const usage = Number((devices.find((d) => d.dev.id === a.device)?.dev.state as any)
+          ?.usage_target_c ?? 0)
+        return { device: a.device, type: t, target: Number(a.params?.target_c ?? 0), mode,
+                 usageHint: t === 'boiler' && usage >= 30 ? usage : null }
       }
     }
     return null
@@ -505,28 +509,36 @@ export default function Rules() {
               {thermalAct && (
                 <div className="heat-hint">
                   {eta && (
-                    <div className="dim" style={{ fontSize: 12.5 }}>
-                      ℹ️ Literal rule: heating STARTS at {draft.time} — {thermalAct.target}°C reached at ≈{eta.reaches_at}
+                    <div className="dim">
+                      ℹ️ Heating starts at {draft.time} — {thermalAct.target}°C reached at ≈{eta.reaches_at}
                       {eta.eta_min === 0 && eta.note
                         ? ` (${eta.note})`
                         : ` (~${eta.eta_min} min, from ~${eta.temp_at_c}°C)`}.
                     </div>
                   )}
-                  <div className="row" style={{ marginTop: 4 }}>
-                    <button className={`btn ghost tiny${readyBy ? ' is-active' : ''}`}
+                  {thermalAct.usageHint != null && (
+                    <div className="dim">
+                      💡 Usual hot-water temperature: {thermalAct.usageHint}°C (ready to use).
+                    </div>
+                  )}
+                  <div className="row" style={{ marginTop: 4, flexWrap: 'wrap' }}>
+                    <button className={`btn ghost tiny readyby${readyBy ? ' is-active' : ''}`}
                             title={readyBy ? 'Click to revert to the original trigger' :
                                             'Shift the trigger earlier + cooling compensation (as the optimizer does)'}
                             onClick={toggleReadyBy}>
                       {readyBy
-                        ? `⏱ READY-BY ON — ${readyBy.target}°C at ${readyBy.time} · click to revert`
-                        : `⏱ READY-BY: ${thermalAct.target}°C at ${draft.time}`}
+                        ? `⏱ ${thermalAct.type === 'boiler' ? 'HOT WATER READY BY' : 'WARM BY'} ON — ` +
+                          `${readyBy.target}°C at ${readyBy.time} · click to revert`
+                        : `⏱ ${thermalAct.type === 'boiler' ? '🔥 HOT WATER READY BY' : '⏱ WARM BY'}: ` +
+                          `${thermalAct.target}°C at ${draft.time}`}
                     </button>
                     {!readyBy && (
-                      <span className="dim">shifts the trigger earlier + cooling compensation (as the optimizer does)</span>
+                      <span className="dim">starts heating earlier so {thermalAct.type === 'boiler'
+                        ? 'hot water' : 'the room'} is ready by {draft.time} (cooling compensated)</span>
                     )}
                   </div>
                   {shiftNote && (
-                    <div style={{ marginTop: 4, fontSize: 12.5,
+                    <div style={{ marginTop: 4,
                                   color: shiftNote.ok ? 'var(--green)' : 'var(--red)' }}>
                       {shiftNote.text}
                     </div>
@@ -731,10 +743,17 @@ function ActRowEdit({ devices, row, onChange, onDel }:
   const entry = devices.find(({ dev }) => dev.id === row.device)
   const actions = entry?.dev.actions ?? {}
   const spec = (actions[row.action]?.params ?? {}) as Record<string, any>
+  // R8: дії-дефолти (ui_readonly у маніфесті — set_standby_target /
+  // set_usage_target бойлера) у правилах не створюють: вони не гріють
+  // девайс, це налаштування «Keep warm» / «Ready to use» на сторінці девайса.
+  // Виняток — уже обрана дія існуючого правила, щоб рядок редагувався чесно
+  const actionNames = Object.keys(actions)
+    .filter((a) => !(actions[a] as any)?.ui_readonly || a === row.action)
 
   const pickDevice = (id: string) => {
     const e2 = devices.find(({ dev }) => dev.id === id)
-    const first = Object.keys(e2?.dev.actions ?? {})[0] ?? ''
+    const first = Object.keys(e2?.dev.actions ?? {})
+      .filter((a) => !(e2?.dev.actions?.[a] as any)?.ui_readonly)[0] ?? ''
     const params: Record<string, unknown> = {}
     const spec = ((e2?.dev.actions ?? {})[first]?.params ?? {}) as Record<string, any>
     for (const [k, p] of Object.entries(spec))
@@ -753,7 +772,8 @@ function ActRowEdit({ devices, row, onChange, onDel }:
       <DeviceSelect devices={devices} value={row.device} onChange={pickDevice} />
       <select value={row.action} onChange={(e) => pickAction(e.target.value)}>
         <option value="">— Select action —</option>
-        {Object.keys(actions).map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
+        {actionNames.map((a) =>
+          <option key={a} value={a}>{actionLabel(a, entry?.dev.type)}</option>)}
       </select>
       {Object.entries(spec).map(([k, p]) => p?.type === 'enum' ? (
         <select key={k} value={String(row.params[k] ?? p.values?.[0] ?? '')}
