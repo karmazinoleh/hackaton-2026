@@ -80,6 +80,9 @@ a:hover { color: var(--green); }
 
 /* ── верхній бар ─────────────────────────────────────────────── */
 .topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  /* над modal-backdrop (50): навігація видима і клікабельна при відкритому
+     редакторі правил */
+  position: relative; z-index: 60;
   border: 2px solid var(--line); background: var(--card); padding: 8px 12px; }
 .topbar h1 { font-size: 15px; margin: 0 8px 0 0; letter-spacing: 1px;
   display: flex; align-items: center; gap: 8px; }
@@ -91,7 +94,8 @@ a:hover { color: var(--green); }
   border: 1px solid var(--line); }
 
 /* ── навігація ───────────────────────────────────────────────── */
-.nav { display: flex; gap: 4px; margin: 10px 0 14px; flex-wrap: wrap; }
+.nav { display: flex; gap: 4px; margin: 10px 0 14px; flex-wrap: wrap;
+  position: relative; z-index: 60; }  /* теж над модалками */
 .nav a { display: flex; align-items: center; gap: 6px; color: var(--dim);
   border: 2px solid var(--line); padding: 5px 12px; font-size: 13px;
   background: var(--card); }

@@ -57,10 +57,13 @@ class Boiler(ThermalDevice):
         "actions": {
             "set_mode": {"params": {"mode": {"type": "enum", "values": ["eco", "boost", "off"]}}},
             "set_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
-            # E2 Mode Builder: дефолти — джерело для нових правил ШІ і «повернутись
-            # у норму»; зміна дефолту НЕ запускає нагрів (target_c не чіпається)
-            "set_standby_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
-            "set_usage_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}}},
+            # E2 Mode Builder: два незалежні дефолти (НЕ гріють бойлер при зміні).
+            # ui_readonly: у картці девайса показуються як читабельні чипи —
+            # це ДЕФОЛТИ для правил/ШІ, редагувати їх у картці не треба
+            "set_standby_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}},
+                                    "ui_readonly": True},
+            "set_usage_target": {"params": {"target_c": {"type": "number", "min": 30, "max": 85}},
+                                  "ui_readonly": True},
             "turn_on": {"params": {}},
             "turn_off": {"params": {}},
         },

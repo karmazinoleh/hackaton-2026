@@ -174,6 +174,19 @@ export function DeviceActions({ dev, roomId, me, compact = false }:
       return []   // bool/string-параметри в маніфестах девайсів поки не зустрічаються
     })
 
+    // дії-дефолти (ui_readonly): показуємо поточне значення читабельним чипом,
+    // редагування — через правила/чат (зміна дефолту не гріє девайс)
+    if ((spec as any)?.ui_readonly) {
+      const stateKey = name.replace(/^set_/, '') + '_c'
+      const cur = s[stateKey] ?? s[keys[0]]
+      rows.push(
+        <span key={name} className="tag" style={{ cursor: 'help' }}
+              title={ACTION_HINTS[name] ?? ''}>
+          {actionLabel(name)}: {valueLabel(cur)}
+        </span>)
+      continue
+    }
+
     rows.push(
       <span key={name} className="act-row" title={ACTION_HINTS[name] ?? ''}>
         {!compact && <span className="act-lbl">{actionLabel(name)}:</span>}
