@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { api, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
 import { deviceEntries, deviceName, actionsHuman, valueLabel } from '../api/labels'
+import { actionLabel } from '../api/labels'
+import { describeOp, parseCron, dowLabel } from '../components/ProposalModal'
 import { Pix } from '../pix'
 import { englishError, englishOptimizerText, englishText } from '../i18n'
 
@@ -426,6 +428,117 @@ function TraceModal({ id, onClose }: { id: number; onClose: () => void }) {
   )
 }
 
+// ── Proposal Trace Inspector ────────────────────────────────────────
+// Клік по PROPOSAL-рядку журналу R15 → картка «Чому AI так запропонував?»:
+// пояснення → операції/чернетка правила людською → статус → ціна.
+// Три джерела (subtype у журналі): chat:{kind} · habit · calendar.
+
+function ProposalTraceModal({ subtype, refId, onClose }:
+                  { subtype: string; refId: number; onClose: () => void }) {
+  const q = useQuery<any>({
+    queryKey: ['proposal-detail', subtype, refId],
+    queryFn: () => api.get(`/reports/proposal-detail?subtype=${encodeURIComponent(subtype)}&ref_id=${refId}`),
+  })
+  const rooms = useRooms()
+  const devices = deviceEntries(rooms.data)
+  const d = q.data
+  const statusColor: Record<string, string> = {
+    pending: 'var(--amber)', accepted: 'var(--green)', rejected: 'var(--dim)' }
+  const seq: any[] = d?.pattern?.sequence ?? []
+  const draft = d?.suggested_rule ?? d?.proposed_rule ?? null
+  const draftCron = draft ? parseCron(draft.trigger?.cron ?? '') : null
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <b>WHY DID THE AI PROPOSE THAT?</b>
+          <div className="dim">
+            {d ? `${String(d.ts).slice(0, 16).replace('T', ' ')} · Proposal #${d.id} · ${d.source}` : '…'}
+          </div>
+        </div>
+
+        {/* chat-пропозиція (Mode Builder): пояснення + пакет операцій */}
+        {d?.source === 'chat' && (<>
+          <div className="sub-h" style={{ marginTop: 12 }}>PROPOSAL</div>
+          <div className="op">
+            <div className="op-title">{englishText(d.name)}</div>
+            {d.explanation && <div className="op-note">
+              {englishError(d.explanation, 'AI-generated proposal.')}
+            </div>}
+          </div>
+          <div className="sub-h" style={{ marginTop: 12 }}>
+            OPERATIONS ({(d.operations ?? []).length})
+          </div>
+          {(d.operations ?? []).map((op: any, i: number) => (
+            <div className="op" key={i}>
+              <div className="op-outcome">{describeOp(op, devices)}</div>
+              {op.outcome?.ready_at && (
+                <div className="op-note dim">ready at {op.outcome.ready_at}</div>
+              )}
+            </div>
+          ))}
+        </>)}
+
+        {/* звичка (майнер): що помічено → чернетка правила */}
+        {d?.source === 'habit' && (<>
+          <div className="sub-h" style={{ marginTop: 12 }}>WHAT THE MINER NOTICED</div>
+          <div className="op">
+            <div className="op-note">{englishError(d.explanation, 'Habit proposal.')}</div>
+            <div className="op-note dim">
+              Streak: {d.streak} day(s){d.day_class && d.day_class !== 'mixed'
+                ? ` · ${d.day_class}` : ''}
+              {d.confidence > 0 ? ` · confidence ${Math.round(d.confidence * 100)}%` : ''}
+            </div>
+            {seq.length > 0 && (
+              <div className="op-note">
+                {seq.map((s: any, i: number) => (
+                  <div key={i}>· {deviceName(devices, s.device)} → {actionLabel(s.action)}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>)}
+
+        {/* чернетка правила (звичка або .ics-оверайд) */}
+        {draft && (
+          <div className="sub-h" style={{ marginTop: 12 }}>DRAFT RULE</div>
+        )}
+        {draft && (
+          <div className="op">
+            <div className="op-outcome">
+              <b>{englishText(draft.name ?? '—')}</b>
+            </div>
+            {draftCron && <div className="op-note dim">
+              Trigger: {draftCron.time} · {dowLabel(draftCron.dow, draft.validity)}
+            </div>}
+            {(draft.actions ?? []).length > 0 && (
+              <div className="op-note">{actionsHuman(devices, draft.actions)}</div>
+            )}
+          </div>
+        )}
+
+        {/* статус і ціна рішення */}
+        <div className="sub-h" style={{ marginTop: 12 }}>STATUS & COST</div>
+        <div className="op">
+          {d && <div className="op-outcome">
+            <b style={{ color: statusColor[d.status] ?? 'var(--text)' }}>
+              {(d.status ?? '—').toUpperCase()}
+            </b>
+            {d.accepted_as && <span className="dim"> → added as {d.accepted_as}</span>}
+          </div>}
+          {d && (d.tokens > 0
+            ? <div className="op-note dim">{d.tokens} tokens spent on composing this proposal</div>
+            : <div className="op-note dim">0 tokens — composed deterministically</div>)}
+        </div>
+
+        <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── E4-порт: форматери + профіль доби ──────────────────────────────
 
 /** Людською про зсув піку: «+2h later» / «−3h earlier» / «unchanged» / «—». */
@@ -632,6 +745,7 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
   const [filter, setFilter] = useState<string>('all')
   const [openRef, setOpenRef] = useState<string | null>(null)
   const [traceId, setTraceId] = useState<number | null>(null)
+  const [propRef, setPropRef] = useState<{ subtype: string; id: number } | null>(null)
 
   if (error) return (
     <div className="rp-block">
@@ -686,8 +800,10 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
         return (
           <div key={key} onClick={() => {
             // N2: arbitrator-рядки відкривають повний трейс «Чому AI так
-            // вирішив?»; інші типи — інлайн-JSON (журнал R15 як був)
+            // вирішив?»; proposal — картку пропозиції; інші типи —
+            // інлайн-JSON (журнал R15 як був)
             if (d.type === 'arbitrator') setTraceId(d.ref_id)
+            else if (d.type === 'proposal') setPropRef({ subtype: d.subtype, id: d.ref_id })
             else setOpenRef(open ? null : key)
           }}
             style={{ cursor: 'pointer', borderBottom: '1px solid var(--line)',
@@ -720,6 +836,8 @@ function AiDecisionsBlock({ data, error }: { data: any; error: boolean }) {
         )
       })}
       {traceId != null && <TraceModal id={traceId} onClose={() => setTraceId(null)} />}
+      {propRef && <ProposalTraceModal subtype={propRef.subtype} refId={propRef.id}
+        onClose={() => setPropRef(null)} />}
     </div>
   )
 }

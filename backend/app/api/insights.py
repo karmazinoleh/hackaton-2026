@@ -5,8 +5,9 @@ from datetime import timedelta
 
 from ..db import get_db
 from ..metrics.habits import habits_analytics
-from ..models import (ArbitrationRequest, DailySummary, HabitProposal,
-                      QuickPrompt, Rule, SavingsLog, User)
+from ..models import (ArbitrationRequest, CalendarProposal, DailySummary,
+                      HabitProposal, QuickPrompt, Rule, RuleProposal,
+                      SavingsLog, User)
 from ..metrics.collect import week_savings
 from ..rules.validator import validate_rule
 from ..security.deps import get_current_user, require_perm
@@ -236,6 +237,52 @@ def arbitration_detail(aid: int, request: Request,
         "quick_prompt": ({"id": q.id, "question": q.question, "options": q.options,
                           "answer": q.answer, "fire_at": q.fire_at} if q else None),
     }
+
+
+@router.get("/reports/proposal-detail")
+def proposal_detail(subtype: str, ref_id: int, request: Request,
+                    user: User = Depends(require_perm("module:ai", "read")),
+                    db=Depends(get_db)):
+    """Деталі PROPOSAL-рядка журналу R15 (клік по рядку → картка пропозиції).
+
+    У журналі три джерела типу proposal — розрізняються полем subtype:
+      chat:{kind}   → rule_proposals (Mode Builder / подія з чату)
+      habit         → habit_proposals (майнер звич)
+      calendar      → calendar_proposals (.ics-оверайди)
+    RBAC module:ai — як у самого журналу R15."""
+    not_found = HTTPException(404, {"error": "NOT_FOUND",
+                                    "errors": ["Proposal record not found."]})
+    if subtype.startswith("chat:"):
+        p = db.get(RuleProposal, ref_id)
+        if not p:
+            raise not_found
+        return {"source": "chat", "id": p.id, "ts": p.created,
+                "name": p.name, "kind": p.kind, "explanation": p.explanation,
+                "operations": p.operations or [], "status": p.status,
+                "tokens": p.tokens}
+    if subtype == "habit":
+        p = db.get(HabitProposal, ref_id)
+        if not p:
+            raise not_found
+        return {"source": "habit", "id": p.id, "ts": p.created,
+                "explanation": p.explanation, "pattern": p.pattern,
+                "confidence": p.confidence, "streak": _streak_of(p),
+                "day_class": p.day_class,
+                "source_days": p.source_days or [],
+                "suggested_rule": p.suggested_rule,
+                "accepted_as": p.accepted_as, "status": p.status,
+                "tokens": p.tokens}
+    if subtype == "calendar":
+        p = db.get(CalendarProposal, ref_id)
+        if not p:
+            raise not_found
+        return {"source": "calendar", "id": p.id, "ts": p.created,
+                "explanation": p.explanation,
+                "proposed_rule": p.proposed_rule or {}, "status": p.status,
+                "tokens": p.tokens}
+    raise HTTPException(422, {"error": "VALIDATION_FAILED",
+                              "errors": ["subtype must be chat:<kind>, habit "
+                                         "or calendar"]})
 
 
 # ---------- календар ----------
