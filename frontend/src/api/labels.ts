@@ -26,6 +26,8 @@ export const ACTION_LABELS: Record<string, string> = {
   reset: 'Reset',
   // A8/A9: розумне вікно, ручні тригери сенсорів, лічильники
   open: 'Open', close: 'Close',
+  // A8: двері холодильника
+  door_open: 'Open door', door_close: 'Close door',
   mark_home: 'I am home', mark_away: 'I am away',
   trigger: 'Motion!',
 }
@@ -38,7 +40,8 @@ const TYPE_ACTION_LABELS: Record<string, Record<string, string>> = {
 
 // значення enum-полів стану і параметрів дій
 export const VALUE_LABELS: Record<string, string> = {
-  on: 'On', off: 'Off', eco: 'Eco', boost: 'Boost',
+  on: 'On', off: 'Off', eco: 'Eco', boost: 'Boost', normal: 'Normal',
+  vacation: 'Vacation',
   charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
   home: 'Home', away: 'Away', motion: 'Motion', clear: 'Clear',
   locked: 'Locked', unlocked: 'Unlocked', closed: 'Closed', open: 'Open',
@@ -57,6 +60,14 @@ export const TYPE_LABELS: Record<string, string> = {
   presence_sensor: 'Presence sensor', window_sensor: 'Window sensor',
   temp_sensor: 'Temperature sensor', energy_meter: 'Energy meter',
   water_meter: 'Water meter', battery: 'Battery',
+  smart_fridge: 'Smart fridge',
+  // A3 plugin types
+  thermostat: 'Thermostat', ac: 'Air conditioner',
+  floor_heating: 'Underfloor heating', kettle: 'Kettle',
+  robot_vacuum: 'Robot vacuum', humidifier: 'Humidifier',
+  dishwasher: 'Dishwasher', curtain: 'Curtains',
+  garage_door: 'Garage door', humidity_sensor: 'Humidity sensor',
+  air_quality_sensor: 'Air quality sensor',
 }
 
 // ключі параметрів дій

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { api } from '../api/client'
+import { api, MeDto } from '../api/client'
 import { useHomeWs } from '../api/ws'
 import { actionHuman, deviceEntries } from '../api/labels'
 import { Pix } from '../pix'
@@ -38,15 +38,16 @@ function SlotIcon({ slot, state = 'text' as const }: { slot: string; state?: 'te
 
 function itemText(it: MoodItem): string {
   const p = it.params
+  const room = it.room_hint ? ` (${englishText(it.room_hint)})` : ''
   switch (it.slot) {
     case 'lights':
-      return `${englishText(p.color)} · ${p.brightness}%${it.room_hint ? ` (${englishText(it.room_hint)})` : ''}`
+      return `${englishText(p.color)} · ${p.brightness}%${room}`
     case 'music':
-      return `${englishText(p.track)} · vol ${p.volume}`
+      return `${englishText(p.track)} · vol ${p.volume}${room}`
     case 'drink':
-      return `${englishText(p.drink)} · ${p.minutes} min`
+      return `${englishText(p.drink)} · ${p.minutes} min${room}`
     case 'movie':
-      return englishText(p.title)
+      return `${englishText(p.title)}${room}`
     default:
       return it.slot
   }
@@ -71,31 +72,32 @@ function devSummary(type: string, st: any): string {
 type FormState = {
   name: string; icon: string; description: string
   lights: { on: boolean; room: string; color: string; brightness: number }
-  music: { on: boolean; track: string; volume: number }
-  drink: { on: boolean; drink: string; minutes: number }
-  movie: { on: boolean; title: string }
+  music: { on: boolean; room: string; track: string; volume: number }
+  drink: { on: boolean; room: string; drink: string; minutes: number }
+  movie: { on: boolean; room: string; title: string }
 }
 
 const emptyForm: FormState = {
   name: '', icon: '✨', description: '',
   lights: { on: true, room: 'Living Room', color: 'warm_gold', brightness: 60 },
-  music: { on: true, track: '', volume: 35 },
-  drink: { on: true, drink: 'cacao', minutes: 8 },
-  movie: { on: false, title: '' },
+  music: { on: true, room: '', track: '', volume: 35 },
+  drink: { on: true, room: '', drink: 'cacao', minutes: 8 },
+  movie: { on: false, room: '', title: '' },
 }
 
 export default function Moods() {
   const qc = useQueryClient()
   const [result, setResult] = useState<any | null>(null)
   const [error, setError] = useState('')
-  const [feed, setFeed] = useState<{ ts: string; text: string }[]>([])
   const [devs, setDevs] = useState<Record<string, { name: string; type: string; st: any }>>({})
   const [form, setForm] = useState<FormState>(emptyForm)
+  const [editing, setEditing] = useState<Mood | null>(null)
   const [prompt, setPrompt] = useState('')
   const [gen, setGen] = useState<any | null>(null)
   const [genBusy, setGenBusy] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const { data: moods } = useQuery({ queryKey: ['moods'], queryFn: () => api.get('/moods') })
   // своя пара ключів: ключ ['rooms'] у Dashboard має queryFn без return
   // (дані undefined) — не додаємось до «отруєного» кешу react-query
@@ -124,17 +126,8 @@ export default function Moods() {
   }
   useQuery({ queryKey: ['moods-devs'], queryFn: async () => refreshDevs(await api.get('/rooms')) })
 
-  const logFeed = (text: string) =>
-    setFeed((f) => [{ ts: new Date().toLocaleTimeString(), text }, ...f].slice(0, 40))
-
   useHomeWs((m) => {
-    if (m.type === 'mood_changed') {
-      logFeed(`${m.data.is_active ? '🟢' : '⚪'} ${m.data.icon} “${englishText(m.data.name)}” ` +
-              `${m.data.is_active ? `activated (${m.data.status ?? 'ok'})` : 'deactivated'} — ${englishText(m.data.by)}`)
-      qc.invalidateQueries({ queryKey: ['moods'] })
-    }
-    if (m.type === 'mood_created') {
-      logFeed(`➕ Created “${englishText(m.data.name)}” — ${englishText(m.data.by)}`)
+    if (m.type === 'mood_changed' || m.type === 'mood_created') {
       qc.invalidateQueries({ queryKey: ['moods'] })
     }
     if (m.type === 'device_state' && devs[m.data.id as string]) {
@@ -154,7 +147,6 @@ export default function Moods() {
     try {
       const res: any = await api.post(`/moods/${m.id}/activate`)
       setResult(res)
-      logFeed(`⚡ “${englishText(m.name)}”: ${res.status}, applied ${res.applied.length}, skipped ${res.skipped.length}`)
       await refreshDevsNow()
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
@@ -166,7 +158,6 @@ export default function Moods() {
     try {
       const res: any = await api.post('/moods/deactivate')
       setResult(res)
-      logFeed(`↩︎ Restored: ${englishText(res.mood ?? res.error ?? '—')} (${res.status})`)
       await refreshDevsNow()
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
@@ -177,42 +168,125 @@ export default function Moods() {
     setBusy(true); setError('')
     try {
       await api.del(`/moods/${m.id}`)
-      logFeed(`🗑 Deleted “${englishText(m.name)}”`)
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
     setBusy(false)
   }
 
-  const createFromForm = async () => {
+  /* ---------- форма: створення НОВОГО настрою або редагування існуючого ---------- */
+
+  const formFromMood = (m: Mood): FormState => {
+    const f: FormState = {
+      name: m.name, icon: m.icon, description: m.description,
+      lights: { on: false, room: '', color: 'warm_gold', brightness: 60 },
+      music: { on: false, room: '', track: '', volume: 35 },
+      drink: { on: false, room: '', drink: 'espresso', minutes: 8 },
+      movie: { on: false, room: '', title: '' },
+    }
+    for (const it of m.items ?? []) {
+      const p = it.params ?? {}
+      if (it.slot === 'lights')
+        f.lights = { on: true, room: it.room_hint ?? '',
+                     color: String(p.color ?? 'warm_gold'),
+                     brightness: Number(p.brightness ?? 60) }
+      if (it.slot === 'music')
+        f.music = { on: true, room: it.room_hint ?? '',
+                    track: String(p.track ?? ''), volume: Number(p.volume ?? 35) }
+      if (it.slot === 'drink')
+        f.drink = { on: true, room: it.room_hint ?? '',
+                    drink: String(p.drink ?? 'espresso'), minutes: Number(p.minutes ?? 8) }
+      if (it.slot === 'movie')
+        f.movie = { on: true, room: it.room_hint ?? '', title: String(p.title ?? '') }
+    }
+    return f
+  }
+
+  const startEdit = (m: Mood) => {
+    setEditing(m)
+    setForm(formFromMood(m))
+    setError(''); setResult(null)
+    // форма живе нижче галереї — одразу ведемо очі туди
+    setTimeout(() =>
+      document.getElementById('mood-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+  }
+
+  const cancelEdit = () => {
+    setEditing(null)
+    setForm(emptyForm)
+    setError('')
+  }
+
+  const canEdit = (m: Mood): boolean =>
+    me?.role === 'owner' || (m.created_by != null && m.created_by === me?.id)
+
+  const saveForm = async () => {
     setBusy(true); setError(''); setResult(null)
     const items: MoodItem[] = []
     if (form.lights.on)
       items.push({ slot: 'lights', room_hint: form.lights.room,
                    params: { color: form.lights.color, brightness: form.lights.brightness } })
     if (form.music.on && form.music.track.trim())
-      items.push({ slot: 'music', params: { track: form.music.track, volume: form.music.volume } })
+      items.push({ slot: 'music', room_hint: form.music.room,
+                   params: { track: form.music.track, volume: form.music.volume } })
     if (form.drink.on)
-      items.push({ slot: 'drink', params: { drink: form.drink.drink, minutes: form.drink.minutes } })
+      items.push({ slot: 'drink', room_hint: form.drink.room,
+                   params: { drink: form.drink.drink, minutes: form.drink.minutes } })
     if (form.movie.on && form.movie.title.trim())
-      items.push({ slot: 'movie', params: { title: form.movie.title } })
+      items.push({ slot: 'movie', room_hint: form.movie.room,
+                   params: { title: form.movie.title } })
+    const body = {
+      name: form.name.trim() || 'My Mood', icon: form.icon || '✨',
+      description: form.description, items,
+    }
     try {
-      await api.post('/moods', {
-        name: form.name.trim() || 'My Mood', icon: form.icon || '✨',
-        description: form.description, origin: 'user', items,
-      })
-      logFeed(`➕ Created “${form.name.trim() || 'My Mood'}” (manually)`)
+      if (editing) {
+        await api.put(`/moods/${editing.id}`, body)
+      } else {
+        await api.post('/moods', { ...body, origin: 'user' })
+      }
       setForm(emptyForm)
+      setEditing(null)
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
     setBusy(false)
   }
+
+  /* прев'ю резолвера: ЯКІ конкретні девайси вразить кожен увімкнений слот */
+  const slotTargets = (slot: string, room: string): string[] => {
+    const type: Record<string, string> = {
+      lights: 'light', music: 'speaker', drink: 'coffee', movie: 'tv',
+    }
+    let list = devices.filter((d) => d.dev.type === type[slot])
+    const r = (room || '').trim().toLowerCase()
+    if (r)
+      list = list.filter((d) =>
+        d.room.name.toLowerCase().includes(r) || r.includes(d.room.name.toLowerCase()))
+    return list.map((d) => englishText(d.dev.name))
+  }
+
+  const Targets = ({ slot, room }: { slot: string; room: string }) => {
+    const names = slotTargets(slot, room)
+    if (names.length === 0)
+      return <span className="dim" style={{ fontSize: 11 }}>→ no matching device in this home</span>
+    return <span className="dim" style={{ fontSize: 11 }}>→ {names.join(', ')}</span>
+  }
+
+  const RoomSelect = ({ value, onChange }: {
+    value: string; onChange: (v: string) => void
+  }) => (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Whole home</option>
+      {(rooms as any)?.rooms?.map((r: any) => (
+        <option key={r.id} value={r.name}>{r.name}</option>
+      ))}
+    </select>
+  )
 
   const generate = async () => {
     setGenBusy(true); setGen(null); setError('')
     try {
       const res: any = await api.post('/moods/generate', { prompt })
       setGen(res)
-      logFeed(`🤖 Draft “${englishText(res.draft?.name)}” (source: ${res.source})`)
     } catch (e: any) { setError(errText(e)) }
     setGenBusy(false)
   }
@@ -222,7 +296,6 @@ export default function Moods() {
     setBusy(true); setError('')
     try {
       await api.post('/moods', { ...gen.draft, origin: 'ai', tokens: gen.tokens ?? 0 })
-      logFeed(`➕ Saved AI mood “${englishText(gen.draft.name)}”`)
       setGen(null); setPrompt('')
       qc.invalidateQueries({ queryKey: ['moods'] })
     } catch (e: any) { setError(errText(e)) }
@@ -284,6 +357,15 @@ export default function Moods() {
                   ▶ ACTIVATE
                 </button>
               )}
+              {canEdit(m) && (
+                <button className="btn ghost" disabled={busy}
+                        title={m.origin === 'default'
+                          ? 'Edit this built-in preset (owner)'
+                          : 'Edit this mood'}
+                        onClick={() => startEdit(m)}>
+                  ✎ EDIT
+                </button>
+              )}
               {m.origin !== 'default' && (
                 <button className="btn ghost" disabled={busy} onClick={() => remove(m)}>
                   ✕
@@ -329,9 +411,15 @@ export default function Moods() {
       )}
 
       <div className="grid2">
-        {/* ---------- створення руками ---------- */}
-        <div className="card">
-          <b>CREATE A MOOD</b>
+        {/* ---------- створення руками / редагування ---------- */}
+        <div className="card" id="mood-form">
+          <b>{editing ? `✎ EDIT MOOD${editing.origin === 'default' ? ' (built-in preset)' : ''}` : 'CREATE A MOOD'}</b>
+          {editing && (
+            <div className="dim" style={{ marginTop: 4 }}>
+              Saving changes to “{englishText(editing.name)}” — the updated preset
+              survives restarts.
+            </div>
+          )}
           <div className="row" style={{ marginTop: 8 }}>
             <input placeholder="Name" value={form.name}
                    onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -348,13 +436,8 @@ export default function Moods() {
               <SlotIcon slot="lights" state={form.lights.on ? 'on' : 'off'} /> Lights
             </label>
             <div className="row">
-              <select value={form.lights.room}
-                      onChange={(e) => setForm({ ...form, lights: { ...form.lights, room: e.target.value } })}>
-                <option value="">Whole home</option>
-                {(rooms as any)?.rooms?.map((r: any) => (
-                  <option key={r.id} value={r.name}>{r.name}</option>
-                ))}
-              </select>
+              <RoomSelect value={form.lights.room}
+                          onChange={(v) => setForm({ ...form, lights: { ...form.lights, room: v } })} />
               <select value={form.lights.color}
                       onChange={(e) => setForm({ ...form, lights: { ...form.lights, color: e.target.value } })}>
                 {colors.map((c) => <option key={c} value={c}>{englishText(c)}</option>)}
@@ -362,6 +445,7 @@ export default function Moods() {
               <input type="number" min={1} max={100} style={{ width: 60 }} value={form.lights.brightness}
                      onChange={(e) => setForm({ ...form, lights: { ...form.lights, brightness: Number(e.target.value) } })} />%
             </div>
+            {form.lights.on && <Targets slot="lights" room={form.lights.room} />}
           </div>
 
           <div className="slot-form">
@@ -371,11 +455,14 @@ export default function Moods() {
               <SlotIcon slot="music" state={form.music.on ? 'on' : 'off'} /> Music
             </label>
             <div className="row">
-              <input placeholder="Track / playlist" value={form.music.track}
+              <RoomSelect value={form.music.room}
+                          onChange={(v) => setForm({ ...form, music: { ...form.music, room: v } })} />
+              <input placeholder="Track / playlist" style={{ flex: 1 }} value={form.music.track}
                      onChange={(e) => setForm({ ...form, music: { ...form.music, track: e.target.value } })} />
               <input type="number" min={0} max={100} style={{ width: 60 }} value={form.music.volume}
                      onChange={(e) => setForm({ ...form, music: { ...form.music, volume: Number(e.target.value) } })} />%
             </div>
+            {form.music.on && form.music.track.trim() && <Targets slot="music" room={form.music.room} />}
           </div>
 
           <div className="slot-form">
@@ -385,6 +472,8 @@ export default function Moods() {
               <SlotIcon slot="drink" state={form.drink.on ? 'on' : 'off'} /> Drink
             </label>
             <div className="row">
+              <RoomSelect value={form.drink.room}
+                          onChange={(v) => setForm({ ...form, drink: { ...form.drink, room: v } })} />
               <select value={form.drink.drink}
                       onChange={(e) => setForm({ ...form, drink: { ...form.drink, drink: e.target.value } })}>
                 {drinks.map((d) => <option key={d} value={d}>{englishText(d)}</option>)}
@@ -392,6 +481,7 @@ export default function Moods() {
               <input type="number" min={1} max={30} style={{ width: 60 }} value={form.drink.minutes}
                       onChange={(e) => setForm({ ...form, drink: { ...form.drink, minutes: Number(e.target.value) } })} /> min
             </div>
+            {form.drink.on && <Targets slot="drink" room={form.drink.room} />}
           </div>
 
           <div className="slot-form">
@@ -401,14 +491,24 @@ export default function Moods() {
               <SlotIcon slot="movie" state={form.movie.on ? 'on' : 'off'} /> Movie
             </label>
             <div className="row">
+              <RoomSelect value={form.movie.room}
+                          onChange={(v) => setForm({ ...form, movie: { ...form.movie, room: v } })} />
               <input placeholder="Title" style={{ flex: 1 }} value={form.movie.title}
                      onChange={(e) => setForm({ ...form, movie: { ...form.movie, title: e.target.value } })} />
             </div>
+            {form.movie.on && form.movie.title.trim() && <Targets slot="movie" room={form.movie.room} />}
           </div>
 
-          <button className="btn" style={{ marginTop: 10 }} disabled={busy} onClick={createFromForm}>
-            SAVE MOOD
-          </button>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn" disabled={busy} onClick={saveForm}>
+              {editing ? 'SAVE CHANGES' : 'SAVE MOOD'}
+            </button>
+            {editing && (
+              <button className="btn ghost" disabled={busy} onClick={cancelEdit}>
+                CANCEL
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ---------- ШІ-генерація ---------- */}
@@ -461,34 +561,17 @@ export default function Moods() {
         </div>
       </div>
 
-      <div className="grid2" style={{ marginTop: 12 }}>
-        {/* ---------- живі девайси ---------- */}
-        <div className="card">
-          <b>LIVE STATES (mood slots · WS)</b>
-          <div className="devices" style={{ marginTop: 8 }}>
-            {Object.entries(devs).map(([id, d]) => (
-              <div className="dev" key={id}>
-                <div className="name">{d.name}</div>
-                <div className="val">{devSummary(d.type, d.st)}</div>
-              </div>
-            ))}
-            {Object.keys(devs).length === 0 && <span className="dim">…Loading</span>}
-          </div>
-        </div>
-
-        {/* ---------- подієвий лог ---------- */}
-        <div className="card">
-          <b>EVENT LOG (WS · LIVE)</b>
-          {feed.length === 0 && (
-            <div className="dim" style={{ marginTop: 6 }}>
-              Nothing here yet — events will appear in real time.
-            </div>
-          )}
-          {feed.map((f, i) => (
-            <div className="logline" key={i}>
-              <span className="dim">{f.ts}</span> {f.text}
+      {/* ---------- живі девайси ---------- */}
+      <div className="card" style={{ marginTop: 12 }}>
+        <b>LIVE STATES (mood slots · WS)</b>
+        <div className="devices" style={{ marginTop: 8 }}>
+          {Object.entries(devs).map(([id, d]) => (
+            <div className="dev" key={id}>
+              <div className="name">{d.name}</div>
+              <div className="val">{devSummary(d.type, d.st)}</div>
             </div>
           ))}
+          {Object.keys(devs).length === 0 && <span className="dim">…Loading</span>}
         </div>
       </div>
     </div>

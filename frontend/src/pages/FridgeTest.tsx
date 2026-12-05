@@ -55,7 +55,7 @@ function errText(e: any): string {
   const d = e?.data?.detail
   if (typeof d === 'string') return d
   if (d?.errors) return `${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`
-  return e?.message ?? 'невідома помилка'
+  return e?.message ?? 'unknown error'
 }
 
 export default function FridgeTest() {
@@ -117,16 +117,16 @@ export default function FridgeTest() {
 
   useHomeWs((m) => {
     if (m.type === 'fridge_inventory')
-      logFeed(`📦 скан: ${JSON.stringify(m.data.scanned ?? m.data.removed)}`)
+      logFeed(`📦 scan: ${JSON.stringify(m.data.scanned ?? m.data.removed)}`)
     if (m.type === 'fridge_meals')
-      logFeed(`🍳 AI-кухар: ${m.data.count} страв (слот оновлено)`)
+      logFeed(`🍳 AI chef: ${m.data.count} meals (slot refreshed)`)
     if (m.type === 'fridge_expiry')
-      logFeed(`⌛ ПРОСТРОЧЕНІ: ${(m.data.items as any[]).map((i) => i.name).join(', ')}`)
+      logFeed(`⌛ EXPIRED: ${(m.data.items as any[]).map((i) => i.name).join(', ')}`)
     if (m.type === 'device_config')
       logFeed(`⚙ config ${m.data.id}: ${JSON.stringify(m.data.config).slice(0, 60)}…`)
     if (m.type === 'device_state' && m.data.id === FRIDGE_ID) {
       const st = m.data.state as any
-      logFeed(`🧊 двері=${st.door} t=${Math.round(st.temp_c)}°C компресор=${Math.round(st.power_w)}Вт`)
+      logFeed(`🧊 door=${st.door} t=${Math.round(st.temp_c)}°C compressor=${Math.round(st.power_w)}W`)
     }
   })
 
@@ -180,8 +180,8 @@ export default function FridgeTest() {
     act(async () => {
       const res: any = await api.post(`/fridge/${FRIDGE_ID}/meals/generate`)
       await refMeals()
-      const src = res?.meals?.[0]?.source === 'llm' ? 'LLM' : 'детермінований fallback'
-      setNote(`кухар відповів (${src}) · слот «${res.slot_label}»`)
+      const src = res?.meals?.[0]?.source === 'llm' ? 'LLM' : 'deterministic fallback'
+      setNote(`chef answered (${src}) · slot “${res.slot_label}”`)
       return res
     })
 
@@ -189,7 +189,7 @@ export default function FridgeTest() {
     act(async () => {
       await api.patch(`/devices/${FRIDGE_ID}/config`, { diet })
       await qc.invalidateQueries({ queryKey: ['dev-cfg'] })
-    }, `дієту перемкнено на «${diet}» — натисніть «Запропонувати», щоб побачити вплив`)
+    }, `diet switched to “${diet}” — press “Suggest meals” to see the effect`)
 
   /* ---------- промотування: авто-протухання ---------- */
   const skip2days = async () => {
@@ -200,9 +200,9 @@ export default function FridgeTest() {
       await api.post('/sim/skip', { minutes: 2880 })
       const ok = await waitUntil(async () =>
         (await getNow()).getTime() >= t0.getTime() + 2879 * 60000, 240000, 1000)
-      if (!ok) throw new Error('skip не завершився вчасно')
+      if (!ok) throw new Error('skip did not finish in time')
       await refInv()
-      setNote('промотано 2 доби — sweep у jobs мав прострочити продукти (див. інвентар і WS-лог)')
+      setNote('skipped 2 days — the expiry sweep in jobs should have marked products expired (see inventory and the WS log)')
     } catch (e: any) {
       setErr(errText(e))
     } finally {
@@ -219,7 +219,7 @@ export default function FridgeTest() {
   const checkRbac = () =>
     act(async () => {
       await api.get(`/fridge/${FRIDGE_ID}/inventory`)
-    }, 'права є — інвентар холодильника доступний')
+    }, 'permission granted — fridge inventory is accessible')
 
   /* ---------- рендер ---------- */
   const invSoon = items.filter((i) => i.expires_soon && i.status === 'active')
@@ -231,20 +231,21 @@ export default function FridgeTest() {
   return (
     <div>
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>🧪 Тест: розумний холодильник (A6) + кастомізація девайсів (A7)</b>
+        <b>🧪 Test: smart fridge (A6) + device customization (A7)</b>
         <div className="dim" style={{ marginTop: 4 }}>
-          Сканер — фізичний: клік по продукту нижче = те, що реальний QR-сканер
-          POST-ить у бекенд. AI-кухар пропонує страви на ПОТОЧНИЙ час доби;
-          без LLM працює детермінований fallback. Терміни мітить jobs при
-          русі віртуального часу. Права: перемкніть користувача у шапці.
+          The scanner is physical: clicking a product below is exactly what a real
+          QR scanner POSTs to the backend. The AI chef suggests dishes for the
+          CURRENT time of day; without LLM a deterministic fallback runs. Shelf
+          life is marked by jobs as virtual time moves. Permissions: switch the
+          user in the header.
         </div>
         <div className="row" style={{ marginTop: 8 }}>
-          <span className="badge">вірт. час: {sim ? String(sim.now).slice(11, 16) : '…'}</span>
-          <span className="badge">слот: {(mealsData as any)?.slot_label ?? '—'}</span>
-          <span className="badge">LLM: {sim?.ai ? `${sim.ai.calls} calls · ${sim.ai.available ? 'online' : 'офлайн (fallback)'}` : '—'}</span>
-          <span className="badge">🧊 {fridgeDev ? `t=${Math.round(fridgeDev.state.temp_c)}°C · двері=${fridgeDev.state.door}` : '…'}</span>
-          <button className="btn ghost" onClick={() => door(true)}>Відчинити двері</button>
-          <button className="btn ghost" onClick={() => door(false)}>Зачинити</button>
+          <span className="badge">sim time: {sim ? String(sim.now).slice(11, 16) : '…'}</span>
+          <span className="badge">slot: {(mealsData as any)?.slot_label ?? '—'}</span>
+          <span className="badge">LLM: {sim?.ai ? `${sim.ai.calls} calls · ${sim.ai.available ? 'online' : 'offline (fallback)'}` : '—'}</span>
+          <span className="badge">🧊 {fridgeDev ? `t=${Math.round(fridgeDev.state.temp_c)}°C · door=${fridgeDev.state.door}` : '…'}</span>
+          <button className="btn ghost" onClick={() => door(true)}>Open door</button>
+          <button className="btn ghost" onClick={() => door(false)}>Close</button>
         </div>
         {err && <div className="dev-err">⚠ {err}</div>}
         {note && <div className="step-note">✓ {note}</div>}
@@ -254,9 +255,9 @@ export default function FridgeTest() {
         {/* ---------- лівий стовпець: сканер + інвентар ---------- */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="card">
-            <b>📷 QR-сканер (емуляція заліза)</b>
+            <b>📷 QR scanner (hardware emulation)</b>
             <div className="dim" style={{ margin: '6px 0' }}>
-              кількість за скан:
+              qty per scan:
               <input type="number" min={1} max={20} value={scanQty}
                      style={{ width: 48, marginLeft: 6 }}
                      onChange={(e) => setScanQty(Number(e.target.value))} />
@@ -264,91 +265,91 @@ export default function FridgeTest() {
             <div className="row chips">
               {((catalog as any)?.items ?? []).map((f: any) => (
                 <button key={f.code} className="chip"
-                        title={`${f.category} · ${f.shelf_life_days} дн`}
+                        title={`${f.category} · ${f.shelf_life_days} days`}
                         onClick={() => scan(f.code)}>
                   {f.name}
                 </button>
               ))}
-              <button className="chip" title="очікуємо 422 VALIDATION_FAILED"
+              <button className="chip" title="expects 422 VALIDATION_FAILED"
                       onClick={() => scan('smarthome:food:unicorn')}>
-                ❓ невідомий QR
+                ❓ unknown QR
               </button>
             </div>
           </div>
 
           <div className="card">
-            <b>📦 Інвентар з термінами придатності</b>
+            <b>📦 Inventory with shelf life</b>
             {items.length === 0 && <div className="dim" style={{ marginTop: 6 }}>
-              порожньо — відскануйте продукти вище (або инвентар уже зʼїли)
+              empty — scan products above (or the inventory has been eaten)
             </div>}
             {items.map((i) => (
               <div className="logline" key={i.id}>
                 <span style={{ display: 'inline-block', minWidth: 130 }}>{i.name} ×{i.qty}</span>
-                <span className="dim"> до {i.expires_at_hhmm}</span>
+                <span className="dim"> best before {i.expires_at_hhmm}</span>
                 {i.status === 'active' && !i.expires_soon &&
-                  <span className="badge okb">✓ {i.days_left} дн</span>}
+                  <span className="badge okb">✓ {i.days_left} d</span>}
                 {i.status === 'active' && i.expires_soon &&
-                  <span className="badge warnb">⚠ скоро: {i.days_left} дн</span>}
-                {i.status === 'expired' && <span className="badge badb">⌛ ПРОСТРОЧЕНО</span>}
-                {i.status === 'consumed' && <span className="badge">🍽 зʼїдено</span>}
-                {i.status === 'discarded' && <span className="badge">🗑 викинуто</span>}
+                  <span className="badge warnb">⚠ soon: {i.days_left} d</span>}
+                {i.status === 'expired' && <span className="badge badb">⌛ EXPIRED</span>}
+                {i.status === 'consumed' && <span className="badge">🍽 eaten</span>}
+                {i.status === 'discarded' && <span className="badge">🗑 discarded</span>}
                 {i.status === 'active' && (
                   <>
                     <button className="btn ghost" style={{ marginLeft: 6 }}
-                            onClick={() => remove(i.code, 'consumed')}>зʼїв</button>
+                            onClick={() => remove(i.code, 'consumed')}>ate it</button>
                     <button className="btn ghost"
-                            onClick={() => remove(i.code, 'discarded')}>викинув</button>
+                            onClick={() => remove(i.code, 'discarded')}>tossed it</button>
                   </>
                 )}
               </div>
             ))}
             <div className="row" style={{ marginTop: 10 }}>
               <button className="btn" disabled={skipping} onClick={skip2days}>
-                {skipping ? '⏩ промотується…' : '⏩ Промотати 2 доби (авто-протухання)'}
+                {skipping ? '⏩ skipping…' : '⏩ Skip 2 days (auto-expiry)'}
               </button>
-              <span className="badge warnb">⚠ скоро: {invSoon.length}</span>
-              <span className="badge badb">⌛ прострочено: {invExpired.length}</span>
-              <span className="badge">🍽 зʼїдено/викинуто: {invHistory.length}</span>
+              <span className="badge warnb">⚠ soon: {invSoon.length}</span>
+              <span className="badge badb">⌛ expired: {invExpired.length}</span>
+              <span className="badge">🍽 eaten/tossed: {invHistory.length}</span>
             </div>
           </div>
 
           <div className="card">
-            <b>🍳 AI-кухар: страви на цей час доби</b>
+            <b>🍳 AI chef: dishes for this time of day</b>
             <div className="row" style={{ marginTop: 8, marginBottom: 8 }}>
-              <button className="btn" onClick={generate}>Запропонувати страви</button>
-              <span className="dim">дієта:</span>
+              <button className="btn" onClick={generate}>Suggest meals</button>
+              <span className="dim">diet:</span>
               <span className="seg">
                 {['none', 'vegetarian', 'vegan'].map((d) => (
                   <button key={d}
                           className={config.diet === d ? 'active' : ''}
                           onClick={() => setDiet(d)}>
-                    {d === 'none' ? 'без обмежень' : d === 'vegetarian' ? 'вегетаріанська' : 'веганська'}
+                    {d === 'none' ? 'no restrictions' : d === 'vegetarian' ? 'vegetarian' : 'vegan'}
                   </button>
                 ))}
               </span>
             </div>
             {meals.length === 0 && <div className="dim">
-              пропозицій ще нема — натисніть «Запропонувати» (порожній холодильник = 0 страв)
+              no suggestions yet — press “Suggest meals” (an empty fridge yields 0 dishes)
             </div>}
             {meals.map((m) => (
               <div key={m.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 8, marginTop: 8 }}>
                 <b>{m.title}</b>
-                {m.uses_expiring_soon && <span className="badge warnb"> ⚠ гасить скоро-псуюче</span>}
+                {m.uses_expiring_soon && <span className="badge warnb"> ⚠ rescues food expiring soon</span>}
                 <span className={`badge ${m.source === 'llm' ? 'okb' : ''}`}>
                   {m.source === 'llm' ? 'LLM' : 'fallback'}
                 </span>
-                <div className="dim">продукти: {m.ingredients.join(', ')}</div>
-                {m.missing.length > 0 && <div className="dim">купити: {m.missing.join(', ')}</div>}
+                <div className="dim">ingredients: {m.ingredients.join(', ')}</div>
+                {m.missing.length > 0 && <div className="dim">to buy: {m.missing.join(', ')}</div>}
                 <div className="step-note">{m.explanation}</div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* ---------- правий стовпець: ⚙ настройки + WS ---------- */}
+        {/* ---------- right column: ⚙ settings + WS ---------- */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="card">
-            <b>⚙ Кастомізація КОЖНОГО девайса (A7)</b>
+            <b>⚙ Customization of EVERY device (A7)</b>
             <div className="row" style={{ marginTop: 8, marginBottom: 8 }}>
               <select value={devId}
                       onChange={(e) => { setDevId(e.target.value); setErr(null); setNote(null) }}>
@@ -356,27 +357,27 @@ export default function FridgeTest() {
                   <option key={d.id} value={d.id}>{d.name} ({d.id})</option>
                 ))}
               </select>
-              <button className="btn ghost" onClick={sendGarbage}>🧹 сміттєвий тест (422)</button>
+              <button className="btn ghost" onClick={sendGarbage}>🧹 garbage test (422)</button>
             </div>
             <SettingsForm devId={devId} dev={dev as any}
                           onApplied={() => qc.invalidateQueries({ queryKey: ['dev-cfg'] })} />
           </div>
 
           <div className="card">
-            <b>RBAC-перевірка</b>
+            <b>RBAC check</b>
             <div className="dim" style={{ marginTop: 4 }}>
-              Поточний користувач у шапці. Гість Марк очікує 403 на холодильнику;
-              Аліса має control на fridge_kitchen, але не на ТВ (спробуйте ⚙ для tv_living).
+              Current user is in the header. Guest Mark expects 403 on the fridge;
+              Alice has control on fridge_kitchen but not on the TV (try ⚙ for tv_living).
             </div>
             <div className="row" style={{ marginTop: 8 }}>
-              <button className="btn ghost" onClick={checkRbac}>Перевірити права на холодильник</button>
+              <button className="btn ghost" onClick={checkRbac}>Check fridge permission</button>
             </div>
           </div>
 
           <div className="card">
-            <b>Подієвий лог (WS, живий)</b>
+            <b>Event log (WS, live)</b>
             {feed.length === 0 && <div className="dim" style={{ marginTop: 6 }}>
-              порожньо — скануйте/промотуйте, події прилітають тут
+              empty — scan/skip, events land here
             </div>}
             {feed.map((f, i) => (
               <div className="logline" key={i}>

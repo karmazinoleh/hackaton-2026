@@ -30,6 +30,23 @@ const ENGLISH_TEXT: Record<string, string> = {
   'Світло (спальня)': 'Bedroom Light',
   'Температура (спальня)': 'Bedroom Temperature',
   'Вікно (спальня)': 'Bedroom Window',
+  'Розумний холодильник': 'Smart Fridge',
+
+  // A8: слоти доби AI-кухаря (легасі-рядки БД до локалізації)
+  'Сніданок': 'Breakfast', 'Обід': 'Lunch', 'Вечеря': 'Dinner', 'Перекус': 'Snack',
+
+  // A3-типи (легасі-рядки БД до локалізації)
+  'Термостат (спальня)': 'Thermostat (Bedroom)',
+  'Кондиціонер (вітальня)': 'Air Conditioner (Living Room)',
+  'Тепла підлога (ванна)': 'Underfloor Heating (Bathroom)',
+  'Чайник': 'Kettle',
+  'Робот-пилосос': 'Robot Vacuum',
+  'Зволожувач (спальня)': 'Humidifier (Bedroom)',
+  'Посудомийка': 'Dishwasher',
+  'Штори (вітальня)': 'Curtains (Living Room)',
+  'Гаражні двері': 'Garage Door',
+  'Вологість (спальня)': 'Humidity (Bedroom)',
+  'CO₂ (спальня)': 'CO₂ (Bedroom)',
 
   Різдво: 'Christmas',
   'Тепле золотаве світло, гірлянди, колядки, какао й «Один вдома».':

@@ -230,17 +230,17 @@ def t_calendar(db: Session, user: User, rt, args: dict) -> dict:
 
 
 @tool("fridge_inventory",
-      "Що зараз у холодильнику: продукти з кількістю та днями до кінця терміну "
-      "(потребує права read на холодильник)",
+      "What is in the fridge right now: food items with quantity and days left "
+      "before expiry (requires read permission on the fridge)",
       '{"device_id":"fridge_kitchen"}')
 def t_fridge_inventory(db: Session, user: User, rt, args: dict) -> dict:
     from ..models import Device as Dev
     row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
     if not row or row.type != "smart_fridge":
-        return {"error": "smart_fridge не знайдено"}
+        return {"error": "smart_fridge device not found"}
     if not has_perm(db, user.id, f"device:{row.id}", "read"):
-        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
-                          f"до холодильника {row.id}"}
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' has no access "
+                          f"to the fridge {row.id}"}
     from ..fridge import inventory
     items = inventory(db, row.id, rt.clock.now())
     return {"items": [{"name": i["name"], "qty": i["qty"],
@@ -251,38 +251,38 @@ def t_fridge_inventory(db: Session, user: User, rt, args: dict) -> dict:
 
 
 @tool("fridge_scan",
-      "Зафіксувати, що продукт поклали в холодильник (QR-скан фізичного "
-      "сканера; потребує права control)",
+      "Record that a food item was placed into the fridge (QR scan from the "
+      "physical scanner; requires control permission)",
       '{"device_id":"fridge_kitchen","code":"smarthome:food:milk","qty":1}')
 def t_fridge_scan(db: Session, user: User, rt, args: dict) -> dict:
     from ..models import Device as Dev
     row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
     if not row or row.type != "smart_fridge":
-        return {"error": "smart_fridge не знайдено"}
+        return {"error": "smart_fridge device not found"}
     if not has_perm(db, user.id, f"device:{row.id}", "control"):
-        return {"error": f"ACCESS_DENIED: '{user.display_name}' не може "
-                          f"поповнювати {row.id}"}
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' cannot "
+                          f"restock {row.id}"}
     from ..fridge import scan_item
     try:
         item = scan_item(db, row.id, args.get("code", ""),
                          args.get("qty", 1), rt.clock.now())
     except KeyError:
-        return {"error": f"Невідомий QR-код: '{args.get('code')}'"}
+        return {"error": f"Unknown QR code: '{args.get('code')}'"}
     return {"ok": True, "item": item}
 
 
 @tool("fridge_meals",
-      "Поточні пропозиції страв від AI-кухаря холодильника на цей час доби "
-      "(без генерування нових; потребує права read)",
+      "Current meal suggestions from the fridge AI chef for this time of day "
+      "(no new generation; requires read permission)",
       '{"device_id":"fridge_kitchen"}')
 def t_fridge_meals(db: Session, user: User, rt, args: dict) -> dict:
     from ..models import Device as Dev
     row = db.query(Dev).get(args.get("device_id", "fridge_kitchen"))
     if not row or row.type != "smart_fridge":
-        return {"error": "smart_fridge не знайдено"}
+        return {"error": "smart_fridge device not found"}
     if not has_perm(db, user.id, f"device:{row.id}", "read"):
-        return {"error": f"ACCESS_DENIED: '{user.display_name}' не має доступу "
-                          f"до холодильника {row.id}"}
+        return {"error": f"ACCESS_DENIED: '{user.display_name}' has no access "
+                          f"to the fridge {row.id}"}
     from .fridge_chef import SLOT_LABELS, get_meals, slot_for
     now = rt.clock.now()
     slot = slot_for(now)

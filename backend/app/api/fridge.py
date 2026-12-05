@@ -19,14 +19,14 @@ router = APIRouter(prefix="/api/fridge", tags=["fridge"])
 def _fridge(db, device_id: str) -> Device:
     row = db.query(Device).get(device_id)
     if not row or row.type != "smart_fridge":
-        raise HTTPException(404, "smart_fridge не знайдено")
+        raise HTTPException(404, "smart_fridge device not found")
     return row
 
 
 def _require(db, user: User, device_id: str, action: str) -> None:
     if not has_perm(db, user.id, f"device:{device_id}", action):
-        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' не має "
-                                 f"права '{action}' на {device_id}")
+        raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' lacks the "
+                                 f"'{action}' permission on {device_id}")
 
 
 @router.get("/{device_id}/catalog")
@@ -60,13 +60,13 @@ def post_scan(device_id: str, body: dict, request: Request,
     code, qty = (body.get("code") or "").strip(), body.get("qty", 1)
     if not code:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                   "errors": ["code: обов'язковий QR-код продукту"]})
+                                   "errors": ["code: product QR code is required"]})
     try:
         item = scan_item(db, device_id, code, qty, now)
     except KeyError:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                  "errors": [f"Невідомий QR-код: '{code}' — "
-                                             "продукту немає в каталозі"]})
+                                  "errors": [f"Unknown QR code: '{code}' — "
+                                             "no such product in the catalog"]})
     rt.hub.broadcast_sync("fridge_inventory", {"device_id": device_id,
                                                "scanned": item["name"]})
     return {"ok": True, "item": item}
@@ -82,13 +82,13 @@ def post_remove(device_id: str, body: dict, request: Request,
     code = (body.get("code") or "").strip()
     if not code:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                  "errors": ["code: обов'язковий код продукту"]})
+                                  "errors": ["code: product code is required"]})
     try:
         item = remove_item(db, device_id, code, body.get("qty"),
                            body.get("status", "consumed"), now)
     except KeyError:
         raise HTTPException(422, {"error": "VALIDATION_FAILED",
-                                  "errors": [f"'{code}' немає в холодильнику"]})
+                                  "errors": [f"'{code}' is not in the fridge"]})
     rt.hub.broadcast_sync("fridge_inventory", {"device_id": device_id,
                                               "removed": item["name"]})
     return {"ok": True, "item": item}

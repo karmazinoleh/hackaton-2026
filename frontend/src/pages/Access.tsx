@@ -307,17 +307,6 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
           )}
         </div>
       ))}
-
-      <div className="rp-block" style={{ marginTop: 14 }}>
-        <h3>R12 DEMO SCENARIO</h3>
-        <div className="dim" style={{ fontSize: 13, lineHeight: 1.7 }}>
-          1) Create a Guest profile (e.g. “Flower waterer”) → copy the access key from the one-time card.<br />
-          2) Sign out → login page → “Access key” → paste the key → you are in that profile directly,
-          the account selector is hidden and /auth/attach returns 403.<br />
-          3) In this profile: /savings → 403, other people&apos;s devices → 403 (parity with Mark).<br />
-          4) Back as Owner → ACCESS KEYS → “Revoke” → that session dies on the spot; the key can no longer log in.
-        </div>
-      </div>
     </div>
   )
 }

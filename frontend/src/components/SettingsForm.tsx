@@ -41,14 +41,14 @@ export default function SettingsForm({ devId, dev, onApplied }: {
     const d = e?.data?.detail
     if (typeof d === 'string') return d
     if (d?.errors) return `${d.error ?? 'VALIDATION_FAILED'}: ${d.errors.join('; ')}`
-    return e?.message ?? 'невідома помилка'
+    return e?.message ?? 'unknown error'
   }
 
   const apply = async () => {
     try {
       const res: any = await api.patch(`/devices/${devId}/config`, vals)
       setErr(null)
-      setNote(`застосовано: ${JSON.stringify(res.config).slice(0, 70)}…`)
+      setNote(`applied: ${JSON.stringify(res.config).slice(0, 70)}…`)
       onApplied?.()
     } catch (e: any) {
       setErr(errText(e))
@@ -59,7 +59,7 @@ export default function SettingsForm({ devId, dev, onApplied }: {
     try {
       const res: any = await api.post(`/devices/${devId}/reset-config`)
       setErr(null)
-      setNote(`скинуто до заводських: ${JSON.stringify(res.config).slice(0, 70)}…`)
+      setNote(`reset to factory defaults: ${JSON.stringify(res.config).slice(0, 70)}…`)
       onApplied?.()
     } catch (e: any) {
       setErr(errText(e))
@@ -67,7 +67,7 @@ export default function SettingsForm({ devId, dev, onApplied }: {
   }
 
   if (Object.keys(settings).length === 0)
-    return <div className="dim">цей тип не має налаштовуваних фіч (PATCH → 400)</div>
+    return <div className="dim">this type has no configurable features (PATCH → 400)</div>
 
   return (
     <div>
@@ -87,7 +87,7 @@ export default function SettingsForm({ devId, dev, onApplied }: {
           {sch.type === 'bool' && (
             <button className="btn ghost"
                     onClick={() => setVals((s) => ({ ...s, [k]: !s[k] }))}>
-              {vals[k] ? 'увімкнено' : 'вимкнено'}
+              {vals[k] ? 'on' : 'off'}
             </button>
           )}
           {(!sch.type || sch.type === 'number') && (
@@ -98,7 +98,7 @@ export default function SettingsForm({ devId, dev, onApplied }: {
         </div>
       ))}
       <div className="row" style={{ marginTop: 10 }}>
-        <button className="btn" onClick={apply}>Застосувати (PATCH config)</button>
+        <button className="btn" onClick={apply}>Apply (PATCH config)</button>
         <button className="btn ghost" onClick={reset}>Reset</button>
       </div>
       {err && <div className="dev-err">⚠ {err}</div>}

@@ -15,59 +15,74 @@ from .models import EventLog, FoodItem, FridgeInventory
 
 # ---------- каталог демо-продуктів (QR-коди для фізичного сканера) ----------
 FOOD_CATALOG: list[dict] = [
-    {"code": "smarthome:food:milk", "name": "Молоко", "category": "dairy",
+    {"code": "smarthome:food:milk", "name": "Milk", "category": "dairy",
      "shelf_life_days": 7},
-    {"code": "smarthome:food:kefir", "name": "Кефір", "category": "dairy",
+    {"code": "smarthome:food:kefir", "name": "Kefir", "category": "dairy",
      "shelf_life_days": 10},
-    {"code": "smarthome:food:cheese", "name": "Сир твердий", "category": "dairy",
+    {"code": "smarthome:food:cheese", "name": "Hard cheese", "category": "dairy",
      "shelf_life_days": 30},
-    {"code": "smarthome:food:cream", "name": "Сметана", "category": "dairy",
+    {"code": "smarthome:food:cream", "name": "Sour cream", "category": "dairy",
      "shelf_life_days": 14},
-    {"code": "smarthome:food:butter", "name": "Вершкове масло", "category": "dairy",
+    {"code": "smarthome:food:butter", "name": "Butter", "category": "dairy",
      "shelf_life_days": 30},
-    {"code": "smarthome:food:yogurt", "name": "Йогурт", "category": "dairy",
+    {"code": "smarthome:food:yogurt", "name": "Yogurt", "category": "dairy",
      "shelf_life_days": 10},
-    {"code": "smarthome:food:eggs", "name": "Яйця", "category": "eggs",
+    {"code": "smarthome:food:eggs", "name": "Eggs", "category": "eggs",
      "shelf_life_days": 25},
-    {"code": "smarthome:food:chicken", "name": "Куриця (філе)", "category": "meat",
+    {"code": "smarthome:food:chicken", "name": "Chicken fillet", "category": "meat",
      "shelf_life_days": 3},
-    {"code": "smarthome:food:sausage", "name": "Ковбаса", "category": "meat",
+    {"code": "smarthome:food:sausage", "name": "Sausage", "category": "meat",
      "shelf_life_days": 12},
-    {"code": "smarthome:food:salmon", "name": "Лосось (стейк)", "category": "fish",
+    {"code": "smarthome:food:salmon", "name": "Salmon steak", "category": "fish",
      "shelf_life_days": 2},
-    {"code": "smarthome:food:tuna", "name": "Тунець (консерва)", "category": "fish",
+    {"code": "smarthome:food:tuna", "name": "Canned tuna", "category": "fish",
      "shelf_life_days": 365},
-    {"code": "smarthome:food:tomato", "name": "Помідори", "category": "veg",
+    {"code": "smarthome:food:tomato", "name": "Tomatoes", "category": "veg",
      "shelf_life_days": 8},
-    {"code": "smarthome:food:cucumber", "name": "Огірки", "category": "veg",
+    {"code": "smarthome:food:cucumber", "name": "Cucumbers", "category": "veg",
      "shelf_life_days": 9},
-    {"code": "smarthome:food:lettuce", "name": "Листовий салат", "category": "veg",
+    {"code": "smarthome:food:lettuce", "name": "Leaf lettuce", "category": "veg",
      "shelf_life_days": 4},
-    {"code": "smarthome:food:pepper", "name": "Перець болгарський", "category": "veg",
+    {"code": "smarthome:food:pepper", "name": "Bell pepper", "category": "veg",
      "shelf_life_days": 10},
-    {"code": "smarthome:food:potato", "name": "Картопля", "category": "veg",
+    {"code": "smarthome:food:potato", "name": "Potatoes", "category": "veg",
      "shelf_life_days": 30},
-    {"code": "smarthome:food:carrot", "name": "Морква", "category": "veg",
+    {"code": "smarthome:food:carrot", "name": "Carrots", "category": "veg",
      "shelf_life_days": 25},
-    {"code": "smarthome:food:onion", "name": "Цибуля", "category": "veg",
+    {"code": "smarthome:food:onion", "name": "Onions", "category": "veg",
      "shelf_life_days": 30},
-    {"code": "smarthome:food:apple", "name": "Яблука", "category": "fruit",
+    {"code": "smarthome:food:apple", "name": "Apples", "category": "fruit",
      "shelf_life_days": 20},
-    {"code": "smarthome:food:banana", "name": "Банани", "category": "fruit",
+    {"code": "smarthome:food:banana", "name": "Bananas", "category": "fruit",
      "shelf_life_days": 5},
-    {"code": "smarthome:food:berries", "name": "Ягоди", "category": "fruit",
+    {"code": "smarthome:food:berries", "name": "Berries", "category": "fruit",
      "shelf_life_days": 3},
-    {"code": "smarthome:food:bread", "name": "Хліб", "category": "bakery",
+    {"code": "smarthome:food:bread", "name": "Bread", "category": "bakery",
      "shelf_life_days": 4},
-    {"code": "smarthome:food:rice", "name": "Рис (варений)", "category": "grain",
+    {"code": "smarthome:food:rice", "name": "Cooked rice", "category": "grain",
      "shelf_life_days": 4},
-    {"code": "smarthome:food:pasta", "name": "Паста (варена)", "category": "grain",
+    {"code": "smarthome:food:pasta", "name": "Cooked pasta", "category": "grain",
      "shelf_life_days": 4},
-    {"code": "smarthome:food:oatmeal", "name": "Вівсянка", "category": "grain",
+    {"code": "smarthome:food:oatmeal", "name": "Oatmeal", "category": "grain",
      "shelf_life_days": 180},
-    {"code": "smarthome:food:juice", "name": "Сік яблучний", "category": "drink",
+    {"code": "smarthome:food:juice", "name": "Apple juice", "category": "drink",
      "shelf_life_days": 14},
 ]
+
+
+# Каталог — джерело істини для імен: на старті привіднюємо імена в БД
+# до актуальних (легасі-бази, створені до локалізації A7).
+def localize_food_names(db: Session) -> None:
+    """Idempotent: sync FoodItem.name to the current FOOD_CATALOG names."""
+    by_code = {f["code"]: f["name"] for f in FOOD_CATALOG}
+    changed = False
+    for row in db.query(FoodItem).all():
+        want = by_code.get(row.code)
+        if want and row.name != want:
+            row.name = want
+            changed = True
+    if changed:
+        db.commit()
 
 
 def seed_food(db: Session) -> None:
@@ -188,8 +203,8 @@ def compact_inventory(db: Session, device_id: str, now: datetime) -> dict:
     """Стислий контекст для LLM-кухаря: що є + скільки лишилося до кінця терміну."""
     items = inventory(db, device_id, now)
     lines = [f"{i['name']} ({i['category']}, x{i['qty']:g}, "
-             f"термін: {i['days_left']:+.1f} дн"
-             f"{' — ШВИДКО ПСУЄТЬСЯ' if i['expires_soon'] else ''})"
+             f"shelf life: {i['days_left']:+.1f} days"
+             f"{' — EXPIRING SOON' if i['expires_soon'] else ''})"
              for i in items]
     return {"items": items, "lines": lines,
             "expiring": [i["name"] for i in items if i["expires_soon"]]}

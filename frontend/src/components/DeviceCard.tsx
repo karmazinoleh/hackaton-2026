@@ -57,6 +57,12 @@ export function deviceStateText(d: DeviceDto): string {
       return s.presence === 'home' ? 'Home' : 'Away'
     case 'window_sensor':
       return s.open ? 'OPEN' : 'Closed'
+    case 'smart_fridge': {
+      const mode = s.mode ? ` · ${valueLabel(s.mode)}` : ''
+      const door = s.door === 'open' ? ' · door OPEN' : ''
+      if (s.power !== 'on') return `${r(s.temp_c ?? 0)}°C · off`
+      return `${r(s.temp_c ?? 0)}°C → ${r(s.target_c ?? 0)}°C${mode}${door}`
+    }
     case 'temp_sensor':
       return `${r(s.temp_c ?? 0)}°C`
     case 'smart_lock':

@@ -1,8 +1,9 @@
 """Настрої (moods): CRUD + активація/відкат + AI-генерація.
 
 RBAC: перегляд — будь-який мешканець; створення/редагування/активація —
-module:moods control (гість -> 403). Дефолтні настрої не видаляються і не
-редагуються — тільки дублікатом у свій. Далі кожна дія все одно проходить
+module:moods control (гість -> 403). Дефолтні настрої не видаляються;
+редагувати їх може власник дому (мешканець — лише дублікатом у свій).
+Далі кожна дія все одно проходить rules/validator.validate_actions
 rules/validator.validate_actions (RBAC ПОВІДОВО на девайс)."""
 import asyncio
 
@@ -53,9 +54,8 @@ def _get_or_404(db: Session, mood_id: int) -> Mood:
 
 
 def _check_edit_rights(db: Session, user: User, m: Mood, changing: bool = True) -> None:
-    """Редагування/видалення: автор або власник; дефолтні — недоторканні."""
-    if m.origin == "default" and changing:
-        raise HTTPException(403, "Default moods cannot be changed. Create your own copy with POST /api/moods.")
+    """Редагування: автор або власник дому (дефолтні створив сид — author None,
+    тому власник проходить, мешканці — ні). Видалення дефолтних — заборонене."""
     if user.role != "owner" and m.created_by != user.id:
         raise HTTPException(403, f"ACCESS_DENIED: '{user.display_name}' did not create "
                                  f"mood “{m.name}”.")
