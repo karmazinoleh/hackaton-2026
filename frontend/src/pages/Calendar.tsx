@@ -21,6 +21,11 @@ type LegacyProp = { id: number; explanation: string; proposed_rule: any; status:
 
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
+// однакова висота всіх комірок місяць-гріду (заповнених і порожніх):
+// висота td = внутрішня висота контейнера + вертикальний padding (3+3)
+const CELL_INNER = 66
+const CELL_H = 72
+
 function monthShift(m: string, delta: number): string {
   const [y, mm] = m.split('-').map(Number)
   const d = new Date(y, mm - 1 + delta, 1)
@@ -188,7 +193,7 @@ export default function Calendar() {
                 return (
                   <tr key={row}>
                     {slice.map((d, i) => {
-                      if (d === null) return <td key={i} />
+                      if (d === null) return <td key={i} style={{ height: CELL_H }} />
                       const gd = grid.days[d]
                       const isSel = selected === d
                       return (
@@ -196,25 +201,29 @@ export default function Calendar() {
                           style={{ verticalAlign: 'top', padding: 3, cursor: 'pointer',
                                    border: `1px solid var(--line)`,
                                    background: isSel ? 'var(--panel, #161b25)' : 'transparent',
-                                   minHeight: 64 }}>
-                          <div className={isSel ? 'row' : 'row dim'} style={{ fontSize: 11 }}>
-                            <b>{Number(d.slice(-2))}</b>
-                            {gd.overrides.length > 0 && (
-                              <span className="tag learned" style={{ marginLeft: 'auto' }}>
-                                ⏰{gd.overrides.length}
-                              </span>
+                                   height: CELL_H }}>
+                          {/* фіксована висота: заповнені й порожні комірки —
+                              однакові (контент обрізається, кликабельна вся комірка) */}
+                          <div style={{ height: CELL_INNER, overflow: 'hidden' }}>
+                            <div className={isSel ? 'row' : 'row dim'} style={{ fontSize: 11 }}>
+                              <b>{Number(d.slice(-2))}</b>
+                              {gd.overrides.length > 0 && (
+                                <span className="tag learned" style={{ marginLeft: 'auto' }}>
+                                  ⏰{gd.overrides.length}
+                                </span>
+                              )}
+                            </div>
+                            {gd.events.slice(0, 2).map((e: any) => (
+                              <div key={e.id} className="cal-event" style={{ padding: '1px 3px' }}
+                                title={`${e.title} (${e.source})`}>
+                                <span className="when">{String(e.starts_at).slice(11, 16)}</span>
+                                <span style={{ fontSize: 10.5 }}>{englishText(e.title).slice(0, 14)}</span>
+                              </div>
+                            ))}
+                            {gd.events.length > 2 && (
+                              <div className="dim" style={{ fontSize: 10 }}>+{gd.events.length - 2} more</div>
                             )}
                           </div>
-                          {gd.events.slice(0, 2).map((e: any) => (
-                            <div key={e.id} className="cal-event" style={{ padding: '1px 3px' }}
-                              title={`${e.title} (${e.source})`}>
-                              <span className="when">{String(e.starts_at).slice(11, 16)}</span>
-                              <span style={{ fontSize: 10.5 }}>{englishText(e.title).slice(0, 14)}</span>
-                            </div>
-                          ))}
-                          {gd.events.length > 2 && (
-                            <div className="dim" style={{ fontSize: 10 }}>+{gd.events.length - 2} more</div>
-                          )}
                         </td>
                       )
                     })}
