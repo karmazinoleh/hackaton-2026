@@ -118,7 +118,7 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
 
 ```
 POST /api/experimental/generate/text
-  {"prompt": "...", "model": {"id": "gpt-6-luna", "providerID": "opencode-go"}}
+  {"prompt": "...", "model": {"id": "glm-5.3-flash", "providerID": "opencode-go"}}
 → {"data": {"text": "..."}}
 ```
 
