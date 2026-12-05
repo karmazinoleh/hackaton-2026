@@ -12,7 +12,8 @@ router = APIRouter(prefix="/api/sim", tags=["sim"])
 def time_state(request: Request):
     rt = request.app.state.rt
     return {"now": str(rt.clock.now()), "speed": rt.clock.speed,
-            "fast": rt.clock.fast, "ai": rt.llm.stats()}
+            "fast": rt.clock.fast, "ai": rt.llm.stats(),
+            "generating": rt.history_generating}
 
 
 class SpeedIn(BaseModel):
@@ -44,27 +45,21 @@ class HistoryIn(BaseModel):
 
 @router.post("/generate_history")
 async def generate_history(body: HistoryIn, request: Request):
-    """Промотати N діб (fast-forward) і одразу прогнати AI-задачі останнього дня."""
+    """Миттєво згенерувати історію: N діб (3/7/30) хвилинних тіків offline
+    + AI-задачі останнього дня. Фонова задача; прогрес — WS history_progress,
+    завершення — WS history_ready / generating у GET /api/sim/time."""
     rt = request.app.state.rt
+    from ..sim_history import run_history_generation, validate_days
+    err = validate_days(body.days)
+    if err:
+        raise HTTPException(422, {"error": "VALIDATION_FAILED", "errors": [err]})
+    if rt.history_generating:
+        raise HTTPException(409, {"error": "GENERATION_RUNNING",
+                                  "errors": ["History generation is already running — "
+                                             "wait for history_ready."]})
     target = rt.clock.now() + timedelta(days=body.days)
-
-    async def run():
-        await rt.clock.skip_to(target)
-        from ..db import SessionLocal
-        from ..ai.daily import make_daily_summary
-        from ..ai.miner import run_daily_mining
-        from ..optimizer.planner import run_plan_job
-        db = SessionLocal()
-        try:
-            run_plan_job(target)
-            make_daily_summary(db, rt.llm, target)
-            run_daily_mining(db, rt.llm, target)
-        finally:
-            db.close()
-        rt.jobs.run_daily_now(target)
-        rt.hub.broadcast_sync("history_ready", {"until": str(target)})
-    asyncio.create_task(run())
-    return {"ok": True, "target": str(target)}
+    asyncio.create_task(run_history_generation(rt, body.days))
+    return {"ok": True, "target": str(target), "days": body.days}
 
 
 class StayHomeIn(BaseModel):

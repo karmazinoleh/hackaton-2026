@@ -1,15 +1,26 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { useSim } from '../api/live'
+import { useHomeWs } from '../api/ws'
 
 // ── TIME MACHINE (FE0: переїхала з Dashboard у окрему сторінку) ──
 // Speed/skip/generate_history + демо-сценарії арбітра (stay_home,
-// leave_early). Під час fast-промотування LLM-задачі скипаються.
+// leave_early). R13 (#28): генерація історії — миттєвий офлайн-прогін
+// 3/7/30 днів (без очікування реального часу), прогрес — WS history_progress.
 
 export default function Sim() {
   const { data: sim, refetch } = useSim()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const [days, setDays] = useState(7)
+  const [genDays, setGenDays] = useState<number | null>(null)
+  const [genPct, setGenPct] = useState<number | null>(null)
+
+  useHomeWs((m) => {
+    if (m.type === 'history_progress')
+      setGenPct(typeof m.data.pct === 'number' ? m.data.pct : null)
+    if (m.type === 'history_ready') { setGenDays(null); setGenPct(null); refetch() }
+  })
 
   const post = async (path: string, body: unknown = {}) => {
     setBusy(true)
@@ -22,10 +33,20 @@ export default function Sim() {
     } finally { setBusy(false); refetch() }
   }
 
-  // ДЕМО-важливо: кнопки йдуть самодостатнім шляхом (без date) — бекенд сам
-  // обирає найближчий будній ранок і промотує туди. Раніше тут надсилали
-  // today з Date.now() (РЕАЛЬНА дата замість віртуальної) — сценарій
-  // «в минуле» мовчки нічого не робив.
+  const generating = genDays !== null || !!sim?.generating
+  const pct = genPct != null ? Math.round(genPct * 100) : null
+
+  const generate = async (d: number) => {
+    setGenDays(d); setGenPct(0)
+    try { await api.post('/sim/generate_history', { days: d }) }
+    catch { setGenDays(null) }
+    finally { refetch() }
+  }
+
+  // ДЕМО-важливо: кнопки сценаріїв йдуть самодостатнім шляхом (без date) —
+  // бекенд сам обирає найближчий будній ранок і промотує туди. Раніше тут
+  // надсилали today з Date.now() (РЕАЛЬНА дата замість віртуальної) —
+  // сценарій «в минуле» мовчки нічого не робив.
 
   return (
     <div>
@@ -61,18 +82,30 @@ export default function Sim() {
           <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 60 })}>+1 hour</button>
           <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 360 })}>+6 hours</button>
           <button disabled={busy} onClick={() => post('/sim/skip', { minutes: 1440 })}>+1 day</button>
-          <button className="btn" disabled={busy}
-            onClick={() => post('/sim/generate_history', { days: 3 })}>
-            Generate 3 days of history
-          </button>
-          <button className="btn" disabled={busy}
-            onClick={() => post('/sim/generate_history', { days: 7 })}>
-            Generate 1 week of history
+        </div>
+      </div>
+
+      <div className="sim-block">
+        <h3>Generate history</h3>
+        <div className="sim-controls">
+          {[3, 7, 30].map((d) => (
+            <button key={d} disabled={generating}
+              className={days === d ? 'act-btn is-active' : 'act-btn'}
+              onClick={() => setDays(d)}>
+              {d} days
+            </button>
+          ))}
+          <button className="btn" disabled={generating || busy}
+            onClick={() => generate(days)}>
+            {generating
+              ? `Generating ${genDays ?? ''} days…${pct != null ? ` ${pct}%` : ''}`
+              : `Generate ${days} days of history`}
           </button>
         </div>
         <div className="dim" style={{ marginTop: 8, fontSize: 12 }}>
-          During fast-forward, LLM jobs are skipped (fast=True); rules and device
-          physics continue to run.
+          Runs minute ticks offline — the target day arrives in seconds. LLM jobs
+          are skipped during the run (fast=True); physics, rules and the optimizer
+          continue for every simulated minute.
         </div>
       </div>
 

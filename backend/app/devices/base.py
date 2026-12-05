@@ -11,6 +11,46 @@ from datetime import datetime
 from typing import ClassVar
 
 
+def validate_config_updates(manifest: dict, updates: dict) -> tuple[dict, list[str]]:
+    """Валідація змін config за секцією 'settings' маніфесту (єдине джерело
+    правди, як і для actions). Повертає (чисті оновлення, errors[]).
+    Викликати перед записом у Device.config."""
+    schema = manifest.get("settings") or {}
+    clean: dict = {}
+    errors: list[str] = []
+    for key, value in updates.items():
+        sch = schema.get(key)
+        if sch is None:
+            errors.append(f"{key}: невідоме налаштування для цього типу девайса")
+            continue
+        t = sch.get("type", "number")
+        try:
+            if t == "number":
+                v = float(value)
+                if "min" in sch and v < sch["min"]:
+                    errors.append(f"{key}: мінімум {sch['min']}")
+                elif "max" in sch and v > sch["max"]:
+                    errors.append(f"{key}: максимум {sch['max']}")
+                else:
+                    clean[key] = v
+            elif t == "enum":
+                s = str(value)
+                if s not in sch.get("values", []):
+                    errors.append(f"{key}: дозволено {sch.get('values')}")
+                else:
+                    clean[key] = s
+            elif t == "bool":
+                if not isinstance(value, bool):
+                    errors.append(f"{key}: очікується true/false")
+                else:
+                    clean[key] = value
+            else:
+                errors.append(f"{key}: непідтримуваний тип '{t}'")
+        except (TypeError, ValueError):
+            errors.append(f"{key}: очікується число")
+    return clean, errors
+
+
 class BaseDevice:
     type: ClassVar[str] = ""
     display: ClassVar[str] = ""

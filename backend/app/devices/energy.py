@@ -32,6 +32,16 @@ class Battery(BaseDevice):
             "turn_off": {"params": {}},
         },
         "telemetry": ["kwh_stored", "power_w"],
+        "settings": {
+            "capacity_kwh": {"type": "number", "min": 1, "max": 20,
+                             "label": "Ємність, кВт·год"},
+            "charge_w": {"type": "number", "min": 500, "max": 5000,
+                         "label": "Потужність заряду, Вт"},
+            "discharge_w": {"type": "number", "min": 500, "max": 5000,
+                            "label": "Потужність розряду, Вт"},
+            "eta_round": {"type": "number", "min": 0.5, "max": 1.0,
+                          "label": "ККД round-trip"},
+        },
         "defaults": {"config": {"capacity_kwh": 5.0, "charge_w": 2500.0,
                                  "discharge_w": 1500.0, "eta_round": 0.92}},
         # контракт для планувальника (FEATURES E5): сталі втрати η замість Ньютона

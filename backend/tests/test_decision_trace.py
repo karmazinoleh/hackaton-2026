@@ -105,7 +105,7 @@ def test_ai_decision_persists_full_trace():
     req = _arbitrate(db, rule, llm)
     assert req.decision == "ask_user" and req.decided_by == "ai"
     # токени сходяться з дельтою лічильника виклику
-    assert req.tokens_est == llm.tokens_est == 142
+    assert req.tokens == llm.tokens_est == 142
     assert abs(req.cost_usd - cost_of(142)) < 1e-9
     # reasoning зі structured output НЕ викидається
     assert "Presence detected" in req.reasoning
@@ -125,7 +125,7 @@ def test_fallback_reasoning_written_even_offline():
     req = _arbitrate(db, rule, llm)
     assert req.decision == "ask_user" and req.decided_by == "fallback"
     assert req.reasoning and "unavailable" in req.reasoning
-    assert req.tokens_est == 0 and req.cost_usd == 0.0   # 0 токенів на fallback
+    assert req.tokens == 0 and req.cost_usd == 0.0   # 0 токенів на fallback
     assert "presence_hall=home" in req.reasoning          # сигнали теж у тексті
 
 
@@ -134,7 +134,7 @@ def test_fast_forward_skip_has_trace():
     req = _arbitrate(db, rule, llm, fast=True)
     assert req.decision == "skip" and req.decided_by == "fallback"
     assert "Fast-forward" in req.reasoning
-    assert req.tokens_est == 0
+    assert req.tokens == 0
 
 
 def test_llm_error_falls_back_with_reasoning():
@@ -142,7 +142,7 @@ def test_llm_error_falls_back_with_reasoning():
     req = _arbitrate(db, rule, llm)
     assert req.decided_by == "fallback" and llm.errors == 0  # fake не росте errors
     assert "failed" in req.reasoning
-    assert req.tokens_est == 0
+    assert req.tokens == 0
 
 
 def test_signal_freshness_from_event_log():
@@ -177,7 +177,7 @@ def test_precheck_row_leaves_trace():
     assert req.status == "pending"
     assert req.inputs and req.inputs["signals"]
     assert "Pre-check T-5" in req.reasoning
-    assert req.tokens_est == 0 and req.cost_usd == 0.0
+    assert req.tokens == 0 and req.cost_usd == 0.0
     # питання повʼязане з рядком арбітражу (клік з журналу → трейс)
     q = db.query(QuickPrompt).filter(
         QuickPrompt.arbitration_id == req.id).first()
