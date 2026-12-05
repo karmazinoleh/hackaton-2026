@@ -125,6 +125,18 @@ function Shell() {
         <button className="logout" onClick={() => { logout(); nav('/') }}>Log out</button>
       </div>
 
+      <div className="nav">
+        {tabs.filter((t) => t.if !== false).map((t) => (
+          <NavLink key={t.to} to={t.to} end={t.to === '/'}
+            className={({ isActive }) => (isActive ? 'active' : '')}>
+            <Pix name={t.icon} state="text" size={14} className="pix" />
+            {t.label}
+          </NavLink>
+        ))}
+      </div>
+
+      <GlobalBanners />
+
       <RouteBoundary>
         <Routes>
           <Route path="/" element={<Home />} />
