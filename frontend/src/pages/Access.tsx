@@ -4,7 +4,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { api, MeDto, roomEn } from '../api/client'
 import { useSim } from '../api/live'
 import { Pix } from '../pix'
-import { englishError, englishRole, englishText } from '../i18n'
+import { englishError, englishRole, englishText, apiErrorText } from '../i18n'
 
 // ── ДОСТУП (E3 + R12 + N3) ────────────────────────────────────────
 // Матриця прав для Owner: чекбокси grantів (PATCH /auth/permissions)
@@ -63,10 +63,12 @@ export default function Access() {
   const [pName, setPName] = useState('')
   const [pRole, setPRole] = useState('guest')
   const [pPassword, setPPassword] = useState('')
-  // N3: вікно дії ключа (віртуальний час)
+  // N3: вікно дії ключа (віртуальний час) — окремі дати початку й кінця
+  // (можна через північ: сьогодні 22:00 → завтра 06:00)
   const [pWindow, setPWindow] = useState(false)
   const [pDate, setPDate] = useState('')
   const [pFrom, setPFrom] = useState('')
+  const [pDate2, setPDate2] = useState('')
   const [pUntil, setPUntil] = useState('')
   const [issuedKey, setIssuedKey] = useState<{ name: string; key: string; window?: string } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -104,8 +106,7 @@ export default function Access() {
 effective immediately (finance access: ${(r as any).permissions?.finance})`)
       refetch()
     } catch (e: any) {
-      setErr('✗ ' + englishError(e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
-        'Unable to update permissions.'))
+      setErr('✗ ' + apiErrorText(e, 'Unable to update permissions.'))
     } finally { setBusy(false) }
   }
 
@@ -116,9 +117,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
       setNote(`✓ ${englishText(u.display_name)} → ${englishRole(role)} preset applied (all grants replaced).`)
       refetch()
     } catch (e: any) {
-      setErr('✗ ' + englishError(e?.data?.errors?.join('; ')
-        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
-        'Unable to apply this role preset.'))
+      setErr('✗ ' + apiErrorText(e, 'Unable to apply this role preset.'))
     } finally { setBusy(false) }
   }
 
@@ -137,6 +136,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
   const createProfile = async () => {
     setBusy(true); setNote(null); setErr(null); setCopied(false)
     try {
+      const dateTo = pDate2 || pDate
       const body: Record<string, unknown> = {
         display_name: pName.trim(),
         role: pRole,
@@ -144,20 +144,18 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
       }
       if (pWindow && pDate && pFrom && pUntil) {
         body.valid_from = `${pDate}T${pFrom}`
-        body.valid_until = `${pDate}T${pUntil}`
+        body.valid_until = `${dateTo}T${pUntil}`
       }
       const d: any = await api.post('/auth/users', body)
       // Ключ видно ОДИН РАЗ — далі в БД лише хеш (ревокація з Access).
       const windowTxt = pWindow && pDate && pFrom && pUntil
-        ? `${pDate} ${pFrom} → ${pUntil} (home time)` : undefined
+        ? `${pDate} ${pFrom} → ${dateTo} ${pUntil} (home time)` : undefined
       setIssuedKey({ name: d.user.display_name, key: d.access_key, window: windowTxt })
       setPName(''); setPRole('guest'); setPPassword(''); setCreateOpen(false)
-      setPWindow(false); setPDate(''); setPFrom(''); setPUntil('')
+      setPWindow(false); setPDate(''); setPFrom(''); setPDate2(''); setPUntil('')
       refetch(); refetchKeys()
     } catch (e: any) {
-      setErr('✗ ' + englishError(e?.data?.errors?.join('; ')
-        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message,
-        'Unable to create this profile.'))
+      setErr('✗ ' + apiErrorText(e, 'Unable to create this profile.'))
     } finally { setBusy(false) }
   }
 
@@ -214,18 +212,24 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
               <input type="checkbox" checked={pWindow}
                 onChange={(e) => {
                   setPWindow(e.target.checked)
-                  if (e.target.checked && !pDate && sim?.now) setPDate(String(sim.now).slice(0, 10))
+                  if (e.target.checked && sim?.now) {
+                    const today = String(sim.now).slice(0, 10)
+                    if (!pDate) setPDate(today)
+                    if (!pDate2) setPDate2(today)
+                  }
                 }} />
               <span className="dim">Time-limited key (self-destructs)</span>
             </label>
             {pWindow && (
               <>
-                <input type="date" value={pDate}
+                <input type="date" value={pDate} title="Start date (home time)"
                   onChange={(e) => setPDate(e.target.value)} />
-                <input type="time" value={pFrom}
+                <input type="time" value={pFrom} title="Start time (home time)"
                   onChange={(e) => setPFrom(e.target.value)} />
                 <span className="dim">→</span>
-                <input type="time" value={pUntil}
+                <input type="date" value={pDate2} title="End date (home time)"
+                  onChange={(e) => setPDate2(e.target.value)} />
+                <input type="time" value={pUntil} title="End time (home time)"
                   onChange={(e) => setPUntil(e.target.value)} />
               </>
             )}
@@ -235,8 +239,9 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
             instead of the password, or use both. Grants start from the preset and can be
             fine-tuned in the matrix below.
             {pWindow && <> A <b>time-limited</b> key works only inside its window in home
-            (virtual) time — e.g. “cleaning Tuesday 14:00–17:00”: before it is “not active yet”,
-            after it self-destructs and its session dies.</>}
+            (virtual) time — e.g. “cleaning Tuesday 14:00–17:00” or overnight
+            “22:00 → next day 06:00” (pick a separate end date): before it is “not
+            active yet”, after it self-destructs and its session dies.</>}
           </div>
         </div>
       )}
@@ -298,15 +303,23 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
               <td className="dim">{(k.created_at ?? '').slice(0, 16).replace('T', ' ')}</td>
               <td className="dim">
                 {k.valid_from && k.valid_until
-                  ? <span style={{ whiteSpace: 'nowrap' }}>
-                      {k.valid_from.slice(0, 16).replace('T', ' ')} → {k.valid_until.slice(11, 16)}
-                      {k.status === 'active' && k.valid_until && simNowMs != null && (
-                        <CountLeft until={k.valid_until} simNowMs={simNowMs} prefix="· ⏳" />
-                      )}
-                      {k.status === 'scheduled' && k.valid_from && simNowMs != null && (
-                        <CountLeft until={k.valid_from} simNowMs={simNowMs} prefix="· starts in" />
-                      )}
-                    </span>
+                  ? (() => {
+                      const sameDay = k.valid_from.slice(0, 10) === k.valid_until.slice(0, 10)
+                      return (
+                        <span style={{ whiteSpace: 'nowrap' }}>
+                          {k.valid_from.slice(0, 16).replace('T', ' ')}
+                          {' → '}
+                          {sameDay ? k.valid_until.slice(11, 16)
+                            : k.valid_until.slice(0, 16).replace('T', ' ')}
+                          {k.status === 'active' && k.valid_until && simNowMs != null && (
+                            <CountLeft until={k.valid_until} simNowMs={simNowMs} prefix="· ⏳" />
+                          )}
+                          {k.status === 'scheduled' && k.valid_from && simNowMs != null && (
+                            <CountLeft until={k.valid_from} simNowMs={simNowMs} prefix="· starts in" />
+                          )}
+                        </span>
+                      )
+                    })()
                   : <span>—</span>}
               </td>
               <td>

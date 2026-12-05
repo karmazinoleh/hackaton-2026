@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, can, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
 import { actionsHuman, deviceEntries } from '../api/labels'
+import { apiErrorText } from '../i18n'
 import { Pix } from '../pix'
 
 // Calendar events (.ics) and date-specific rule override proposals.
@@ -27,8 +28,7 @@ export default function Calendar() {
       setNote('✓ ' + msg)
       refProps(); refEvents()
     } catch (e: any) {
-      setErr('✗ ' + (e?.data?.errors?.join('; ')
-        ?? e?.data?.detail ?? JSON.stringify(e?.data) ?? e?.message))
+      setErr('✗ ' + apiErrorText(e, 'Unable to perform this calendar action.'))
     } finally { setBusy(false) }
   }
 
