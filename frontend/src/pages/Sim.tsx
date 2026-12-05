@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { api } from '../api/client'
+import { useQuery } from '@tanstack/react-query'
+import { api, MeDto } from '../api/client'
 import { useSim } from '../api/live'
 import { useHomeWs } from '../api/ws'
 
@@ -9,6 +10,9 @@ import { useHomeWs } from '../api/ws'
 // 3/7/30 днів (без очікування реального часу), прогрес — WS history_progress.
 
 export default function Sim() {
+  const { data: me } = useQuery<MeDto>({
+    queryKey: ['me'], queryFn: () => api.get('/auth/me'),
+  })
   const { data: sim, refetch } = useSim()
   const [busy, setBusy] = useState(false)
   const [days, setDays] = useState(7)
@@ -20,6 +24,21 @@ export default function Sim() {
       setGenPct(typeof m.data.pct === 'number' ? m.data.pct : null)
     if (m.type === 'history_ready') { setGenDays(null); setGenPct(null); refetch() }
   })
+
+  // issue #50: симуляція — фіча демо, без права module:sim сторінка недоступна
+  // (бекенд і так відповідає 403 на кожну мутацію часу).
+  if (me && !me.permissions.sim) {
+    return (
+      <div>
+        <div className="sec-title">══════ <b>TIME MACHINE</b> ══════</div>
+        <div className="card dim">
+          Time Machine is a demo/simulation feature and is not available for
+          your profile. Ask the home Owner to grant the “Simulation &amp; demo
+          controls” module on the Access page.
+        </div>
+      </div>
+    )
+  }
 
   const post = async (path: string, body: unknown = {}) => {
     setBusy(true)

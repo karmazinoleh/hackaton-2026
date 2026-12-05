@@ -161,7 +161,11 @@ def seed_all(db) -> None:
         oleg = User(id=1, name="oleg", display_name="Oleg", role="owner")
         alisa = User(id=2, name="alisa", display_name="Alice", role="member")
         mark = User(id=3, name="mark", display_name="Mark (Guest)", role="guest")
-        db.add_all([oleg, alisa, mark])
+        # issue #50: профіль з УСІМА правами, але БЕЗ фіч симуляції —
+        # повний вигляд інтерфейсу без демо-керування часом.
+        typical = User(id=4, name="typical", display_name="Typical User",
+                       role="full")
+        db.add_all([oleg, alisa, mark, typical])
         db.flush()
         # набори прав — спільні з API пресетами (E3): одне джерело правди.
         # Права настроїв для Аліси (tv/speaker/module:moods) — усередині
@@ -170,7 +174,9 @@ def seed_all(db) -> None:
         apply_preset(db, oleg, "owner")
         apply_preset(db, alisa, "member")
         apply_preset(db, mark, "guest")
+        apply_preset(db, typical, "full")
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
+        # Типовий користувач має все, КРІМ module:sim (Time Machine) — default deny
 
     # ---------- кімнати ----------
     # plan_rect — геометрія на сітці плану 16×12 (клітинки); 0,0 = лівий верх.

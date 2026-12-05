@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
-import { api } from '../api/client'
+import { api, MeDto } from '../api/client'
 import { useHomeWs } from '../api/ws'
 import { englishError, englishPrompt, englishText } from '../i18n'
 
@@ -57,6 +57,8 @@ type Plan = {
 }
 
 export default function PrecheckTest() {
+  // issue #50: демо-сторінка симуляції — без права module:sim недоступна
+  const { data: me } = useQuery<MeDto>({ queryKey: ['me'], queryFn: () => api.get('/auth/me') })
   const [hhmm, setHhmm] = useState('19:00')
   const [plan, setPlan] = useState<Plan | null>(null)
   const planRef = useRef<Plan | null>(null)   // для послідовних кроків без stale-closure
@@ -126,6 +128,20 @@ export default function PrecheckTest() {
       refSensors()
     }
   })
+
+  // issue #50: guard ПІСЛЯ всіх хуків — демо-сторінка симуляції без права недоступна
+  if (me && !me.permissions.sim) {
+    return (
+      <div>
+        <div className="sec-title">══════ <b>PRE-CHECK DEMO</b> ══════</div>
+        <div className="card dim">
+          This demo page controls the simulated clock and is not available for
+          your profile (issue #50: a profile with all rights, without
+          simulation features).
+        </div>
+      </div>
+    )
+  }
 
   const setS = (k: string, patch: Partial<Step>) =>
     setSteps((p) => ({ ...p, [k]: { ...p[k], ...patch } }))

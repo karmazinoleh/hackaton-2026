@@ -609,11 +609,12 @@ def t_delete_rule(db: Session, user: User, rt, args: dict) -> dict:
 
 # ---------- Віртуальний час (демо Time Machine) ----------
 
-def _require_owner(user: User) -> str | None:
-    """Мутації демо-годинника — тільки власнику (рухати час усьому дому)."""
-    if user.role != "owner":
-        return (f"ACCESS_DENIED: Time Machine control is owner-only "
-                f"({user.display_name} is {user.role}).")
+def _require_sim(db: Session, user: User) -> str | None:
+    """Мутації демо-годинника — тільки з правом module:sim control
+    (RBAC, як і в REST /api/sim/*): owner через маску, інші — явним грантом."""
+    if not has_perm(db, user.id, "module:sim", "control"):
+        return (f"ACCESS_DENIED: {user.display_name} does not have permission "
+                f"'control' for 'module:sim'.")
     return None
 
 
@@ -630,7 +631,7 @@ def t_sim_status(db: Session, user: User, rt, args: dict) -> dict:
       "AI jobs run for EVERY skipped minute. Owner-only demo tool.",
       '{"minutes":60}')
 def t_sim_skip(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     if getattr(rt, "loop", None) is None:
@@ -647,7 +648,7 @@ def t_sim_skip(db: Session, user: User, rt, args: dict) -> dict:
       "minute per second, 0 = paused). Owner-only demo tool.",
       '{"speed":120}')
 def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     rt.clock.set_speed(float(args.get("speed", 60)))
@@ -661,7 +662,7 @@ def t_sim_speed(db: Session, user: User, rt, args: dict) -> dict:
       "(digest, habit mining, optimizer). Owner-only demo tool.",
       '{"days":7}')
 def t_sim_generate_history(db: Session, user: User, rt, args: dict) -> dict:
-    err = _require_owner(user)
+    err = _require_sim(db, user)
     if err:
         return {"error": err}
     if getattr(rt, "loop", None) is None:
