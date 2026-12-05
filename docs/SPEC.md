@@ -48,6 +48,21 @@ VirtualClock (фіксований крок 1 віртуальна хвилин�
   Девелоперські фічі: авто-закриття вікон/гаража, авто-замикання дверей,
   калібрування сенсорів/лічильників, reset лічильників, ручний trigger
   датчика руху і mark_home/away присутності.
+- **Імпорт нових типів без коду (N5, #44)**: JSON-маніфест (той самий формат)
+  → `POST /api/device-types/import` (owner) → детермінована валідація
+  `devices/manifest_schema.py` (форма · дублікати type_id · посилання
+  actions→state) → рядок у `device_types` → `make_dynamic_class` генерує
+  нащадка `GenericDevice` з ClassVar-маніфестом → усі споживачі (рушій,
+  валідатор, чат, UI) працюють без змін. Фізика — чесні generic-заглушки
+  (`generic_switch`/`generic_sensor`, прямо вказано у маніфесті); LLM-чернетка
+  з опису словами (`/device-types/generate`) — лише проєкт, підтвердження
+  через той самий import; LLM офлайн → ручна JSON-форма працює повністю.
+  `load_imported()` у lifespan реєструє типи користувача до старту рушія;
+  сід таблицю не чіпає. Підключення інстансів: `POST /api/devices` (control
+  на кімнату), фізичне переміщення між кімнатами: `POST /api/devices/{id}/move`
+  (control на девайс і цільову кімнату, EventLog kind=move, WS device_moved,
+  чат-тул `move_device`), відключення: `DELETE /api/devices/{id}` (активні
+  правила блокують 409).
 
 ### Маніфест (Boiler)
 
@@ -187,6 +202,7 @@ erDiagram
 | `permissions` | user_id, resource, actions[JSON] | гранулярний RBAC |
 | `homes`, `rooms` | name | один дім, 5 кімнат |
 | `devices` | **id-стрінг** (`boiler_bath`), room_id, type, config[JSON], state[JSON] | інстанси девайсів; type → Registry |
+| `device_types` | type_id, display, icon, physics(generic_switch/generic_sensor), manifest[JSON], source(import/llm) | імпортовані типи (N5): дані користувача, сід не чіпає; на старті → REGISTRY |
 | `event_log` | ts, device_id, kind(action/presence/water_draw), payload, source(user/rule/sim/optimizer/ai) | сирова поведінка для дайджесту |
 | `tariffs` | kind(kwh/liters), starts_min, ends_min, price | вікна хвилин доби |
 | `resource_usage` | ts, device_id(NULL=дім), kind, amount, cost_pln, price | 5-хв відліки лічильників з грошима |
@@ -217,6 +233,10 @@ erDiagram
 | PATCH /auth/permissions | owner | зміна прав |
 | GET /rooms | — | снапшот кімнат+девайсів+маніфестів |
 | GET /devices/manifests, GET /devices/{id} | — | можливості типів / стан (+config+settings) |
+| POST /devices | room:id control | N5: підключити девайс (тип → назва → кімната; live-інстанс у рушії) |
+| POST /devices/{id}/move, DELETE /devices/{id} | device:id control (+цільова кімната) / owner | N5: фізичне переміщення між кімнатами / відключення (активні правила блокують 409) |
+| GET /device-types | — | N5: каталог типів (вбудовані + імпортовані) |
+| POST /device-types/import, /device-types/generate, DELETE /device-types/{id} | owner | N5: імпорт JSON-маніфеста (валідація 422) / LLM-чернетка з опису (503→ручна форма) / видалення імпортованого |
 | POST /devices/{id}/action | device:id control (+unlock) | дія над девайсом |
 | PATCH /devices/{id}/config, POST /devices/{id}/reset-config | device:id control | кастомізація фіч девайса (A7) |
 | GET /fridge/{id}/catalog, /inventory, /meals | device:id read | холодильник: каталог QR, інвентар з термінами, страви слоту |

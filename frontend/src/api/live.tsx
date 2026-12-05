@@ -80,6 +80,16 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         qc.invalidateQueries({ queryKey: ['rooms'] })
         break
       // живі події модулів: списки оновлюються без refetch-кнопок
+      case 'device_added':
+      case 'device_moved':
+      case 'device_removed':
+        qc.invalidateQueries({ queryKey: ['rooms'] })
+        break
+      case 'device_type_imported':
+      case 'device_type_removed':
+        qc.invalidateQueries({ queryKey: ['device-types'] })
+        qc.invalidateQueries({ queryKey: ['rooms'] })
+        break
       case 'rule_created':
         qc.invalidateQueries({ queryKey: ['rules'] })
         break

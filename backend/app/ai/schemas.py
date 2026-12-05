@@ -90,3 +90,33 @@ class MoodDraft(BaseModel):
     description: str = ""
     items: list[MoodItem]
     explanation: str = ""
+
+
+class DeviceTypeField(BaseModel):
+    """Схема ОДНОГО поля маніфеста (state/params) для LLM-чернетки типу (N5).
+    Після generate_json чернетка проходить ДЕТЕРМІНОВАНУ валідацію
+    devices/manifest_schema.validate_manifest — LLM нічого не вирішує сам."""
+    type: Literal["enum", "number", "bool", "string"]
+    label: str = ""
+    values: list[str] = []
+    min: Optional[float] = None
+    max: Optional[float] = None
+    readonly: bool = False
+
+
+class DeviceTypeAction(BaseModel):
+    params: dict[str, DeviceTypeField] = Field(default_factory=dict)
+
+
+class DeviceTypeDraft(BaseModel):
+    """Чернетка типу девайса з опису природною мовою («N5 рівень 3»):
+    поля описує користувач, фізика — лише generic (перемикач/сенсор)."""
+    type_id: str
+    display: str
+    icon: str = "🔌"
+    physics: Literal["generic_switch", "generic_sensor"] = "generic_switch"
+    sensitive: bool = False
+    state: dict[str, DeviceTypeField]
+    actions: dict[str, DeviceTypeAction]
+    telemetry: list[str] = Field(default_factory=list)
+    description: str = ""
