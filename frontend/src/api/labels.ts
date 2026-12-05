@@ -24,6 +24,10 @@ export const ACTION_LABELS: Record<string, string> = {
   play: 'Play', stop: 'Stop', pause: 'Pause', set_volume: 'Volume',
   charge: 'Charge', discharge: 'Discharge', idle: 'Idle',
   reset: 'Reset',
+  // A8/A9: розумне вікно, ручні тригери сенсорів, лічильники
+  open: 'Open', close: 'Close',
+  mark_home: 'I am home', mark_away: 'I am away',
+  trigger: 'Motion!',
 }
 
 // термо-виняток за типом девайса: у бойлера set_target — це «нагріти зараз»,

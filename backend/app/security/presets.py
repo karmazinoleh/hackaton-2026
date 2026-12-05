@@ -18,6 +18,7 @@ ROLE_PRESETS: dict[str, list[tuple[str, list[str]]]] = {
         ("device:boiler_bath", ["control", "read"]),
         ("device:coffee_kitchen", ["control", "read"]),
         ("device:light_living", ["control", "read"]),
+        ("device:fridge_kitchen", ["control", "read"]),   # розумний холодильник (A6)
         ("device:speaker_living", ["control", "read"]),
         ("device:tv_living", ["control", "read"]),   # настрої: фільм вмикається і для неї
         ("module:rules", ["read", "create_rule"]),

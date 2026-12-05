@@ -58,6 +58,20 @@ class CalendarProposalOut(BaseModel):
     rule: RuleDraft
 
 
+class MealProposalOut(BaseModel):
+    """Пропозиція страви від кухаря холодильника (time_of_day ставить
+    детерміновано за слотом доби — не довіряємо це моделі)."""
+    title: str
+    ingredients: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    explanation: str = ""
+    uses_expiring_soon: bool = False
+
+
+class MealsOut(BaseModel):
+    meals: list[MealProposalOut] = Field(default_factory=list)
+
+
 class MoodItem(BaseModel):
     """Слот настрою: кімната — людська назва або порожній рядок (весь дім)."""
     slot: str                                        # lights | music | drink | movie
