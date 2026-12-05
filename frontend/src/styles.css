@@ -180,6 +180,18 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .home-hero h1 { font-size: 22px; letter-spacing: 2px; margin: 0; }
 .home-hero .sub { color: var(--dim); font-size: 13px; margin-top: 6px; }
 .home-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* R1: картка «Saved this week» над плитками — головна цифра пітчу */
+.savings-card { display: block; background: var(--card); border: 2px solid var(--green);
+  padding: 14px 18px; margin-bottom: 12px; color: var(--text); }
+.savings-card:hover { filter: brightness(1.15); }
+.savings-card .t-head { display: flex; align-items: center; gap: 10px; }
+.savings-card .t-head b { font-size: 16px; letter-spacing: 1px; }
+.savings-card .grow { flex: 1; }
+.savings-card .t-sub { color: var(--dim); font-size: 13px; line-height: 1.5; }
+.savings-card .big { font-size: 30px; color: var(--green); letter-spacing: 1px; }
+.savings-card .ev { display: flex; gap: 10px; font-size: 13px; color: var(--dim);
+  padding: 3px 0; border-top: 1px solid var(--line); }
+.savings-card .ev b { color: var(--green); white-space: nowrap; }
 @media (max-width: 860px) { .home-tiles { grid-template-columns: 1fr; } }
 .home-tile { display: block; background: var(--card); border: 2px solid var(--line);
   padding: 18px; color: var(--text); }
