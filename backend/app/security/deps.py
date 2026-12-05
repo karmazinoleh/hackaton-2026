@@ -15,6 +15,15 @@ def bearer_token(authorization: str | None = Header(default=None)) -> str:
     return authorization[7:].strip()
 
 
+def session_kind(authorization: str | None = Header(default=None)) -> str | None:
+    """Тип сесії (R12): admin | password | key; None — демо-шлях X-User-Id."""
+    if authorization and authorization.lower().startswith("bearer "):
+        sess = tokens.resolve(authorization[7:].strip())
+        return sess.kind if sess else None
+    return None
+
+
+
 def get_current_user(request: Request,
                      authorization: str | None = Header(default=None),
                      x_user_id: int | None = Header(default=None),

@@ -82,6 +82,9 @@ export interface MeDto {
   id: number
   display_name: string
   role: string
+  // R12: тип сесії — admin | password | key (key = вхід за ключем доступу,
+  // прив'язана до профілю: селектор користувачів приховано, attach → 403)
+  session_kind?: 'admin' | 'password' | 'key' | null
   permissions: {
     grants: { resource: string; actions: string[] }[]
     finance: boolean

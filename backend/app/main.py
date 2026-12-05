@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
         from .models import User
         if db.query(User).first() is None:
             seed_mod.seed_all(db)
+        seed_mod.ensure_r12_columns(engine)   # R12: login/password_hash у старих БД
         seed_mod.localize_legacy_demo_data(db)
         seed_mod.seed_economy(db)   # ідемпотентно: 3 демо-плани (E1)
         seed_mod.seed_food(db)      # ідемпотентно: каталог QR-продуктів (A6)
