@@ -86,7 +86,8 @@ a:hover { color: var(--green); }
   border: 2px solid var(--line); background: var(--card); padding: 8px 12px; }
 .topbar h1 { font-size: 15px; margin: 0 8px 0 0; letter-spacing: 1px;
   display: flex; align-items: center; gap: 8px; }
-.topbar h1 .logo-sub { color: var(--dim); }
+/* R5: «// SMART HOME» ховається на вузьких екранах, лишається AMBIENT */
+.topbar h1 .logo-ext { color: var(--dim); }
 .spacer { flex: 1; }
 .clock { font-variant-numeric: tabular-nums; font-size: 17px; }
 .watts { color: var(--green); }
@@ -127,6 +128,11 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .logout { background: none; color: var(--dim); border: 2px solid var(--line);
   padding: 4px 10px; cursor: pointer; font-size: 13px; font-family: inherit; border-radius: 0; }
 .logout:hover { color: var(--text); border-color: var(--red); }
+/* R5: бургер видно тільки на вузьких екранах (≤760px) */
+.burger { display: none; background: none; color: var(--dim);
+  border: 2px solid var(--line); padding: 4px 10px; cursor: pointer;
+  font-size: 15px; line-height: 1; font-family: inherit; border-radius: 0; }
+.burger:hover { color: var(--text); border-color: var(--green); }
 
 /* термінальні заголовки секцій: ═══ ПЛАН КВАРТИРИ ═══ */
 .sec-title { color: var(--dim); font-size: 14px; letter-spacing: 1px; margin: 18px 0 10px; }
@@ -234,7 +240,9 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
   vertical-align: -1px; }
 .plan-unplaced { margin-top: 12px; }
 .dev-pop { position: absolute; z-index: 30; background: var(--card);
-  border: 2px solid var(--green); padding: 10px; width: 250px; }
+  border: 2px solid var(--green); padding: 10px; width: 250px;
+  /* R5: поповер не ширший за вузький viewport (375px − відступи) */
+  max-width: calc(100vw - 32px); }
 .dev-pop .pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .dev-pop .pop-close { margin-left: auto; padding: 0 6px; }
 
@@ -475,10 +483,13 @@ pre.guard { background: var(--bg-2); border: 1px solid var(--line);
 .chat-input input { flex: 1; }
 
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
-  display: flex; align-items: center; justify-content: center; z-index: 50; }
+  display: flex; align-items: center; justify-content: center; z-index: 50;
+  /* R5: на мобільних (адресний рядок) vh «стрибає» — використовуємо dvh з fallback */
+  padding: 10px; }
 .modal { background: var(--bg-2); border: 2px solid var(--line);
   padding: 18px 20px; width: min(560px, 92vw);
-  max-height: 86vh; overflow-y: auto; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5); }
+  max-height: 86vh; max-height: 86dvh; overflow-y: auto;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5); }
 .modal-head b { font-size: 16px; }
 .modal-head .dim { margin-top: 4px; font-size: 13.5px; }
 .ops { margin: 14px 0; display: flex; flex-direction: column; gap: 8px; }
@@ -543,3 +554,49 @@ select:focus, textarea:focus { outline: none; border-color: var(--blue); }
 .dp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 @media (max-width: 980px) { .dp-grid { grid-template-columns: 1fr; } }
 .dp-rule:hover { border-color: var(--green); }
+
+/* ════════════════════════════════════════════════════════════════
+   R5 · ADAPTIVE LAYOUT (13" / планшет / 375px) — issue #21
+   Брейкпоінти: ≤1280 (ноут 13") · ≤760 (планшет) · ≤480 (мобайл).
+   Усі кольори — тільки через var(--*): light і dark тримають верстку.
+   ════════════════════════════════════════════════════════════════ */
+
+/* ── 13" ноутбук: трохи щільніші відступи, верстка не ламається ── */
+@media (max-width: 1280px) {
+  .app { padding: 12px; }
+}
+
+/* ── планшет/вузький ноут: бургер-навігація + тап-таргети ──────── */
+@media (max-width: 760px) {
+  /* топбар: службові бейджі (LLM, ×speed) прибрані класом .hide-sm */
+  .hide-sm { display: none; }
+  .topbar { gap: 6px 8px; padding: 6px 10px; }
+  .burger { display: inline-block; }
+
+  /* nav: бургер відкриває вертикальний дропдаун усіх табів */
+  .nav { display: none; margin: 8px 0 10px; }
+  .nav.open { display: flex; flex-direction: column; align-items: stretch; }
+  .nav a { min-height: 44px; }
+
+  /* тап-розмір ≥44px (кнопки карток, чіпи, дейсвія) */
+  button, .btn, .logout, .act-btn, .chip { min-height: 44px; }
+  select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  textarea { padding-top: 8px; padding-bottom: 8px; }
+
+  /* таблиці: горизонтальний скрол локальний, всередині картки (.tbl-обгортка) */
+  .tbl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* модалки на малій висоті: скрол ensured базовим правилом (86dvh) */
+  .modal { padding: 14px; width: min(560px, calc(100vw - 20px)); }
+
+  .pg-why { grid-template-columns: 1fr; }
+}
+
+/* ── мобайл 375px: нуль horizontal-scroll сторінки ─────────────── */
+@media (max-width: 480px) {
+  .app { padding: 10px; }
+  .topbar h1 { font-size: 14px; margin-right: 4px; }
+  .topbar h1 .logo-ext { display: none; }   /* лишається «AMBIENT» */
+  .clock { font-size: 15px; }
+  .home-hero h1 { font-size: 18px; }
+}
