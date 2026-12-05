@@ -1,8 +1,7 @@
 # Python
 __pycache__/
 *.pyc
-.venv/
-
+.venv
 # Демо-дані (генеруються при старті)
 backend/smarthome.db
 *.db

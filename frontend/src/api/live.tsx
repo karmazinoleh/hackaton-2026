@@ -8,7 +8,7 @@ import { api, RoomsSnap } from './client'
 //   device_state → патч одного девайса в кеші ['rooms']
 //   tick         → патч ['sim'] (віртуальний час + total_w) без refetch
 //   quick_prompt → глобальний sticky-банер арбітра «в один клік»
-//   savings      → глобальний тост економії
+//   savings      → глобальний тост економії + кумулятив «Saved this week» (R1)
 //   snapshot     → повний refetch ['rooms'] (рідкий, при реконект-логіці)
 
 export interface QuickPrompt {
@@ -25,6 +25,8 @@ interface LiveCtx {
   saved: { explanation?: string; saved_pln?: number } | null
   dismissSaved: () => void
   totalW: number | null
+  // R1: кумулятив «Saved this week» з WS-події savings (миттєво, без refetch)
+  weekSavings: { week_pln: number; today_pln: number } | null
 }
 
 const Ctx = createContext<LiveCtx | null>(null)
@@ -43,6 +45,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient()
   const [prompt, setPrompt] = useState<QuickPrompt | null>(null)
   const [saved, setSaved] = useState<LiveCtx['saved']>(null)
+  const [weekSavings, setWeekSavings] = useState<LiveCtx['weekSavings']>(null)
   const [totalW, setTotalW] = useState<number | null>(null)
 
   const onMessage = useCallback((m: WsMessage) => {
@@ -65,9 +68,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       case 'precheck_resolved':
         setPrompt(null)
         break
-      case 'savings':
+      case 'savings': {
+        const d = m.data as { saved_pln?: number; week_pln?: number; today_pln?: number }
         setSaved(m.data as LiveCtx['saved'])
+        if (d.week_pln != null) {
+          setWeekSavings({ week_pln: d.week_pln, today_pln: d.today_pln ?? d.saved_pln ?? 0 })
+        }
         break
+      }
       case 'snapshot':
         qc.invalidateQueries({ queryKey: ['rooms'] })
         break
@@ -85,6 +93,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       case 'plan_switched':
         qc.invalidateQueries({ queryKey: ['benchmark'] })
         qc.invalidateQueries({ queryKey: ['savings'] })
+        qc.invalidateQueries({ queryKey: ['savings-summary'] })
+        setWeekSavings(null) // після перемикання плану суму рахує свіжий refetch
+        break
+      case 'arbitration':
+        // нове рішення арбітра → рядок з'являється в журналі Reports миттєво
+        qc.invalidateQueries({ queryKey: ['arbitrations'] })
         break
     }
   }, [qc])
@@ -107,6 +121,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     saved,
     dismissSaved: () => setSaved(null),
     totalW,
+    weekSavings,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

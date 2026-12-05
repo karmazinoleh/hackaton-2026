@@ -379,7 +379,7 @@ export default function PlannerPlayground() {
 
         <div className="card">
           <b>🎯 Candidates (15-min steps)</b> — click a row for details
-          <table className="pg-table">
+          <div className="tbl"><table className="pg-table">
             <thead><tr>
               <th></th><th>Start</th>
               {isBoiler && <th>Heat to</th>}
@@ -413,7 +413,7 @@ export default function PlannerPlayground() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
 
         {/* Explainability: why this slot, input values, and costs */}

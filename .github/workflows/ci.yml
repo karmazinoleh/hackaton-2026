@@ -1,0 +1,79 @@
+# CI (R3 / issue #19): верифікація без жодних секретів і LLM-ключів.
+#   backend  — юніт-тести + портабельні контракт-тести (self-hosted сервер на
+#              чистій tmp-БД, LLM офлайн → усі fallback-шляхи детерміновані)
+#              + scripts/benchmark.py (fast, 0 токенів)
+#   frontend — tsc && vite build
+# GitHub Actions безкоштовний для публічних репозиторіїв.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (unit + contract + benchmark, 0 LLM)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+
+      # requirements.lock + --no-deps: єдиний відтворюваний спосіб поставити
+      # піни проєкту (pip-резолвер конфліктує з метаданими mcp/sse-starlette —
+      # детальніше в коментарі всередині requirements.lock).
+      - name: Install pinned deps (lockfile)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-deps -r requirements.lock
+
+      - name: Unit tests
+        run: .venv/bin/python scripts/run_unit_tests.py
+
+      # Сьют сам піднімає uvicorn на вільному порту з чистою tmp-БД;
+      # PATH без opencode → LLM офлайн → арбітр/валідатор/пре-чек детерміновані.
+      - name: Portable contract suite (SPEC §12)
+        run: .venv/bin/python -m tests.test_contract_api
+
+      - name: Smoke benchmark (fast, 0 tokens)
+        run: |
+          .venv/bin/python -m uvicorn app.main:app --port 8000 --log-level warning & UVI=$!
+          trap 'kill $UVI 2>/dev/null' EXIT
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:8000/api/health >/dev/null && break
+            sleep 1
+          done
+          RES=0
+          .venv/bin/python scripts/benchmark.py || RES=$?
+          exit $RES
+
+  frontend:
+    name: Frontend (tsc + vite build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run build

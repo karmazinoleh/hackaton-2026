@@ -27,6 +27,9 @@ is the **local OpenCode API**.
 | Node.js 20+ | `node --version` |
 | **OpenCode CLI** installed and signed in (it is the LLM gateway for the app) | `opencode service status` |
 
+> Only have Docker? Jump straight to [§3 Self-host in 5 minutes](#3-self-host-in-5-minutes-docker)
+> — no Python, no Node, no LLM credentials required.
+
 Verify the LLM gateway works end-to-end (the same call the backend makes):
 
 ```sh
@@ -87,9 +90,11 @@ cd frontend && npm run dev           # http://localhost:5173 (proxies /api and /
 ```
 
 **First boot automatically seeds a demo home:** 3 users with different access
-rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 22 devices,
-day/night electricity tariffs, 3 rules (boiler safety, window→heater, weekday
-economy), and a mock calendar event.
+rights (Oleg = owner, Alisa = member, Mark = guest), 5 rooms, 38 devices,
+day/night electricity tariffs, 5 rules — each demonstrating one feature (boiler
+safety at 85°C, window→heater off, weekday daytime savings with the AI
+arbiter, evening lights with a pre-check question, and a calendar-override for
+the evening event) — and mock calendar events.
 
 Sanity check:
 
@@ -104,7 +109,7 @@ curl localhost:8000/api/rooms         # rooms with live device states
 | What | How |
 |---|---|
 | OpenAPI docs | http://localhost:8000/docs |
-| Reset demo data | stop backend → `rm backend/smarthome.db` → start again |
+| Reset demo data | `./scripts/demo_reset.sh` — demo in one command (see below); or manually: stop backend → `rm backend/smarthome.db` → start again |
 | Change user (RBAC demo) | header `X-User-Id: 1/2/3`, or the selector in the web UI header |
 | Speed up / rewind virtual time | `POST /api/sim/speed {"speed":300}` · `POST /api/sim/skip {"minutes":360}` |
 | Generate a week of behavioral history | `POST /api/sim/generate_history {"days":7}` (fast-forward + runs the AI jobs of the last day; 7 days guarantee ≥3 weekday mornings for habit mining — 3 days are not enough if you start on a Friday evening) |
@@ -113,9 +118,102 @@ curl localhost:8000/api/rooms         # rooms with live device states
 The virtual clock is persisted in `sim_state` and restored on restart, so
 restarting the backend never rewinds simulated time.
 
+### Demo in one command
+
+Run this **before showing the project** (also after any live experiments that
+polluted the database):
+
+```sh
+./scripts/demo_reset.sh
+```
+
+It stops the backend, deletes the demo database, starts a fresh one (seed:
+5 rooms / 38 devices / 5 seed rules), fast-forwards 3 days of history so the
+optimizer plans appear honestly (its own rules + `savings_log` entries), moves
+the virtual clock to a demo-friendly evening time (~17:30, so the 19:00 lights
+rule and its pre-check are easy to show), and runs the runbook smoke checks.
+Takes ≤ 2 minutes; configurable via env (`DEMO_HOUR`, `DEMO_MIN`,
+`HISTORY_DAYS`, `SMARTHOME_PORT`).
+
+**Suggested demo flow** (backend on :8000, frontend on :5173):
+
+1. **Time Machine** — `POST /api/sim/generate_history` is what the script
+   already did; show `/api/sim/time` and the optimizer plans it created
+   (rule `origin=optimizer` + savings banner).
+2. **Rules** — the rules list shows one human-named rule per feature:
+   mandatory safety (boiler 85°C), mandatory energy saving (open window),
+   dynamic with the AI arbiter (weekday 10:00), dynamic with pre-check
+   (19:00 lights), calendar-override (evening out).
+3. **Calendar** — the mock events ("Drinks with friends downtown", "Online
+   work meeting") and the override rule tied to their date.
+4. **Chat** — as Oleg: "Turn on the living room light" → tool call chain
+   visible in `tool_log`.
+5. **RBAC** — switch user to Alisa: finances and the front door are denied
+   (403); Mark sees only the bedroom.
+6. **Arbiter demo** — `POST /api/sim/scenario/stay_home {}`, then let the
+   clock pass 10:00 on a weekday: the dynamic rule hits a context mismatch
+   and the arbiter asks a one-click question in the chat.
+
 ---
 
-## 3. Benchmarks
+## 3. Self-host in 5 minutes (Docker)
+
+The fastest way to see the whole system on a clean machine — **no Python, no
+Node, no LLM credentials needed**: deterministic core, simulator, rules,
+optimizer and the full UI all work out of the box; AI modules honestly degrade
+until you wire an LLM gateway.
+
+```sh
+git clone <repo-url> && cd hackaton-2026
+docker compose up          # builds backend + frontend, seeds the demo home
+```
+
+Wait for the build to finish (first time: a few minutes), then open:
+
+| What | Where |
+|---|---|
+| UI (nginx serves the built frontend, proxies `/api` + `/ws`) | http://localhost:5173 |
+| Backend API | http://localhost:8000/api/health |
+| OpenAPI docs | http://localhost:8000/docs |
+
+Verify the demo home was seeded (also through the UI proxy):
+
+```sh
+curl localhost:8000/api/rooms     # -> 5 rooms with live device states
+curl localhost:5173/api/rooms     # same via the frontend proxy
+```
+
+**LLM gateway (optional).** The stack starts and fully works without any
+`OPENCODE_*` variables — chat replies «AI module is temporarily offline», the
+arbiter falls back to deterministic decisions, digests/habits use template text.
+To enable AI features, point the backend to an OpenCode gateway reachable from
+the container (a root `.env` file next to `docker-compose.yml` is picked up
+automatically):
+
+```ini
+OPENCODE_BASE_URL=http://192.168.x.x:port      # your OpenCode service URL (NOT localhost)
+OPENCODE_API_TOKEN=your-token                  # direct HTTP transport
+OPENCODE_LLM_MODEL_ID=glm-5.3-flash
+OPENCODE_LLM_PROVIDER_ID=opencode-go
+```
+
+> Docker-specific notes: `localhost` inside a container is the container itself —
+> use the host's LAN IP or `host.docker.internal`; the CLI transport (`opencode`
+> binary) is not available in the image, so `OPENCODE_BASE_URL` +
+> `OPENCODE_API_TOKEN` is the way to go.
+
+**Useful commands**
+
+| What | How |
+|---|---|
+| Rebuild after code changes | `docker compose up --build` |
+| Logs | `docker compose logs -f backend` |
+| Fresh demo DB (parity with `rm backend/smarthome.db`) | `docker compose down -v` → `docker compose up` |
+| Stop everything | `docker compose down` |
+
+---
+
+## 4. Benchmarks
 
 A black-box smoke suite that proves the core architecture guarantees in ~1
 minute. Run it against a **fresh database** (the suite advances the clock to
@@ -170,7 +268,7 @@ regression gate after any core change (see `AGENTS.md`).
 
 ---
 
-## 4. Frontend
+## 5. Frontend
 
 The repository ships a working **shell** (`frontend/`, Vite + React 18 +
 TypeScript + TanStack Query) so feature work can start in parallel:
@@ -199,7 +297,7 @@ WebSocket events pushed to the UI: `snapshot`, `tick`, `device_state`,
 
 ---
 
-## 5. Project layout
+## 6. Project layout
 
 ```
 hackaton-2026/
@@ -214,7 +312,7 @@ hackaton-2026/
 │   │   ├── security/           RBAC (3 enforcement layers)
 │   │   ├── api/                routers: auth/devices/rules/chat/insights/sim
 │   │   └── seed.py             demo home seeding
-│   ├── scripts/benchmark.py  smoke benchmark suite (this document, §3)
+│   ├── scripts/benchmark.py  smoke benchmark suite (this document, §4)
 │   └── demo/mock_calendar.ics  calendar mock (.ics — Google/Apple compatible)
 ├── frontend/                 React shell (pages are backlog tasks)
 ├── docs/SPEC.md              architecture, DB schema, JSON contracts
@@ -225,7 +323,7 @@ hackaton-2026/
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|

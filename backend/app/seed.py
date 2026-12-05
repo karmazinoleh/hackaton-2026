@@ -5,8 +5,8 @@
 """
 from datetime import datetime, timedelta
 
-from .models import (Base, CalendarEvent, Device, Home, Mood, Permission,
-                     ProviderPlan, Room, Rule, Tariff, User)
+from .models import (Base, CalendarEvent, Device, FridgeInventory, FoodItem, Home,
+                     Mood, Permission, ProviderPlan, Room, Rule, Tariff, User)
 
 
 # ---------- Економіка (E1): демо-плани постачання ----------
@@ -62,6 +62,13 @@ def seed_economy(db) -> None:
                             slots=p["slots"],
                             is_current=p.get("is_current", False)))
     db.commit()
+
+
+def seed_food(db) -> None:
+    """Ідемпотентно: каталог продуктів для QR-сканера холодильника.
+    Викликається з lifespan навіть на існуючій БД (сирець — app/fridge.py)."""
+    from .fridge import seed_food as _seed_food
+    _seed_food(db)
 
 
 def seed_moods(db) -> None:
@@ -154,16 +161,22 @@ def seed_all(db) -> None:
         oleg = User(id=1, name="oleg", display_name="Oleg", role="owner")
         alisa = User(id=2, name="alisa", display_name="Alice", role="member")
         mark = User(id=3, name="mark", display_name="Mark (Guest)", role="guest")
-        db.add_all([oleg, alisa, mark])
+        # issue #50: профіль з УСІМА правами, але БЕЗ фіч симуляції —
+        # повний вигляд інтерфейсу без демо-керування часом.
+        typical = User(id=4, name="typical", display_name="Typical User",
+                       role="full")
+        db.add_all([oleg, alisa, mark, typical])
         db.flush()
         # набори прав — спільні з API пресетами (E3): одне джерело правди.
         # Права настроїв для Аліси (tv/speaker/module:moods) — усередині
-        # пресета "member" (див. security/presets.py).
+        # пресета "member" (див. security/presets.py), як і холодильник (A6).
         from .security.presets import apply_preset
         apply_preset(db, oleg, "owner")
         apply_preset(db, alisa, "member")
         apply_preset(db, mark, "guest")
+        apply_preset(db, typical, "full")
         # Аліса/Марк НЕ мають module:finance, дверей, hall/living решти — default deny
+        # Типовий користувач має все, КРІМ module:sim (Time Machine) — default deny
 
     # ---------- кімнати ----------
     # plan_rect — геометрія на сітці плану 16×12 (клітинки); 0,0 = лівий верх.
@@ -194,20 +207,27 @@ def seed_all(db) -> None:
         "water_meter_main": {"x": 9, "y": 1}, "battery_home": {"x": 11, "y": 1},
         # кухня
         "light_kitchen": {"x": 1, "y": 1}, "coffee_kitchen": {"x": 2, "y": 1},
-        "plug_kettle": {"x": 2, "y": 2},
+        "plug_kettle": {"x": 2, "y": 2}, "fridge_kitchen": {"x": 1, "y": 3},
         # ванна
         "boiler_bath": {"x": 1, "y": 1}, "washer_bath": {"x": 2, "y": 1},
         "light_bathroom": {"x": 1, "y": 2}, "temp_bath": {"x": 2, "y": 2},
-        "window_bath": {"x": 3, "y": 2},
+        "window_bath": {"x": 3, "y": 2}, "floor_bath": {"x": 4, "y": 2},
         # вітальня
         "light_living": {"x": 2, "y": 2}, "garland_living": {"x": 3, "y": 1},
         "speaker_living": {"x": 5, "y": 1}, "tv_living": {"x": 5, "y": 3},
         "plug_tv": {"x": 6, "y": 3}, "heater_living": {"x": 1, "y": 4},
         "motion_living": {"x": 4, "y": 4}, "temp_living": {"x": 2, "y": 5},
         "window_living": {"x": 6, "y": 5},
+        "ac_living": {"x": 1, "y": 1}, "curtain_living": {"x": 3, "y": 3},
+        "vacuum_living": {"x": 4, "y": 2},
         # спальня
         "light_bedroom": {"x": 2, "y": 2}, "temp_bedroom": {"x": 3, "y": 2},
-        "window_bedroom": {"x": 5, "y": 2},
+        "window_bedroom": {"x": 5, "y": 2}, "thermostat_bed": {"x": 4, "y": 2},
+        "humidifier_bed": {"x": 1, "y": 3}, "humidity_bed": {"x": 6, "y": 2},
+        "co2_bed": {"x": 6, "y": 3},
+        # A3-типи: кухня і хол (розширюваність плагін-архітектури)
+        "kettle_kitchen": {"x": 3, "y": 1}, "dishwasher_kitchen": {"x": 3, "y": 2},
+        "garage_hall": {"x": 13, "y": 1},
     }
 
     def add_device(dev_id: str, room_key: str, dtype: str, name: str,
@@ -251,6 +271,43 @@ def seed_all(db) -> None:
     add_device("light_bedroom", "bed", "light", "Bedroom Light")
     add_device("temp_bedroom", "bed", "temp_sensor", "Bedroom Temperature")
     add_device("window_bedroom", "bed", "window_sensor", "Bedroom Window")
+
+    # ---------- A3: нові типи (демо розширюваності плагін-архітектури) ----------
+    add_device("thermostat_bed", "bed", "thermostat", "Термостат (спальня)")
+    add_device("ac_living", "living", "ac", "Кондиціонер (вітальня)")
+    add_device("floor_bath", "bath", "floor_heating", "Тепла підлога (ванна)")
+    add_device("kettle_kitchen", "kitchen", "kettle", "Чайник")
+    add_device("vacuum_living", "living", "robot_vacuum", "Робот-пилосос")
+    add_device("humidifier_bed", "bed", "humidifier", "Зволожувач (спальня)")
+    add_device("dishwasher_kitchen", "kitchen", "dishwasher", "Посудомийка")
+    add_device("curtain_living", "living", "curtain", "Штори (вітальня)")
+    add_device("garage_hall", "hall", "garage_door", "Гаражні двері")
+    add_device("humidity_bed", "bed", "humidity_sensor", "Вологість (спальня)")
+    add_device("co2_bed", "bed", "air_quality_sensor", "CO₂ (спальня)")
+
+    # ---------- A6: розумний холодильник ----------
+    add_device("fridge_kitchen", "kitchen", "smart_fridge", "Розумний холодильник")
+
+    # стартовий інвентар: частина вже «полежала» — для демо термінів/AI-кухаря
+    if db.query(FridgeInventory).count() == 0:
+        seed_food(db)   # каталог потрібен одразу (терміни рахуються від сіду)
+        now = datetime.now()
+        # (код, днів тому поклали, qty)
+        for code, age_days, qty in [
+            ("smarthome:food:eggs", 1, 6), ("smarthome:food:milk", 1, 2),
+            ("smarthome:food:cheese", 3, 1), ("smarthome:food:yogurt", 2, 3),
+            ("smarthome:food:berries", 2, 1),          # термін мине за ~1 день!
+            ("smarthome:food:chicken", 0, 2),          # м'ясо: 3 доби
+            ("smarthome:food:tomato", 1, 4), ("smarthome:food:bread", 1, 1),
+            ("smarthome:food:pasta", 1, 1), ("smarthome:food:oatmeal", 10, 1),
+        ]:
+            food = db.query(FoodItem).get(code)
+            if not food:
+                continue
+            added = now - timedelta(days=age_days)
+            db.add(FridgeInventory(device_id="fridge_kitchen", food_code=code,
+                                   qty=qty, added_at=added, status="active",
+                                   expires_at=added + timedelta(days=food.shelf_life_days)))
 
     # ---------- тарифи ----------
     if not db.query(Tariff).first():
@@ -337,6 +394,59 @@ def seed_all(db) -> None:
         db.add(CalendarEvent(title="House cleaning", starts_at=sat,
                              ends_at=sat + timedelta(hours=2), source="mock"))
     db.commit()
+
+    # ---------- calendar-оверайд (демо фічі calendar) ----------
+    # Дзеркало того, що створює accept_calendar при прийнятті пропозиції з
+    # календаря (api/insights.py): dynamic-правило origin=calendar з
+    # validity.date на дату події «Drinks with friends downtown» (о 14:00 —
+    # за 5 год до події, як у детерміністичній чернетці calendar/proposals.py).
+    # (після commit — session має autoflush=False, pending insert не видно)
+    drinks = db.query(CalendarEvent).filter(
+        CalendarEvent.title == "Drinks with friends downtown").first()
+    if drinks:
+        date_str = drinks.starts_at.date().isoformat()
+        rule_name = f"Out for the Evening {date_str} (Drinks with friends downtown)"
+        rule = db.query(Rule).filter(Rule.id == "rule_calendar_evening").first()
+        if not rule:
+            db.add(Rule(
+                id="rule_calendar_evening", name=rule_name,
+                type="dynamic", origin="calendar", created_by=1,
+                trigger={"kind": "time", "cron": "0 14 * * *"},
+                conditions=[],
+                actions=[
+                    {"device": "plug_tv", "action": "turn_off", "params": {}},
+                    {"device": "light_living", "action": "turn_off", "params": {}},
+                    {"device": "heater_living", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                    {"device": "boiler_bath", "action": "set_mode",
+                     "params": {"mode": "off"}},
+                ],
+                context_guard=None, validity={"date": date_str}, priority=20,
+                explanation=("Calendar override: residents are out this evening — "
+                             "turn off non-essential devices.")))
+        else:
+            # Стара БД (переїзд без reset): правило ще не спрацювало, але
+            # вказує на минулу дату події -> оновлюємо validity на актуальну.
+            from .models import RuleExecution
+            fired = db.query(RuleExecution).filter(
+                RuleExecution.rule_id == rule.id).first()
+            if not fired and (rule.validity or {}).get("date") != date_str:
+                rule.validity = {"date": date_str}
+                rule.name = rule_name
+    db.commit()
+
+
+def ensure_r12_columns(engine) -> None:
+    """R12: додати нові колонки users у СТАРІ демо-БД (create_all не додає
+    колонки до існуючих таблиць). Ідемпотентно — дивиться PRAGMA table_info."""
+    from sqlalchemy import text
+    from .models import User
+    wanted = {"login": "VARCHAR(64)", "password_hash": "VARCHAR(256)"}
+    with engine.begin() as conn:
+        existing = [row[1] for row in conn.execute(text("PRAGMA table_info(users)"))]
+        for col, ddl in wanted.items():
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
 
 
 def localize_legacy_demo_data(db) -> None:

@@ -62,11 +62,17 @@ def _system_prompt(db: Session, user: User, rt) -> str:
         f"DEVICES AVAILABLE TO THIS USER (only these): {dev_desc}\n"
         f"Use only action parameter values from the lists above (for example, mode "
         f"can be eco|boost|off; “comfort” is not a valid value).\n"
-        f"Boiler defaults: standby_target_c is the standby temperature; "
-        f"usage_target_c is the temperature for use. For new heating rules (shower "
-        f"or dishes), use set_target(usage_target_c) unless the user specifies another "
-        f"temperature. Add a separate follow-up rule to return to standby using "
-        f"set_target(standby_target_c) + set_mode(eco).\n"
+        f"Boiler vocabulary for USER-FACING TEXT (explanations, replies, outcome "
+        f"goal): say “hot water ready by H:MM” for heating rules, “keep warm” for "
+        f"the resting temperature between uses, and “ready to use” for the "
+        f"temperature wanted at the demand moment (shower, dishes). NEVER use the "
+        f"internal words target/standby/usage in user-facing text; they are only "
+        f"for tool calls. Internals: standby_target_c is the keep-warm "
+        f"temperature; usage_target_c is the ready-to-use temperature. For new "
+        f"heating rules (shower or dishes), use set_target(usage_target_c) unless "
+        f"the user specifies another temperature. Add a separate follow-up rule "
+        f"to return to keep-warm using set_target(standby_target_c) + "
+        f"set_mode(eco).\n"
         f"HOME MOODS (activate existing moods with mood_on, deactivate with mood_off): "
         f"{mood_desc}\n"
         f"ACTIVE RULES: {rules_desc}\n"
@@ -135,9 +141,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
 
     tool_log: list[dict] = []
     reply = "…"
+    tokens = 0   # R15: сумарна ціна всіх LLM-ходів цієї відповіді
     for step in range(3):
         try:
+            before = rt.llm.tokens_est
             turn: ChatTurn = await asyncio.to_thread(rt.llm.generate_json, prompt, ChatTurn)
+            tokens += rt.llm.tokens_est - before
         except Exception as e:
             import logging
             logging.getLogger("ai.chat").exception("chat LLM call failed")
@@ -170,11 +179,12 @@ async def chat_reply(db: Session, user: User, rt, message: str) -> dict:
             continue
         reply = turn.reply or "Done."
         break
-    _save(db, user, rt, reply, tool_log)
+    _save(db, user, rt, reply, tool_log, tokens)
     return {"reply": reply, "tool_log": tool_log}
 
 
-def _save(db: Session, user: User, rt, reply: str, tool_log: list) -> None:
+def _save(db: Session, user: User, rt, reply: str, tool_log: list,
+          tokens: int = 0) -> None:
     db.add(ChatMessage(user_id=user.id, ts=rt.clock.now(), role="assistant",
-                       content=reply, tool_calls=tool_log))
+                       content=reply, tool_calls=tool_log, tokens=tokens))
     db.commit()
