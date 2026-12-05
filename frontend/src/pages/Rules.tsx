@@ -214,6 +214,66 @@ export default function Rules() {
     setSp({}, { replace: true })
   }, [editParam, rules.length, canEdit])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── термо-підказка в редакторі: set_target на boiler/heater ──────────
+  // Литерально правило означає «О At ПОЧАТИ гріти до target», а не «О At вода
+  // вже target». Показуємо чесну eta (дзеркало денної фізики) і даємо
+  // READY-BY: зсувати тригер назад так, щоб target була НА момент At.
+  const thermalAct = useMemo(() => {
+    if (!draft || draft.triggerKind !== 'time') return null
+    for (const a of draft.actions) {
+      const t = deviceType(devices, a.device)
+      if ((t === 'boiler' || t === 'heater') && a.action === 'set_target') {
+        const modeAct = draft.actions.find((x) => x.device === a.device && x.action === 'set_mode')
+        const mode = String((modeAct?.params as any)?.mode ?? 'boost')
+        return { device: a.device, target: Number(a.params?.target_c ?? 0), mode }
+      }
+    }
+    return null
+  }, [draft, devices])
+
+  const [eta, setEta] = useState<any>(null)
+  const [shiftNote, setShiftNote] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    setEta(null)
+    if (!draft || !thermalAct || !(thermalAct.target > 0)) return
+    const t = setTimeout(async () => {
+      try {
+        setEta(await api.get(`/devices/${thermalAct.device}/heat-eta` +
+          `?at=${encodeURIComponent(draft.time)}&target_c=${thermalAct.target}&mode=${thermalAct.mode}`))
+      } catch { /* підказка не критична */ }
+    }, 400)
+    return () => clearTimeout(t)
+  }, [draft?.time, thermalAct?.device, thermalAct?.target, thermalAct?.mode])  // eslint-disable-line
+
+  const makeReadyBy = async () => {
+    if (!draft || !thermalAct) return
+    setShiftNote(null)
+    const at = draft.time
+    try {
+      const r: any = await api.get(`/devices/${thermalAct.device}/ready-shift` +
+        `?at=${encodeURIComponent(at)}&target_c=${thermalAct.target}&mode=${thermalAct.mode}`)
+      if (!r.feasible || !r.plan) {
+        setShiftNote({ ok: false, text: englishError(r.reason,
+          'Not feasible: the target cannot be reached even with an early start.') })
+        return
+      }
+      const p = r.plan
+      let actions = draft.actions.map((a) =>
+        a.device === thermalAct.device && a.action === 'set_target'
+          ? { ...a, params: { ...a.params, target_c: p.heat_end_c } } : a)
+      if (!actions.some((a) => a.device === thermalAct.device && a.action === 'set_mode'))
+        actions = [{ device: thermalAct.device, action: 'set_mode', params: { mode: p.mode } }, ...actions]
+      setDraft({ ...draft, time: p.start_hhmm, actions })
+      setShiftNote({ ok: true, text:
+        `✓ Trigger moved to ${p.start_hhmm} · heat to ${p.heat_end_c}°C ` +
+        `(cooling-compensated, ~${Math.round(p.tau_min)} min, ${p.kwh} kWh) → ` +
+        `${thermalAct.target}°C at ${at}` })
+    } catch (e: any) {
+      setShiftNote({ ok: false, text: englishError(e?.data?.detail ?? e?.message,
+        'Unable to compute the ready-by shift.') })
+    }
+  }
+
   const validate = async () => {
     if (!draft) return
     setBusy(true); setErrors(null); setOkNote(null)
@@ -418,6 +478,33 @@ export default function Rules() {
                 onClick={() => setDraft({ ...draft, actions: [...draft.actions, { device: '', action: '', params: {} }] })}>
                 + Add action
               </button>
+
+              {/* термо-підказка: литеральна семантика (старт нагріву о At) +
+                  кнопка READY-BY — зсув тригера назад з компенсацією остигання */}
+              {thermalAct && (
+                <div className="heat-hint">
+                  {eta && (
+                    <div className="dim" style={{ fontSize: 12.5 }}>
+                      ℹ️ Literal rule: heating STARTS at {draft.time} — {thermalAct.target}°C reached at ≈{eta.reaches_at}
+                      {eta.eta_min === 0 && eta.note
+                        ? ` (${eta.note})`
+                        : ` (~${eta.eta_min} min, from ~${eta.temp_at_c}°C)`}.
+                    </div>
+                  )}
+                  <div className="row" style={{ marginTop: 4 }}>
+                    <button className="btn ghost tiny" onClick={makeReadyBy}>
+                      ⏱ READY-BY: {thermalAct.target}°C at {draft.time}
+                    </button>
+                    <span className="dim">shifts the trigger earlier + cooling compensation (as the optimizer does)</span>
+                  </div>
+                  {shiftNote && (
+                    <div style={{ marginTop: 4, fontSize: 12.5,
+                                  color: shiftNote.ok ? 'var(--green)' : 'var(--red)' }}>
+                      {shiftNote.text}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {draft.type === 'dynamic' && (<>
                 <div className="sub-h">CONTEXT GUARD — expected context (pre-check T−{draft.preCheckMin})</div>

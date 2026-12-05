@@ -165,6 +165,7 @@ button:hover, .btn:hover { border-color: var(--green); color: var(--green); }
 .act-btn.sensitive { border-color: var(--amber); color: var(--amber); }
 .act-btn.no-perm { opacity: 0.4; }
 .target-in { width: 58px; }
+.heat-hint { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
 
 /* ── Home-хаб ────────────────────────────────────────────────── */
 .home-hero { margin: 26px 0 18px; }
