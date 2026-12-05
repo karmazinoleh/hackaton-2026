@@ -111,7 +111,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
                 Full access to everything (Owner)</span>
             </div>
           ) : (
-            <table className="mx-table">
+            <div className="tbl"><table className="mx-table">
               <thead>
                 <tr>
                   <th>Resource</th>
@@ -137,7 +137,7 @@ effective immediately (finance access: ${(r as any).permissions?.finance})`)
                     })}
                   </tr>))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </div>
       ))}

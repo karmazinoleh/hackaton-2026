@@ -62,7 +62,9 @@ export default function Plan() {
     const wb = wrap.getBoundingClientRect()
     setPop({
       devId,
-      x: Math.min(b.left - wb.left + 18, wb.width - 260),
+      // R5: на вузьких екранах wrap вже вужчий за поповер — клампимо в межі
+      // і не даємо від'ємного maxX (інакше поповер виходить за край плану).
+      x: Math.min(Math.max(b.left - wb.left + 18, 8), Math.max(8, wb.width - 268)),
       y: Math.min(b.top - wb.top + 18, wb.height - 90),
     })
   }
@@ -97,11 +99,14 @@ export default function Plan() {
                 {/* девайси без план-позиції — «кишока» кімнати (верхній правий кут) */}
                 {noPos.map((d, i) => (
                   <g key={d.id} className="plan-dev" transform={
-                    `translate(${rx + rw - (i + 1) * (ICON + 4)}, ${ry + 4})`}>
-                    <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
-                      fill={FILL[pixStateFor(d)]} onClick={(e) => openPop(e, d.id)}>
+                    `translate(${rx + rw - (i + 1) * (ICON + 4)}, ${ry + 4})`}
+                    onClick={(e) => openPop(e, d.id)}>
+                    {/* R5: невидимий hit-таргет на дотик навколо іконки */}
+                    <rect x={-3} y={-3} width={ICON + 6} height={ICON + 6} fill="transparent">
                       <title>{`${d.name} — ${deviceStateText(d)}`}</title>
-                    </path>
+                    </rect>
+                    <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
+                      fill={FILL[pixStateFor(d)]} />
                   </g>
                 ))}
                 {devsWithPos.map((d) => {
@@ -110,11 +115,15 @@ export default function Plan() {
                   const val = pixValueText(d)
                   return (
                     <g key={d.id} className="plan-dev"
-                      transform={`translate(${ax}, ${ay})`}>
-                      <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
-                        fill={FILL[pixStateFor(d)]} onClick={(e) => openPop(e, d.id)}>
+                      transform={`translate(${ax}, ${ay})`}
+                      onClick={(e) => openPop(e, d.id)}>
+                      {/* R5: hit-таргет = уся клітинка сітки (34px), не лише іконка */}
+                      <rect x={-(CELL - ICON) / 2} y={-(CELL - ICON) / 2}
+                        width={CELL} height={CELL} fill="transparent">
                         <title>{`${d.name} — ${deviceStateText(d)}`}</title>
-                      </path>
+                      </rect>
+                      <path d={pixPath(pixForType(d.type))} transform={`scale(${ICON / 16})`}
+                        fill={FILL[pixStateFor(d)]} />
                       {val && (
                         <text x={ICON + 2} y={13} fill="var(--dim)" fontSize={9}
                           style={{ pointerEvents: 'none' }}>{val}</text>
