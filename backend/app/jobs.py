@@ -1,6 +1,7 @@
 """Фонові задачі за ВІРТУАЛЬНИМ часом (LLM лише тут, не в циклі правил):
 
   03:00 щодня — планувальник бойлера (чиста математика, виконується і в fast)
+  ЩОХВИЛИНИ  — access-ключі: самознищення прострочених (детерміновано, і в fast)
   кожні 10 хв — холодильник: мітимо прострочені продукти (детерміновано, і в fast)
   07:00/12:00/18:00 — AI-кухар: пропозиції страв на слот (скипається в fast)
   12:00 щодня — календар: sync .ics + пропозиції (скипається в fast-forward)
@@ -18,6 +19,7 @@ from .ai.miner import run_daily_mining
 from .fridge import sweep_expiry
 from .models import Device, HabitProposal
 from .optimizer.planner import run_plan_job
+from .security import keys as keys_sec
 
 
 class Jobs:
@@ -30,6 +32,16 @@ class Jobs:
         if now.hour == 3 and (key, "optimizer") not in self._done:
             self._done.add((key, "optimizer"))
             await asyncio.to_thread(run_plan_job, now)
+        # N3 (#32): вікно дії access-ключів — sweep щохвилини і в fast (sim
+        # skip / generate_history чесно гинуть ключі). У fast — кожні 10 хв
+        # (43k тіків 30-денного skip роблять кожнохвилинний DB-sweep дорогим:
+        # CI 40.9s > поріг), expired_at при цьому фіксується ТОЧНОЮ межею
+        # вікна (expire_due_keys) — момент смерті не зсувається.
+        if fast:
+            if now.minute % 10 == 0:
+                self._key_sweep(now)
+        else:
+            await asyncio.to_thread(self._key_sweep, now)
         if now.minute % 10 == 0:   # терміни продуктів: детерміновано, і в fast
             await asyncio.to_thread(self._fridge_sweep, now)
         if fast:
@@ -41,6 +53,19 @@ class Jobs:
             self._done.add((key, "daily"))
             await self._daily(now)
         await asyncio.to_thread(self._fridge_chef, now)
+
+    def _key_sweep(self, now: datetime) -> None:
+        """N3: самознищення прострочених access-ключів — ключ анульовано,
+        живі key-сесії вмирають на наступному запиті (401 -> Login),
+        власнику на Access оновлюється список (WS), подія пишеться в
+        журнал рішень (R15, тип system)."""
+        db = SessionLocal()
+        try:
+            expired = keys_sec.expire_due_keys(db, now)
+            if expired:
+                self.rt.hub.broadcast_sync("key_expired", {"keys": expired})
+        finally:
+            db.close()
 
     def _fridge_sweep(self, now: datetime) -> None:
         """Мітимо прострочені продукти; зміни -> WS-подія для UI-бейджів."""

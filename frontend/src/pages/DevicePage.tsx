@@ -4,7 +4,7 @@
 //   GET /api/devices/{id}/insights — events, rules, upcoming firings
 //   GET /api/devices/{id}/day      — one-day simulation (bands + curve)
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, can, DeviceDto, MeDto } from '../api/client'
 import { useRooms } from '../api/live'
@@ -12,6 +12,7 @@ import { useHomeWs } from '../api/ws'
 import { DeviceActions, deviceIsOn } from '../components/DeviceCard'
 import { MoveDeviceSelect } from '../components/DeviceCatalog'
 import FridgePanel from '../components/FridgePanel'
+import { RuleEditorDialog } from '../components/RuleEditorDialog'
 import { actionHuman, deviceEntries, deviceName, valueLabel } from '../api/labels'
 import { Pix, pixForType } from '../pix'
 import { englishError, englishOptimizerText, englishText } from '../i18n'
@@ -122,9 +123,11 @@ const MAX_FWD_DAYS = 6
 
 export default function DevicePage() {
   const { id: deviceId = '' } = useParams()
-  const nav = useNavigate()
   const [showAllEvents, setShowAllEvents] = useState(false)
   const [dayOffset, setDayOffset] = useState(0)
+  // редактор правила відкривається діалогом НА ЦІЙ сторінці (без переходу
+  // на вкладку Rules): null = нове правило, undefined = діалог закритий
+  const [editRuleId, setEditRuleId] = useState<string | null | undefined>(undefined)
 
   const { data, refetch } = useQuery({
     queryKey: ['device-insights', deviceId],
@@ -243,20 +246,26 @@ export default function DevicePage() {
 
       {/* ---------- денний графік (playground-стиль) ---------- */}
       <div className="card" style={{ marginBottom: 12 }}>
-        <div className="row" style={{ marginBottom: 8 }}>
-          <div className="sec-title" style={{ margin: 0 }}>══════ <b>PLANNED WORK</b> ══════</div>
-          <span className="grow" />
-          <button className="btn ghost tiny" disabled={dayOffset <= -MAX_BACK_DAYS}
-                  title="Previous day"
-                  onClick={() => setDayOffset(dayOffset - 1)}>←</button>
-          <b style={{ fontSize: 14 }}>
-            {dayOffset === 0 ? 'TODAY · ' : ''}{dayLabel(chartDate)}
-          </b>
-          <button className="btn ghost tiny" disabled={dayOffset >= MAX_FWD_DAYS}
-                  title="Next day"
-                  onClick={() => setDayOffset(dayOffset + 1)}>→</button>
-          <button className="btn ghost tiny" disabled={dayOffset === 0}
-                  onClick={() => setDayOffset(0)}>Today</button>
+        <div className="sec-title" style={{ margin: '0 0 8px' }}>══════ <b>PLANNED WORK</b> ══════</div>
+        {/* день: «Today» ліворуч, перемикач дня по центру (не зсувається) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <div style={{ flex: 1 }}>
+            <button className="btn ghost tiny" disabled={dayOffset === 0}
+                    title="Back to today"
+                    onClick={() => setDayOffset(0)}>Today</button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button className="btn ghost tiny" disabled={dayOffset <= -MAX_BACK_DAYS}
+                    title="Previous day"
+                    onClick={() => setDayOffset(dayOffset - 1)}>←</button>
+            <b style={{ fontSize: 14, minWidth: 150, textAlign: 'center' }}>
+              {dayOffset === 0 ? 'TODAY · ' : ''}{dayLabel(chartDate)}
+            </b>
+            <button className="btn ghost tiny" disabled={dayOffset >= MAX_FWD_DAYS}
+                    title="Next day"
+                    onClick={() => setDayOffset(dayOffset + 1)}>→</button>
+          </div>
+          <div style={{ flex: 1 }} />
         </div>
         {dayQ.isLoading || !dayQ.data ? (
           <div className="dim">… simulating {chartIso}</div>
@@ -286,7 +295,7 @@ export default function DevicePage() {
             {timeRules.map((r) => (
               <RuleItem key={r.id} r={r} self={device.id} devices={devices}
                         editable={canEditRules}
-                        onEdit={() => nav(`/rules?edit=${r.id}`)} />
+                        onEdit={() => setEditRuleId(r.id)} />
             ))}
           </div>
         </div>
@@ -300,11 +309,15 @@ export default function DevicePage() {
             {deviceRules.map((r) => (
               <RuleItem key={r.id} r={r} self={device.id} devices={devices}
                         editable={canEditRules}
-                        onEdit={() => nav(`/rules?edit=${r.id}`)} />
+                        onEdit={() => setEditRuleId(r.id)} />
             ))}
           </div>
         </div>
       </div>
+
+      {/* ── редактор правила: нативний <dialog> поверх цієї сторінки ── */}
+      <RuleEditorDialog ruleId={editRuleId} onClose={() => setEditRuleId(undefined)}
+        onSaved={refetch} />
 
       {/* ---------- відмічені події ---------- */}
       <div className="card" style={{ marginTop: 12 }}>
@@ -657,7 +670,7 @@ function DemoDrawsPanel({ deviceId, demo, canControl, onChanged }: {
   )
 }
 
-/* ---------- rule card (клік → редактор на /rules?edit=…) ---------- */
+/* ---------- rule card (клік → діалог редагування на цій сторінці) ---------- */
 
 function RuleItem({ r, self, devices, editable, onEdit }: {
   r: RuleCard; self: string
